@@ -25,6 +25,14 @@
           hidden
         />
       </div>
+      <section id="setup-run" class="setup-run" aria-label="Tasks in this run" hidden>
+        <p id="setup-run-ends" class="setup-run-ends"></p>
+        <ul id="setup-run-rows" class="setup-run-rows"></ul>
+        <div class="setup-run-more">
+          <button id="setup-run-add" type="button" class="setup-small">+ Add</button>
+          <button id="setup-run-starter" type="button" class="setup-small">Just 10 min</button>
+        </div>
+      </section>
       <label for="setup-intent" class="setup-label">This session I will…</label>
       <input id="setup-intent" class="setup-field setup-intent" type="text" spellcheck="false" />
       <ul id="setup-checklist" class="setup-checklist"></ul>
@@ -32,7 +40,7 @@
       <p id="setup-actions" class="setup-meta"></p>
       <p id="setup-message" class="setup-message" role="alert"></p>
       <footer class="setup-foot">
-        <p class="setup-meta">Enter to start · Esc to cancel</p>
+        <p id="setup-keys" class="setup-meta">Enter to start · Esc to cancel</p>
         <button type="submit" class="setup-start">Start</button>
       </footer>
     </form>

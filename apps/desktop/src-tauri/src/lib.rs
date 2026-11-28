@@ -152,6 +152,7 @@ pub fn run() {
             commands::lane_pause,
             commands::lane_remove,
             commands::lane_start,
+            commands::run_info,
             commands::run_start,
             commands::secret_status,
             commands::set_away,

@@ -1,4 +1,4 @@
-/* The focus set-up sheet (480 x 360, SETUP_WIDTH/HEIGHT in windows.rs): a
+/* The focus set-up sheet (480 x 540, SETUP_WIDTH/HEIGHT in windows.rs): a
    white canvas card on the dark frame. Big title with the minutes in a yellow
    pill, what the session is for, a big intent field, the kit
    checklist as cream chips, the cheat sheet in a soft card and a yellow Start
@@ -290,4 +290,100 @@ body {
   box-shadow:
     0 0 0 2px var(--canvas),
     0 0 0 4px var(--canvas-ink);
+}
+
+/* A run from Up next (T-087): ticked rows, where it ends, + Add and the
+   10-minute starter. Up/Down move between rows, Space ticks. */
+.setup-run[hidden] {
+  display: none;
+}
+
+.setup-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.setup-run-ends {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--canvas-ink-2);
+}
+
+.setup-run-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.setup-run-rows label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  background: var(--canvas-2);
+  cursor: pointer;
+}
+
+.setup-run-rows label:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.setup-run-rows input {
+  accent-color: var(--canvas-ink);
+}
+
+.setup-run-rows input:focus-visible {
+  outline: none;
+}
+
+.setup-run-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.setup-run-rows li.off .setup-run-title {
+  color: var(--canvas-ink-3);
+  text-decoration: line-through;
+}
+
+.setup-run-meta {
+  font-size: var(--text-xs);
+  color: var(--canvas-ink-2);
+  white-space: nowrap;
+}
+
+.setup-run-more {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.setup-small {
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--canvas-ink);
+  background: var(--canvas-2);
+  border: none;
+  border-radius: var(--pill);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.setup-small:hover {
+  background: var(--cream);
+  color: var(--cream-ink);
+}
+
+.setup-small:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }

@@ -43,7 +43,7 @@ pub fn spawn_open_setup(app: AppHandle, block_id: Option<String>) {
 
 /// The set-up sheet's size (src/setup/setup.css says the same).
 pub const SETUP_WIDTH: f64 = 480.0;
-pub const SETUP_HEIGHT: f64 = 360.0;
+pub const SETUP_HEIGHT: f64 = 540.0;
 
 fn open_setup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(SETUP_LABEL) {

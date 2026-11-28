@@ -71,6 +71,7 @@ pub fn today_top(conn: &Connection, now_ms: i64) -> rusqlite::Result<Vec<TopTask
 pub struct NextTask {
     pub id: String,
     pub title: String,
+    pub area_id: Option<String>,
     pub estimate_min: Option<i64>,
 }
 
@@ -83,6 +84,7 @@ pub fn up_next(conn: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<V
         Ok(NextTask {
             id: row.get(0)?,
             title: row.get(1)?,
+            area_id: row.get(2)?,
             estimate_min: row.get(5)?,
         })
     })?;
