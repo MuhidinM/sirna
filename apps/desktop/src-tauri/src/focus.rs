@@ -1122,6 +1122,27 @@ pub fn context_for_run(
     }))
 }
 
+/// The area whose focus kit a run applies (plan: a kit only for single-area
+/// runs): the one area every task shares; None when they span areas, any
+/// has no area, or none is left.
+pub fn run_kit_area(conn: &Connection, task_ids: &[String]) -> rusqlite::Result<Option<String>> {
+    let mut shared: Option<String> = None;
+    for task_id in task_ids {
+        let Some(lane) = lane_for(conn, task_id, 0)? else {
+            continue;
+        };
+        let Some(area) = lane.area_id else {
+            return Ok(None);
+        };
+        match &shared {
+            Some(seen) if seen != &area => return Ok(None),
+            Some(_) => {}
+            None => shared = Some(area),
+        }
+    }
+    Ok(shared)
+}
+
 /// A session tied to nothing: 25 minutes, a 5-minute break.
 fn plain() -> Context {
     Context {
@@ -2433,6 +2454,25 @@ mod tests {
         .expect("query")
         .collect::<Result<_, _>>()
         .expect("rows")
+    }
+
+    #[test]
+    fn a_run_gets_a_kit_only_when_its_tasks_share_one_area() {
+        let conn = run_db();
+        conn.execute_batch(
+            "INSERT INTO task_items (id, title, area_id, created_at, updated_at) VALUES
+               ('a2', 'Code review', 'joba', 0, 0),
+               ('n', 'No area', NULL, 0, 0);",
+        )
+        .expect("tasks");
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
+        let area = |list: &[&str]| run_kit_area(&conn, &ids(list)).expect("area");
+        assert_eq!(area(&["a"]), Some("joba".into()));
+        assert_eq!(area(&["a", "a2", "gone"]), Some("joba".into()));
+        assert_eq!(area(&["a", "b"]), None);
+        assert_eq!(area(&["a", "n"]), None);
+        assert_eq!(area(&["gone"]), None);
+        assert_eq!(area(&[]), None);
     }
 
     #[test]

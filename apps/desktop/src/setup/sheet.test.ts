@@ -14,6 +14,7 @@ import {
   PLAIN,
   rowMeta,
   RUN,
+  runArea,
   runName,
   runningBlock,
   runRows,
@@ -161,6 +162,7 @@ describe("a run from Up next (T-087)", () => {
   const task = (id: string, estimate_min: number | null, area: string | null = "Job A") => ({
     id,
     title: id,
+    area_id: area === null ? null : area.toLowerCase().replace(/ /g, ""),
     area,
     estimate_min,
   });
@@ -180,6 +182,16 @@ describe("a run from Up next (T-087)", () => {
       group: "",
     });
     expect(choices(info(), NOW).some((choice) => choice.value === RUN)).toBe(false);
+  });
+
+  it("applies a kit only when every ticked task shares one area", () => {
+    const row = (area: string | null, ticked = true) => ({ task: task("t", 10, area), ticked });
+    expect(runArea([row("Job A"), row("Job A")])).toBe("joba");
+    expect(runArea([row("Job A"), row("Job B")])).toBeUndefined();
+    expect(runArea([row("Job A"), row("Job B", false)])).toBe("joba");
+    expect(runArea([row("Job A"), row(null)])).toBeUndefined();
+    expect(runArea([row("Job A", false)])).toBeUndefined();
+    expect(runArea([])).toBeUndefined();
   });
 
   it("ticks the tasks that fill the run; unticked rows stay; + Add takes the next", () => {

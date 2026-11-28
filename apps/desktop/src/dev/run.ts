@@ -75,6 +75,7 @@ export function runInfo(conn: Conn, now: number): RunInfo {
     return {
       id: String(row.id),
       title: String(row.title),
+      area_id: typeof row.area_id === "string" ? row.area_id : null,
       area: area ? String(area.name) : null,
       estimate_min: row.estimate_min === null ? null : Number(row.estimate_min),
     };

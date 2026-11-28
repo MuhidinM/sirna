@@ -43,6 +43,7 @@ export interface RunAnchor {
 export interface RunTask {
   id: string;
   title: string;
+  area_id: string | null;
   area: string | null;
   estimate_min: number | null;
 }

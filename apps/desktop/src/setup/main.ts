@@ -19,10 +19,12 @@ import {
   confirmText,
   defaultChoice,
   enterStarts,
+  type Kit,
   moveRow,
   OTHER,
   rowMeta,
   RUN,
+  runArea,
   runName,
   type RunRow,
   runRows,
@@ -67,6 +69,8 @@ let chosen: string | undefined;
 /** The run proposal (opened with no block and Up next has tasks), and its rows. */
 let run: RunInfo | undefined;
 let rows: RunRow[] = [];
+/** Whether Do not disturb is on hand; it follows any session, kit or not. */
+let dndOn = false;
 
 const loadInfo = (target?: Target) => invoke<SetupInfo>("setup_info", { target: target ?? null });
 
@@ -93,6 +97,7 @@ function renderRun(focusIndex?: number) {
         rows = rows.map((r, i) => (i === index ? { ...r, ticked: box.checked } : r));
         if (message) message.textContent = "";
         renderRun(index);
+        void showRunKit();
       });
       const name = Object.assign(document.createElement("span"), {
         className: "setup-run-title",
@@ -114,11 +119,30 @@ function focusRow(index: number) {
   runList?.querySelector<HTMLInputElement>(`input[data-index="${index}"]`)?.focus();
 }
 
-/** Run mode shows the rows and hides the kit's block details; the other choices the reverse. */
+/** Run mode shows the rows; the other choices hide them. */
 function showRun(on: boolean) {
   if (runBox) runBox.hidden = !on;
   if (keys) keys.textContent = on ? RUN_KEYS : KEYS;
   if (on) renderRun();
+}
+
+/**
+ * The kit a run will apply, as setup_start applies it: the kit of the one
+ * area every ticked task shares, or none (no checklist, notes or actions).
+ */
+async function showRunKit() {
+  const area = runArea(rows);
+  if (!area) {
+    renderKit({ open: [], minimize: [], checklist: [] }, [], dndOn);
+    return;
+  }
+  try {
+    const info = await loadInfo({ areaId: area });
+    if (chosen !== RUN || runArea(rows) !== area) return; // the ticks or the choice moved on
+    renderKit(info.kit, info.notes, info.dnd);
+  } catch (error) {
+    if (message) message.textContent = `Couldn't load the kit: ${String(error)}`;
+  }
 }
 
 /** Fills the "For" list once and picks the default: the block asked for, the block now, or Just focus. */
@@ -155,7 +179,7 @@ async function choose(value: string) {
   const isOther = value === OTHER;
   if (other) other.hidden = !isOther;
   showRun(value === RUN);
-  if (value === RUN) return;
+  if (value === RUN) return showRunKit();
   try {
     const info = await loadInfo(targetOf(value, other?.value));
     if (chosen !== value) return; // a newer choice won
@@ -170,9 +194,15 @@ async function choose(value: string) {
 function render(info: SetupInfo) {
   if (title) title.textContent = info.title;
   if (minutes) minutes.textContent = `${info.minutes} min`;
+  dndOn = info.dnd;
+  renderKit(info.kit, info.notes, info.dnd);
+}
+
+/** The kit's checklist, cheat notes and actions line. */
+function renderKit(kit: Kit, lines: readonly string[], dnd: boolean) {
   if (checklist) {
     checklist.replaceChildren(
-      ...visibleChecklist(info.kit, info.dnd).map((text, index) => {
+      ...visibleChecklist(kit, dnd).map((text, index) => {
         const item = document.createElement("li");
         const label = document.createElement("label");
         const box = document.createElement("input");
@@ -187,14 +217,14 @@ function render(info: SetupInfo) {
   if (notes) {
     // Plain text on purpose: the sheet stays small (the Notes page renders Markdown).
     notes.replaceChildren(
-      ...info.notes.map((line) => {
+      ...lines.map((line) => {
         const item = document.createElement("li");
         item.textContent = line;
         return item;
       }),
     );
   }
-  if (actions) actions.textContent = actionsLine(info.kit, info.dnd);
+  if (actions) actions.textContent = actionsLine(kit, dnd);
 }
 
 /** Starts the ticked tasks as a run: `minutes` long, or the proposal's length. */
@@ -292,6 +322,7 @@ runAdd?.addEventListener("click", () => {
   if (!run) return;
   rows = addRow(rows, run);
   renderRun(rows.length - 1);
+  void showRunKit();
 });
 
 starter?.addEventListener(

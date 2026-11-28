@@ -202,6 +202,17 @@ export function addRow(rows: readonly RunRow[], info: RunInfo): RunRow[] {
 export const tickedIds = (rows: readonly RunRow[]) =>
   rows.filter((row) => row.ticked).map((row) => row.task.id);
 
+/**
+ * The area whose focus kit a run applies (focus::run_kit_area): the one area
+ * every ticked task shares. Undefined when they span areas, one has no area,
+ * or none is ticked: then the run applies no kit.
+ */
+export function runArea(rows: readonly RunRow[]): string | undefined {
+  const areas = new Set(rows.filter((row) => row.ticked).map((row) => row.task.area_id));
+  const [only] = areas;
+  return areas.size === 1 && only ? only : undefined;
+}
+
 /** The run's name as the timer will show it: the first task, "+N" for the rest. */
 export function runName(rows: readonly RunRow[]): string {
   const ticked = rows.filter((row) => row.ticked);

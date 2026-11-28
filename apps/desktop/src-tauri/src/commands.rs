@@ -1273,6 +1273,7 @@ pub struct SheetRun {
 pub struct RunTask {
     pub id: String,
     pub title: String,
+    pub area_id: Option<String>,
     pub area: Option<String>,
     pub estimate_min: Option<i64>,
 }
@@ -1301,6 +1302,7 @@ pub fn run_info_at(conn: &rusqlite::Connection, now: i64) -> rusqlite::Result<Ru
         tasks.push(RunTask {
             id: task.id,
             title: task.title,
+            area_id: task.area_id,
             area,
             estimate_min: task.estimate_min,
         });
@@ -1336,13 +1338,11 @@ pub fn setup_start(
             crate::focus::start_run(&app, &run.task_ids, run.minutes, force.unwrap_or(false))?;
         let result = start_result(&effects);
         if result == "started" {
-            let first = run.task_ids.first().cloned();
+            // A kit only when every task shares one area: a multi-area run
+            // opens no apps and minimises nothing.
+            let ids = run.task_ids.clone();
             after_sheet_start(&app, &window, intent, move |conn| {
-                Ok(first
-                    .map(|id| crate::focus::lane_for(conn, &id, 1))
-                    .transpose()?
-                    .flatten()
-                    .and_then(|lane| lane.area_id))
+                crate::focus::run_kit_area(conn, &ids)
             });
         }
         return Ok(result);
