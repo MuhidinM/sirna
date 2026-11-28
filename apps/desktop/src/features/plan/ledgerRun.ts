@@ -1,0 +1,239 @@
+/**
+ * Loads the week packer's input, runs it and stores the ledger (T-095). It
+ * runs at the first open of each logical day and after the night review.
+ * Nothing shows it yet: Today, Up next and the night review read it once the
+ * open-day switch lands (#200, #201). In the browser preview `sirnaLedger()`
+ * returns a run without writing it.
+ */
+import { invoke } from "@tauri-apps/api/core";
+
+import { logicalDate } from "../../kernel/dates";
+import { AWAY_SQL, awayUntil } from "./away";
+import { shiftDate } from "./carry";
+import { CHOSEN_TOP_SQL, type Query } from "./dayplan";
+import {
+  dayCapacity,
+  DEFAULT_ESTIMATE_MIN,
+  DEFAULT_GOOD_HOURS,
+  LEDGER_DAYS,
+  type LedgerSlot,
+  type PackInput,
+  type PackResult,
+  type PackTask,
+  packWeek,
+} from "./ledger";
+import { timeLeft } from "./left";
+
+/**
+ * Open to-do tasks with the effort since their time left was last told:
+ * a run charges each of its tasks its fair share (v_focus_share). A later
+ * step waits while a step before it is blocked (as OPEN_TASKS_SQL).
+ */
+export const LEDGER_TASKS_SQL = `
+  SELECT t.id, t.title, t.area_id, a.kind AS area_kind, t.created_at, t.due_at, t.finish_by,
+         CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date,
+         t.planned_by, t.planned_date, t.estimate_min, t.left_min, t.parent_id, t.step_no,
+         COALESCE(SUM(s.minutes), 0) AS spent_min
+  FROM task_items AS t
+  LEFT JOIN area_items AS a ON a.id = t.area_id
+  LEFT JOIN v_focus_share AS s
+    ON s.task_id = t.id AND (t.left_at IS NULL OR s.started_at >= t.left_at)
+  WHERE t.deleted_at IS NULL AND t.status = 'todo'
+    AND NOT EXISTS (
+      SELECT 1 FROM task_items AS before_step
+      WHERE before_step.parent_id = t.parent_id AND before_step.step_no < t.step_no
+        AND before_step.status = 'waiting' AND before_step.deleted_at IS NULL)
+  GROUP BY t.id
+  ORDER BY t.created_at, t.id`;
+
+/** Areas whose work is reported every workday. */
+export const REPORT_DAILY_SQL = `
+  SELECT id FROM area_items WHERE report_daily = 1 AND active = 1 AND deleted_at IS NULL`;
+
+/** The weekdays a job has routine time: your workdays. */
+export const WORK_WEEKDAYS_SQL = `
+  SELECT DISTINCT r.weekday FROM routine_blocks AS r
+  JOIN area_items AS a ON a.id = r.area_id AND a.kind = 'work' AND a.active = 1
+  WHERE r.active = 1 AND r.deleted_at IS NULL`;
+
+export const GOOD_HOURS_SQL = "SELECT value_json FROM core_settings WHERE key = 'day.good_hours'";
+
+export const LEDGER_SQL =
+  "SELECT task_id, logical_date, minutes, ink, computed_at FROM ledger_slots";
+
+export const LEDGER_RAN_SQL = "SELECT MAX(computed_at) AS at FROM ledger_slots";
+
+/** Monday to Friday, until a job's routine says otherwise. */
+const DEFAULT_WORK_WEEKDAYS = [1, 2, 3, 4, 5];
+
+export type LedgerTaskRow = {
+  id: string;
+  title: string;
+  area_id: string | null;
+  area_kind: string | null;
+  created_at: number;
+  due_at: number | null;
+  finish_by: string | null;
+  due_date: string | null;
+  planned_by: string | null;
+  planned_date: string | null;
+  estimate_min: number | null;
+  left_min: number | null;
+  parent_id: string | null;
+  step_no: number | null;
+  spent_min: number;
+};
+
+type LedgerRow = {
+  task_id: string;
+  logical_date: string;
+  minutes: number;
+  ink: number;
+  computed_at: number;
+};
+
+/**
+ * A task row as the packer sees it. Time left: what you last told
+ * (left_min) or the estimate (30 min without one), minus effort since,
+ * never under the floor while it is open (left.ts).
+ */
+export function packTask(row: LedgerTaskRow, pinned: ReadonlySet<string>): PackTask {
+  const base = row.left_min ?? row.estimate_min ?? DEFAULT_ESTIMATE_MIN;
+  const left =
+    timeLeft({ remainingMin: Math.round(base - row.spent_min), estimateMin: base }) ?? base;
+  return {
+    id: row.id,
+    title: row.title,
+    areaId: row.area_id,
+    areaKind: row.area_kind,
+    leftMin: left,
+    dueDate: row.due_date,
+    dueAt: row.due_at,
+    finishBy: row.finish_by,
+    plannedBy: row.planned_by === "user" ? "user" : "auto",
+    plannedDate: row.planned_date,
+    pinned: pinned.has(row.id),
+    createdDate: logicalDate(row.created_at),
+    createdAt: row.created_at,
+    parentId: row.parent_id,
+    stepNo: row.step_no,
+  };
+}
+
+function goodHours(valueJson: string | null | undefined): number {
+  if (!valueJson) return DEFAULT_GOOD_HOURS;
+  try {
+    const value: unknown = JSON.parse(valueJson);
+    return typeof value === "number" && value > 0 ? value : DEFAULT_GOOD_HOURS;
+  } catch {
+    return DEFAULT_GOOD_HOURS;
+  }
+}
+
+/** Everything the packer needs for the week from `nowMs`'s logical day. */
+export async function loadPackInput(query: Query, nowMs: number): Promise<PackInput> {
+  const today = logicalDate(nowMs);
+  const [tasks, top, report, weekdays, hours, away, previous] = await Promise.all([
+    query<LedgerTaskRow>(LEDGER_TASKS_SQL),
+    query<{ task_id: string }>(CHOSEN_TOP_SQL, [today]),
+    query<{ id: string }>(REPORT_DAILY_SQL),
+    query<{ weekday: number }>(WORK_WEEKDAYS_SQL),
+    query<{ value_json: string | null }>(GOOD_HOURS_SQL),
+    query<{ value_json: string }>(AWAY_SQL),
+    query<LedgerRow>(LEDGER_SQL),
+  ]);
+  const pinned = new Set(top.map((row) => row.task_id));
+  const good = goodHours(hours[0]?.value_json);
+  // Day marks (off, light; #196) and free time after anchors join here.
+  const days = Array.from({ length: LEDGER_DAYS }, (_, n) => {
+    const date = shiftDate(today, n);
+    return {
+      date,
+      capacityMin: dayCapacity({
+        goodHours: good,
+        away: awayUntil(away[0]?.value_json, date) !== undefined,
+      }),
+    };
+  });
+  const ranAt = previous.reduce((at, row) => Math.max(at, row.computed_at), 0);
+  return {
+    today,
+    days,
+    workWeekdays: new Set(
+      weekdays.length > 0 ? weekdays.map((row) => row.weekday) : DEFAULT_WORK_WEEKDAYS,
+    ),
+    tasks: tasks.map((row) => packTask(row, pinned)),
+    reportDaily: new Set(report.map((row) => row.id)),
+    previous: {
+      computedFor: previous.length > 0 ? logicalDate(ranAt) : null,
+      slots: previous.map((row) => ({
+        taskId: row.task_id,
+        date: row.logical_date,
+        minutes: row.minutes,
+        ink: row.ink === 1,
+      })),
+    },
+  };
+}
+
+/** Stores the ledger through Rust (ledger_replace): one replace, no undo. */
+export type WriteLedger = (slots: LedgerSlot[]) => Promise<unknown>;
+
+export const replaceLedger: WriteLedger = (slots) =>
+  invoke<number>("ledger_replace", {
+    slots: slots.map((slot) => ({
+      task_id: slot.taskId,
+      logical_date: slot.date,
+      minutes: slot.minutes,
+      ink: slot.ink,
+    })),
+  });
+
+/** Packs the week from now and stores it. */
+export async function runLedger(
+  query: Query,
+  write: WriteLedger,
+  nowMs: number,
+): Promise<PackResult> {
+  const result = packWeek(await loadPackInput(query, nowMs));
+  await write(result.slots);
+  return result;
+}
+
+/** One run at a time in this window (React may run effects twice). */
+let inFlight: Promise<PackResult | null> | null = null;
+/** The logical day this window last checked, so an empty ledger isn't packed on every render. */
+let checkedFor: string | null = null;
+
+/**
+ * The first open of a logical day: packs the week unless it was already
+ * packed today. Cheap when it was (one MAX over a small table), so opening
+ * Today stays fast. Returns null when nothing ran.
+ */
+export function ensureLedger(
+  query: Query,
+  write: WriteLedger,
+  nowMs: number,
+): Promise<PackResult | null> {
+  if (inFlight) return inFlight.then(() => null);
+  const today = logicalDate(nowMs);
+  if (checkedFor === today) return Promise.resolve(null);
+  const run = (async () => {
+    const [row] = await query<{ at: number | null }>(LEDGER_RAN_SQL);
+    const ran =
+      row?.at && logicalDate(row.at) === today ? null : await runLedger(query, write, nowMs);
+    checkedFor = today; // only once it worked: a failed run tries again
+    return ran;
+  })().finally(() => (inFlight = null));
+  inFlight = run;
+  return run;
+}
+
+/** A run without writing it, for the browser preview's console. */
+export async function ledgerDebug(
+  query: Query,
+  nowMs: number,
+): Promise<PackResult & { input: PackInput }> {
+  const input = await loadPackInput(query, nowMs);
+  return { ...packWeek(input), input };
+}
