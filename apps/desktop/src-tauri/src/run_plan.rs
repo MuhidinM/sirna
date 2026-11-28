@@ -84,7 +84,8 @@ pub fn cap(now: i64, minutes: i64, anchors: &[Anchor]) -> Cap {
 }
 
 /// Anchors from `now` to `until`: timed calendar events, timed open tasks and
-/// the prayers' quiet windows (prayer::quiet_windows: from the toast on).
+/// each prayer's toast (the plan: "a run that would cross that moment stops
+/// at it"; the quiet window after it is for pushes, prayer::quiet_windows).
 pub fn anchors(conn: &Connection, now: i64, until: i64) -> rusqlite::Result<Vec<Anchor>> {
     let mut found = Vec::new();
     let mut events = conn.prepare(

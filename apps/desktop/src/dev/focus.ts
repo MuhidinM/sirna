@@ -12,6 +12,7 @@
 import { type Conn, first } from "./conn";
 import { localMinutes, logicalDay, logicalMinutes, parseHhmm, settingString } from "./commands";
 import { applyOps, undoContext } from "./tx";
+import { RUN_MIN } from "../features/focus/runPlan";
 
 const MINUTE_MS = 60_000;
 export const ROW_GAP_MS = 15 * MINUTE_MS;
@@ -20,8 +21,9 @@ export const LONG_BREAK_MIN = 20;
 export const LONG_BREAK_LOCK_MS = 10 * MINUTE_MS;
 export const SLEEP_GRACE_MS = 30 * MINUTE_MS;
 export const EXTEND_MIN = 5;
-export const RUN_MIN = 30;
 export const CLEAN_SHARE = 0.7;
+/** focus::RUN_MIN, from the one TypeScript copy. */
+export { RUN_MIN };
 
 export type Kind = "focus" | "break" | "long_break";
 

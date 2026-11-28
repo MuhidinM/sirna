@@ -9,6 +9,7 @@ import { localToEpoch } from "../capture/when";
 import {
   ANCHOR_LEAD_MIN,
   capRun,
+  OFFER_ROWS,
   RUN_MIN,
   type RunAnchor,
   type RunInfo,
@@ -17,11 +18,9 @@ import { PRAYER_SETTINGS_SQL, readPrayerSettings } from "../features/prayer/pray
 import { upNextParams, upNextSql } from "../features/tasks/upNext";
 import { localDate } from "../kernel/dates";
 
-/** run_plan::OFFER_ROWS */
-const OFFER_ROWS = 20;
 const MIN = 60_000;
 
-/** run_plan::anchors: timed calendar events, timed open tasks, prayers' quiet windows. */
+/** run_plan::anchors: timed calendar events, timed open tasks, each prayer's toast. */
 export function runAnchors(conn: Conn, now: number, until: number): RunAnchor[] {
   const found: RunAnchor[] = [];
   for (const row of conn.all(

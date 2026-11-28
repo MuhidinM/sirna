@@ -18,6 +18,8 @@ export const STARTER_MIN = 10;
 export const PAUSED_REMIND_MIN = 20;
 /** A run stops this long before an anchor (run_plan::ANCHOR_LEAD_MIN). */
 export const ANCHOR_LEAD_MIN = 5;
+/** How many Up next tasks a run is offered from (run_plan::OFFER_ROWS). */
+export const OFFER_ROWS = 20;
 
 /** A lane as focus_status reports it (focus::LaneStatus). */
 export interface LaneStatus {

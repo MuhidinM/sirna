@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { query } from "../../kernel/db";
 import { upNextParams, upNextSql } from "../tasks/upNext";
-import { nextToAdd, type LaneStatus } from "./runPlan";
+import { nextToAdd, type LaneStatus, OFFER_ROWS } from "./runPlan";
 
 export type LaneCommand = "lane_start" | "lane_pause" | "lane_done" | "lane_remove";
 
@@ -18,7 +18,7 @@ export const toggleLane = (lane: Pick<LaneStatus, "id" | "running">) =>
 
 /** + Add: the next Up next task not in the run joins it. False when there is none. */
 export async function addNextLane(lanes: readonly { id: string }[], now: number) {
-  const rows = await query<{ id: string }>(upNextSql, upNextParams(now, 20));
+  const rows = await query<{ id: string }>(upNextSql, upNextParams(now, OFFER_ROWS));
   const id = nextToAdd(
     rows,
     lanes.map((lane) => lane.id),
