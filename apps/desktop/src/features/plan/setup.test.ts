@@ -91,6 +91,7 @@ describe("setupOps", () => {
         capped: 0,
         protected: 0,
         priority_rank: 2,
+        report_daily: 1,
         active: 1,
       },
     });

@@ -1790,3 +1790,20 @@ pub fn prayer_times(
     let config = crate::prayer::config(&db.read.lock());
     Ok(crate::prayer::times(day, &config))
 }
+
+/// Replaces the week ledger with the packer's result (T-095). Derived rows:
+/// one transaction, no core_activity, no undo. Returns how many were written.
+#[tauri::command]
+pub fn ledger_replace(
+    slots: Vec<crate::ledger::Slot>,
+    app: AppHandle,
+    db: State<'_, Db>,
+) -> Result<usize, String> {
+    let written = {
+        let mut conn = db.write.lock();
+        crate::ledger::replace(&mut conn, &slots, clock::now_ms())
+            .map_err(|error| error.to_string())?
+    };
+    emit_changed(&app, vec!["ledger_slots".into()]);
+    Ok(written)
+}

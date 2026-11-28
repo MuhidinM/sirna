@@ -94,6 +94,7 @@ export function setupOps(
         capped: 0,
         protected: 0,
         priority_rank: 2,
+        report_daily: 1,
         active: active.has(job.areaId) ? 1 : 0,
       },
     });
