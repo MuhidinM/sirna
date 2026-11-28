@@ -670,6 +670,109 @@
   background: color-mix(in srgb, var(--cream) 85%, var(--yellow));
 }
 
+/* A run's lanes (T-085): the widget's controls, on Today's focus card. */
+.focus-card .focus-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.focus-card .focus-lanes ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.focus-card .focus-lane {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+}
+
+.focus-card .focus-lane.running {
+  background: var(--raised);
+}
+
+.focus-card .focus-lane button {
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--pill);
+  background: var(--chip);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.focus-card .focus-lane button:hover {
+  background: var(--bar);
+}
+
+.focus-card .focus-lane button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.focus-card .focus-lane.running .focus-lane-toggle {
+  background: var(--yellow);
+  color: var(--on-loud);
+}
+
+.focus-card .focus-lane-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.focus-card .focus-lane-title small {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--pill);
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.focus-card .focus-lane.done .focus-lane-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.focus-card .focus-lane-wall {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-card .focus-lane-note {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  background: var(--cream);
+  color: var(--cream-ink);
+  font-size: var(--text-sm);
+}
+
+.focus-card .focus-lane-add {
+  align-self: flex-start;
+}
+
 /* --- Missed blocks (Today's canvas) ---------------------------------------------------- */
 
 .canvas section.missed {

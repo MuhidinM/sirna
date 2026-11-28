@@ -35,6 +35,8 @@ export interface Lane {
   running_since: number | null;
   done: boolean;
   closed_ms: number;
+  /** When its latest span ended in a pause (null while running, done or never started). */
+  paused_since: number | null;
 }
 
 export const wallMs = (lane: Lane, now: number) =>
@@ -232,11 +234,13 @@ function lane(
       const found = find(event.task_id);
       if (!found || found.done || found.running_since !== null) return [];
       found.running_since = now;
+      found.paused_since = null;
       return [{ type: "span_open", session_id, task_id: event.task_id, at: now }];
     }
     case "lane_pause": {
       const found = find(event.task_id);
       if (!found || !stopRunning(found, now)) return [];
+      found.paused_since = now;
       return [{ type: "span_close", session_id, task_id: event.task_id, at: now, end: "pause" }];
     }
     case "lane_done": {
@@ -252,6 +256,7 @@ function lane(
           end: "done",
         });
       found.done = true;
+      found.paused_since = null;
       effects.push({ type: "task_done", session_id, task_id: event.task_id, at: now });
       return effects;
     }
@@ -259,7 +264,13 @@ function lane(
       if (find(event.lane.task_id)) return [];
       const titleBefore = runTitle(session.lanes);
       const position = Math.max(0, ...session.lanes.map((l) => l.position)) + 1;
-      session.lanes.push({ ...event.lane, position, running_since: null, closed_ms: 0 });
+      session.lanes.push({
+        ...event.lane,
+        position,
+        running_since: null,
+        closed_ms: 0,
+        paused_since: null,
+      });
       followFirstLane(session, titleBefore);
       return [{ type: "save", session: snapshot(session) }];
     }
@@ -345,7 +356,7 @@ function tick(machine: Machine, now: number): Effect[] {
       paused_at: null,
       paused_ms: 0,
       distractions: 0,
-      lanes: session.lanes.map((l) => ({ ...l, running_since: null })),
+      lanes: session.lanes.map((l) => ({ ...l, running_since: null, paused_since: null })),
       run_of: session.run_of ?? session.id,
     };
     effects.push({ type: "save", session: snapshot(rest) });
@@ -373,7 +384,12 @@ function extend(machine: Machine, id: string, now: number): Effect[] {
     paused_ms: 0,
     extended: true,
     distractions: 0,
-    lanes: current.lanes.map((l) => ({ ...l, running_since: null, closed_ms: 0 })),
+    lanes: current.lanes.map((l) => ({
+      ...l,
+      running_since: null,
+      closed_ms: 0,
+      paused_since: null,
+    })),
     run_of: current.run_of,
   };
   machine.in_row = Math.max(0, machine.in_row - 1);
@@ -416,6 +432,10 @@ export function status(machine: Machine, now: number) {
       running: l.running_since !== null,
       done: l.done,
       wall_min: Math.floor(wallMs(l, now) / MINUTE_MS),
+      paused_min:
+        l.paused_since !== null && !l.done && l.running_since === null
+          ? Math.floor(Math.max(now - l.paused_since, 0) / MINUTE_MS)
+          : null,
     })),
   };
 }
@@ -672,6 +692,7 @@ export function laneFor(conn: Conn, taskId: string, position: number): Lane | un
     running_since: null,
     done: Number(row.done) === 1,
     closed_ms: 0,
+    paused_since: null,
   };
 }
 
@@ -875,7 +896,10 @@ export function loadLanes(conn: Conn, sessionId: string, live: boolean): Lane[] 
               (SELECT MIN(p.start_at) FROM focus_lane_spans AS p
                WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NULL) AS running_since,
               (SELECT COALESCE(SUM(p.end_at - p.start_at), 0) FROM focus_lane_spans AS p
-               WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NOT NULL) AS closed_ms
+               WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NOT NULL) AS closed_ms,
+              (SELECT CASE WHEN p.end_kind = 'pause' THEN p.end_at END FROM focus_lane_spans AS p
+               WHERE p.session_id = r.session_id AND p.task_id = r.task_id
+               ORDER BY p.end_at IS NULL DESC, p.start_at DESC LIMIT 1) AS paused_since
        FROM focus_run_tasks AS r
        JOIN task_items AS t ON t.id = r.task_id
        LEFT JOIN area_items AS a ON a.id = r.area_id
@@ -892,6 +916,7 @@ export function loadLanes(conn: Conn, sessionId: string, live: boolean): Lane[] 
       done: Number(row.done) === 1,
       running_since: live && row.running_since !== null ? Number(row.running_since) : null,
       closed_ms: Number(row.closed_ms),
+      paused_since: live && row.paused_since !== null ? Number(row.paused_since) : null,
     }));
 }
 

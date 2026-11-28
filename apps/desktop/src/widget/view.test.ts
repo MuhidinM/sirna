@@ -85,6 +85,63 @@ describe("the desktop widget", () => {
     ]);
   });
 
+  it("lists a run's lanes in place of the top 3, with the paused reminder", () => {
+    const lane = {
+      area_id: "joba",
+      area: "Job A",
+      running: false,
+      done: false,
+      wall_min: 0,
+      paused_min: null,
+    };
+    const focus = {
+      kind: "focus" as const,
+      title: "Kifiya +2",
+      remaining_ms: 600_000,
+      planned_min: 30,
+      paused: false,
+      lanes: [
+        { ...lane, id: "k", title: "Kifiya", running: true, wall_min: 11 },
+        { ...lane, id: "bug", title: "Login bug", wall_min: 6, paused_min: 22 },
+        { ...lane, id: "inv", title: "Invoice", area: null, done: true, wall_min: 4 },
+      ],
+    };
+    const view = widgetView({ ...base, top: [{ title: "a", status: "todo" }], focus });
+    expect(view.lanes).toEqual([
+      {
+        id: "k",
+        title: "Kifiya",
+        area: "Job A",
+        running: true,
+        done: false,
+        wall: "11 min",
+        note: null,
+      },
+      {
+        id: "bug",
+        title: "Login bug",
+        area: "Job A",
+        running: false,
+        done: false,
+        wall: "6 min",
+        note: "Paused 22 min. AI done?",
+      },
+      {
+        id: "inv",
+        title: "Invoice",
+        area: null,
+        running: false,
+        done: true,
+        wall: "4 min",
+        note: null,
+      },
+    ]);
+    // A break or a session with no task has no lanes to control.
+    expect(widgetView({ ...base, focus: { ...focus, kind: "break" } }).lanes).toBeNull();
+    expect(widgetView({ ...base, focus: { ...focus, lanes: [] } }).lanes).toBeNull();
+    expect(widgetView(base).lanes).toBeNull();
+  });
+
   it("shows the first lines of the pinned cheat sheet", () => {
     const body = ["", "one", "two  ", "three", "four", "five", "six", "seven"].join("\n");
     const view = widgetView({ ...base, note: { title: null, body } });

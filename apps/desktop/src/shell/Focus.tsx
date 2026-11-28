@@ -4,6 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type CSSProperties, useEffect, useState } from "react";
 
+import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
+import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
+import { systemClock } from "../kernel/clock";
 import { Button } from "./ui";
 
 export interface FocusStatus {
@@ -16,6 +19,8 @@ export interface FocusStatus {
   block_id: string | null;
   /** Distracted (+1) taps on this session. */
   distractions: number;
+  /** The run's lanes (T-084), in order; empty for a session with no task. */
+  lanes?: LaneStatus[];
 }
 
 /**
@@ -90,6 +95,89 @@ export const distractedLabel = (count: number) =>
 const control = (action: "pause" | "resume" | "stop" | "distracted") =>
   void invoke("focus_control", { action });
 
+const quietly = (sent: Promise<unknown>) => void sent.catch(() => undefined);
+
+/**
+ * A run's lanes on Today (T-085), with the widget's controls: ▶/⏸, ✓ done,
+ * untick to take a task out, + Add for the next Up next task, and the
+ * "AI done?" reminder on a lane paused 20 min.
+ */
+export function LaneList({ lanes }: { lanes: LaneStatus[] }) {
+  const [empty, setEmpty] = useState(false);
+  return (
+    <div className="focus-lanes">
+      <ul aria-label="Tasks in this run">
+        {lanes.map((lane) => {
+          const note = pausedNote(lane);
+          const classes = ["focus-lane", lane.running ? "running" : "", lane.done ? "done" : ""]
+            .filter(Boolean)
+            .join(" ");
+          return (
+            <li key={lane.id} className={classes}>
+              {lane.done ? (
+                <span className="focus-lane-mark" aria-label="done">
+                  ✓
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="focus-lane-toggle"
+                  aria-label={`${lane.running ? "Pause" : "Start"} ${lane.title}`}
+                  title={lane.running ? "Pause" : "Start"}
+                  onClick={() => quietly(toggleLane(lane))}
+                >
+                  {lane.running ? "⏸" : "▶"}
+                </button>
+              )}
+              <span className="focus-lane-title">
+                {lane.title}
+                {lane.area && <small>{lane.area}</small>}
+              </span>
+              <span className="focus-lane-wall">{wallText(lane)}</span>
+              {!lane.done && (
+                <>
+                  <button
+                    type="button"
+                    aria-label={`Done: ${lane.title}`}
+                    title="Done"
+                    onClick={() => quietly(laneCommand("lane_done", lane.id))}
+                  >
+                    ✓
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Take ${lane.title} out of the run`}
+                    title="Take out of the run"
+                    onClick={() => quietly(laneCommand("lane_remove", lane.id))}
+                  >
+                    ✕
+                  </button>
+                </>
+              )}
+              {note && (
+                <p className="focus-lane-note">
+                  {note}
+                  <button type="button" onClick={() => quietly(toggleLane(lane))}>
+                    ▶ Resume
+                  </button>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <Button
+        className="btn-ghost focus-lane-add"
+        onClick={() =>
+          quietly(addNextLane(lanes, systemClock.now()).then((added) => setEmpty(!added)))
+        }
+      >
+        {empty ? "Nothing up next" : "+ Add"}
+      </Button>
+    </div>
+  );
+}
+
 export function FocusPanel({ status }: { status: FocusStatus }) {
   if (status.kind === null) return null;
   const onBreak = status.kind !== "focus";
@@ -126,6 +214,7 @@ export function FocusPanel({ status }: { status: FocusStatus }) {
       >
         <span />
       </div>
+      {!onBreak && status.lanes && status.lanes.length > 0 && <LaneList lanes={status.lanes} />}
       {onBreak && (
         <p className="focus-card-note">Stand up, drink water, look away from the screen.</p>
       )}

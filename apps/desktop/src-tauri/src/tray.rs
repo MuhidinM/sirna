@@ -22,6 +22,12 @@ const FOCUS_PAUSE_ID: &str = "focus-pause";
 const FOCUS_RESUME_ID: &str = "focus-resume";
 const FOCUS_STOP_ID: &str = "focus-stop";
 const FOCUS_DISTRACTED_ID: &str = "focus-distracted";
+const RUN_START_ID: &str = "run-start";
+const LANE_START_PREFIX: &str = "lane-start:";
+const LANE_PAUSE_PREFIX: &str = "lane-pause:";
+const LANE_DONE_PREFIX: &str = "lane-done:";
+/// Lanes the menu lists; more would make it long (the widget shows them all).
+const TRAY_LANES: usize = 5;
 const REVIEW_ID: &str = "review";
 const CITY_PREFIX: &str = "city:";
 /// The Location submenu (T-092): where prayer times are calculated for.
@@ -54,6 +60,31 @@ pub fn focus_tooltip(status: &focus::Status) -> Option<String> {
     Some(format!("{label}{title} · {minutes} min left"))
 }
 
+/// A lane's line in the menu: ▶ while it runs, ⏸ paused, ✓ done; wall minutes.
+pub fn lane_text(lane: &focus::LaneStatus) -> String {
+    let mark = if lane.done {
+        "✓"
+    } else if lane.running {
+        "▶"
+    } else {
+        "⏸"
+    };
+    format!("{mark} {} · {} min", short(&lane.title), lane.wall_min)
+}
+
+/// "Start run · Login bug +2 · 30 min": the run the tray would start now.
+pub fn start_run_text(titles: &[String], minutes: i64) -> String {
+    match titles {
+        [] => "Start run".into(),
+        [only] => format!("Start run · {} · {minutes} min", short(only)),
+        [first, rest @ ..] => format!(
+            "Start run · {} +{} · {minutes} min",
+            short(first),
+            rest.len()
+        ),
+    }
+}
+
 /// The focus block happening now, to start a session on from the tray.
 fn current_focus_block(conn: &rusqlite::Connection, now: i64) -> Option<String> {
     conn.query_row(
@@ -77,7 +108,7 @@ fn short(text: &str) -> String {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let (top, last, offer_review, stopped, city) = {
+    let (top, last, offer_review, stopped, city, run) = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
         let now = clock::now_ms();
@@ -91,12 +122,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             );
             (raw_id, body, blocked)
         });
+        let run = crate::run_plan::proposal(&conn, now).unwrap_or_else(|error| {
+            log::warn!("could not read Up next for the tray: {error}");
+            None
+        });
         (
             top,
             last,
             review::offered(&conn, now),
             crate::guard::stopped_now(&conn, now),
             crate::prayer::config(&conn).city,
+            run,
         )
     };
 
@@ -138,6 +174,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     true,
                     None::<&str>,
                 )?));
+                for lane in status.lanes.iter().take(TRAY_LANES) {
+                    items.push(lane_item(app, lane)?);
+                }
             }
             let stop = if kind == focus::Kind::Focus {
                 "Stop"
@@ -159,6 +198,16 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     "stopped",
                     "Stopped for today",
                     false,
+                    None::<&str>,
+                )?));
+            }
+            if let Some((tasks, cap)) = &run {
+                let titles: Vec<String> = tasks.iter().map(|task| task.title.clone()).collect();
+                items.push(Box::new(MenuItem::with_id(
+                    app,
+                    RUN_START_ID,
+                    start_run_text(&titles, cap.minutes),
+                    true,
                     None::<&str>,
                 )?));
             }
@@ -270,6 +319,79 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(app, &refs)
 }
 
+/// One lane: done is a greyed line; otherwise a submenu with ▶ or ⏸ and ✓.
+fn lane_item(app: &AppHandle, lane: &focus::LaneStatus) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
+    let text = lane_text(lane);
+    if lane.done {
+        return Ok(Box::new(MenuItem::with_id(
+            app,
+            format!("{LANE_DONE_PREFIX}{}", lane.id),
+            text,
+            false,
+            None::<&str>,
+        )?));
+    }
+    let toggle = if lane.running {
+        MenuItem::with_id(
+            app,
+            format!("{LANE_PAUSE_PREFIX}{}", lane.id),
+            "⏸ Pause",
+            true,
+            None::<&str>,
+        )?
+    } else {
+        MenuItem::with_id(
+            app,
+            format!("{LANE_START_PREFIX}{}", lane.id),
+            "▶ Start",
+            true,
+            None::<&str>,
+        )?
+    };
+    let done = MenuItem::with_id(
+        app,
+        format!("{LANE_DONE_PREFIX}{}", lane.id),
+        "✓ Done",
+        true,
+        None::<&str>,
+    )?;
+    Ok(Box::new(Submenu::with_items(
+        app,
+        text,
+        true,
+        &[&toggle, &done],
+    )?))
+}
+
+/// The tray's Start run: Up next's proposal, capped before the next anchor.
+/// Past the hard stop or during a long break the sheet opens to ask.
+fn start_run(app: &AppHandle) {
+    let proposal = {
+        let db = app.state::<Db>();
+        let conn = db.write.lock();
+        crate::run_plan::proposal(&conn, clock::now_ms())
+    };
+    let (tasks, cap) = match proposal {
+        Ok(Some(found)) => found,
+        Ok(None) => return windows::spawn_open_setup(app.clone(), None),
+        Err(error) => {
+            log::warn!("could not read Up next: {error}");
+            return;
+        }
+    };
+    let ids: Vec<String> = tasks.into_iter().map(|task| task.id).collect();
+    match focus::start_run(app, &ids, Some(cap.minutes), false) {
+        Ok(effects)
+            if effects.contains(&focus::Effect::PastHardStop)
+                || effects.contains(&focus::Effect::NeedConfirm) =>
+        {
+            windows::spawn_open_setup(app.clone(), None);
+        }
+        Ok(_) => {}
+        Err(error) => log::warn!("could not start the run: {error}"),
+    }
+}
+
 /// Puts the focus countdown in the tooltip, or the capture key when idle.
 pub fn refresh_tooltip(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
@@ -356,6 +478,33 @@ fn on_menu(app: &AppHandle, id: &str) {
         changed(app, &["task_items"]);
         return;
     }
+    if let Some(task_id) = id.strip_prefix(LANE_START_PREFIX) {
+        focus::dispatch(
+            app,
+            focus::Event::LaneStart {
+                task_id: task_id.into(),
+            },
+        );
+        return;
+    }
+    if let Some(task_id) = id.strip_prefix(LANE_PAUSE_PREFIX) {
+        focus::dispatch(
+            app,
+            focus::Event::LanePause {
+                task_id: task_id.into(),
+            },
+        );
+        return;
+    }
+    if let Some(task_id) = id.strip_prefix(LANE_DONE_PREFIX) {
+        focus::dispatch(
+            app,
+            focus::Event::LaneDone {
+                task_id: task_id.into(),
+            },
+        );
+        return;
+    }
     if let Some(city) = id.strip_prefix(CITY_PREFIX) {
         if let Err(error) = set_city(app, city) {
             log::warn!("could not set the location: {error}");
@@ -383,6 +532,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             // The sheet asks again past the hard stop or during a long break.
             windows::spawn_open_setup(app.clone(), block);
         }
+        RUN_START_ID => start_run(app),
         FOCUS_PAUSE_ID => {
             focus::dispatch(app, focus::Event::Pause);
         }
@@ -463,8 +613,10 @@ pub fn create(app: &AppHandle, capture_key: Option<&str>) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_ON_LEFT_CLICK, focus_tooltip, opens_main, short, tooltip};
-    use crate::focus::{Kind, Status};
+    use super::{
+        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, opens_main, short, start_run_text, tooltip,
+    };
+    use crate::focus::{Kind, LaneStatus, Status};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
     use tauri::{PhysicalPosition, Rect};
 
@@ -531,6 +683,36 @@ mod tests {
             Some("Paused · Coding skills · 10 min left")
         );
         assert_eq!(focus_tooltip(&status(None, 0, false)), None);
+    }
+
+    #[test]
+    fn lanes_show_their_state_and_wall_minutes() {
+        let lane = |running, done| LaneStatus {
+            id: "a".into(),
+            title: "Login bug".into(),
+            area_id: None,
+            area: None,
+            running,
+            done,
+            wall_min: 11,
+            paused_min: None,
+        };
+        assert_eq!(lane_text(&lane(true, false)), "▶ Login bug · 11 min");
+        assert_eq!(lane_text(&lane(false, false)), "⏸ Login bug · 11 min");
+        assert_eq!(lane_text(&lane(false, true)), "✓ Login bug · 11 min");
+    }
+
+    #[test]
+    fn start_run_names_the_proposed_tasks() {
+        let titles = |list: &[&str]| -> Vec<String> { list.iter().map(|t| (*t).into()).collect() };
+        assert_eq!(
+            start_run_text(&titles(&["Login bug"]), 30),
+            "Start run · Login bug · 30 min"
+        );
+        assert_eq!(
+            start_run_text(&titles(&["Kifiya", "Login bug", "Invoice"]), 25),
+            "Start run · Kifiya +2 · 25 min"
+        );
     }
 
     #[test]

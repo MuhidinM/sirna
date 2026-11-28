@@ -18,6 +18,7 @@ mod notify;
 mod prayer;
 mod reminders;
 mod review;
+mod run_plan;
 mod secrets;
 mod session;
 mod startup;
