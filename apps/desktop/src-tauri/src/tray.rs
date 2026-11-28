@@ -108,6 +108,16 @@ fn short(text: &str) -> String {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let status = {
+        let focus_state = app.state::<focus::FocusState>();
+        let machine = focus_state.machine.lock();
+        focus::status(&machine, clock::now_ms())
+    };
+    let focus_line = focus_tooltip(&status);
+    // The run proposal only shows with no session on: it is not worked out
+    // (Up next, anchors, prayer times, under the write lock) during one.
+    let idle = status.kind.is_none() || focus_line.is_none();
+
     let (top, last, offer_review, stopped, city, run) = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
@@ -122,10 +132,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             );
             (raw_id, body, blocked)
         });
-        let run = crate::run_plan::proposal(&conn, now).unwrap_or_else(|error| {
-            log::warn!("could not read Up next for the tray: {error}");
+        let run = if idle {
+            crate::run_plan::proposal(&conn, now).unwrap_or_else(|error| {
+                log::warn!("could not read Up next for the tray: {error}");
+                None
+            })
+        } else {
             None
-        });
+        };
         (
             top,
             last,
@@ -136,15 +150,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )
     };
 
-    let status = {
-        let focus_state = app.state::<focus::FocusState>();
-        let machine = focus_state.machine.lock();
-        focus::status(&machine, clock::now_ms())
-    };
-
     let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
     // Focus first: it is what the tray is used for during the day.
-    match (status.kind, focus_tooltip(&status)) {
+    match (status.kind, focus_line) {
         (Some(kind), Some(line)) => {
             items.push(Box::new(MenuItem::with_id(
                 app,
