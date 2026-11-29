@@ -97,6 +97,22 @@ Against the installed build (`pnpm ship`):
 - After calling off at 22:00, the tray at 08:00 the next day shows Call off the day again, not Resume day.
 - Leave the PC locked or off for a whole day (03:00 to 03:00). At the next unlock that day is off (reason blank); the next morning Today asks "Yesterday: no PC. Anything spent or earned?" and Add money opens Money's add form on that date. Nothing asks again after Add money or Nothing.
 
+## The push ladder (T-102)
+
+Against the installed build (`pnpm ship`), Settings → Pushes to start a run on Strict, something in Up next, no run since a while, nothing quiet (no call, prayer or full screen):
+
+- +5 min after the last run (or the day start): an important toast "Next: <task> · 10 min?" [Start ⏎] [10 min] [Later ▾]. Start starts the tray's proposed run; 10 min starts the same tasks for 10 min.
+- +20: "Just 10 min on <task>?" with "First step: …" when the task has one, and [I was working]. It replaces the first toast (one Sirna push in the action centre).
+- +35: the same, it stays on screen, and the tray icon turns amber.
+- +50: the run sheet appears without taking focus (keep typing in another app: the keys stay there). It shows once.
+- Every 15 min after: the sticky toast again. Restart Sirna between two steps: no step repeats.
+- Later ▾ → In 30 min / After lunch (only before 13:30) / Rest of today off. In 30 min: nothing for 30 min, then the ladder starts again at +5. Rest of today off calls off the day ("Day called off" toast).
+- Tray → Quiet 1 h: no pushes for an hour. The third Later or Quiet in a day asks "Make today Light?"; Yes makes Today light (half the finish line).
+- [I was working]: Today and the Dashboard show a completed run from the last run's end (or the day start) until now on the proposed tasks; the ladder starts over.
+- Walk away for 6 min or more while a push is due, then move the mouse: "Back? Next: <task> · 10 min" [Start ⏎] [I was working] [Later ▾], once.
+- Finish a run that reaches the finish line: "<k> of <target>. Day done." once, the tray turns green, and no pushes follow. The next day the tray is back to normal.
+- Settings → Gentle: one nudge only. Off: nothing, and the tray keeps its normal icon.
+
 ## Restore a backup (T-032)
 
 Sirna makes a checked copy once a day (`VACUUM INTO`, then `quick_check`) and before every migration. It keeps the newest 14 daily copies (`sirna-YYYY-MM-DD.db`) and 5 pre-migration copies in `D:\Sirna\backups` (next to the data when there is no D:).

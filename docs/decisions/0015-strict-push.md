@@ -20,3 +20,11 @@ Plan v3 asks Sirna to push you to start a run when you drift, firmly enough that
 - Call windows run from an event's start, not its end: a long meeting relies on the microphone and full-screen rules. Using `end_at` is a later change if that proves too loose.
 - Day marks and the first unlock come from #196. Until those tables exist, the day is normal and starts at wake + 15 min.
 - Changing a threshold means changing this ADR and the cargo tests in push.rs.
+
+## The ladder (#204)
+
+- **Once per occurrence.** An occurrence is one climb, from the last run or break end, a pause, or the day start (`push::occurrence`). Each level is sent at most once in it; `push.last` keeps what was sent today, so a restart repeats nothing.
+- **Later and Quiet restart the climb** from their end, so the first push after them is Nudge1 at +5, not the level the clock had reached.
+- **Back counts as the level due.** Coming back from 5 min or more away while a push is due shows Back instead of that level, once; the ladder goes on from there.
+- **[I was working]** records the occurrence (never before a run that ended since) until now as a completed, backdated run of Up next's tasks, with no lane spans, so its minutes are shared equally and count toward the finish line and pay.
+- **The tray** is the app icon tinted at run time (amber from Sticky, green at the finish line), so no second asset is shipped.

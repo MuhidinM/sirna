@@ -220,7 +220,7 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-099 | [#201](https://github.com/MuhidinM/sirna/issues/201) | Today, widget and tray for open days; night review with job reports    | R-DAY-05  | L    | todo   |
 | T-100 | [#202](https://github.com/MuhidinM/sirna/issues/202) | Can't now: waiting, later, not today, too big                          | R-DAY-06  | M    | todo   |
 | T-101 | [#203](https://github.com/MuhidinM/sirna/issues/203) | Strict push: when to stay silent                                       | R-PUSH-01 | M    | done   |
-| T-102 | [#204](https://github.com/MuhidinM/sirna/issues/204) | Strict push ladder                                                     | R-PUSH-02 | L    | todo   |
+| T-102 | [#204](https://github.com/MuhidinM/sirna/issues/204) | Strict push ladder                                                     | R-PUSH-02 | L    | done   |
 | T-103 | [#205](https://github.com/MuhidinM/sirna/issues/205) | Sirna learns your pace                                                 | R-LRN-01  | L    | todo   |
 | T-104 | [#206](https://github.com/MuhidinM/sirna/issues/206) | Career engine: interview mode, drill cards, story bank, holidays       | R-FWD-02  | L    | todo   |
 | T-105 | [#207](https://github.com/MuhidinM/sirna/issues/207) | Remove the block planner                                               | —         | M    | todo   |
