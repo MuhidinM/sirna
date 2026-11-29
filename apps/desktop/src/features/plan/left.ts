@@ -1,7 +1,7 @@
 /**
- * Time left on an open task (T-082). The floor is applied once, where a task
- * row becomes plan input (taskOnDay in dayplan.ts), so the planner, the chain
- * and the preview all see the same number. Why 10: docs/decisions/0012.
+ * Time left on an open task (T-082). The floor is applied where a task row
+ * becomes ledger input (ledgerRun.ts), so the packer and the lists see the
+ * same number. Why 10: docs/decisions/0012.
  */
 
 /**

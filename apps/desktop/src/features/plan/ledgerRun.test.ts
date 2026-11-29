@@ -11,12 +11,13 @@ import {
   ensureLedger,
   loadPackInput,
   runLedger,
+  weekCapacities,
   workWeekdays,
   type WriteLedger,
 } from "./ledgerRun";
 import { switchToOpen } from "./open";
 import { DEFAULT_ANSWERS, type Weekday } from "./routine";
-import { setupOps } from "./setup";
+import { setupOps } from "../../test/blockSetup";
 
 // Monday 30 Nov 2026, 02:30 in Addis: still Sunday's logical day (it starts at 03:00).
 const BEFORE_THREE = Date.parse("2026-11-30T02:30:00+03:00");
@@ -192,6 +193,11 @@ describe("loadPackInput", () => {
       },
     ]);
     expect((await loadPackInput(query, Date.now())).days[0]?.capacityMin).toBe(144);
+    // The week view measures each day against the same numbers (T-105).
+    const capacities = await weekCapacities(query, Date.now());
+    expect(capacities.get("2026-12-02")).toBe(0);
+    expect(capacities.get("2026-12-03")).toBe(72);
+    expect(capacities.get("2026-12-01")).toBe(144);
   });
 });
 

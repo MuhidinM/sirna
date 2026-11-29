@@ -5,9 +5,8 @@
 -- A deadline an old carry may have written (deadline_stale) is not shown or
 -- ranked as a deadline until you confirm it.
 -- A later step of a split task waits until the steps before it are done (T-051).
--- Rust reads the first three columns by position: keep id, title, status first.
 -- ?1 = logical date (YYYY-MM-DD), ?2 = start of that logical day (UTC epoch ms).
--- Shared by the tray (Rust, include_str!) and the Today screen (TypeScript, ?raw).
+-- Read only by Today's brief (TypeScript, ?raw).
 SELECT t.id, t.title, t.status, CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date, t.due_at, t.estimate_min,
        t.area_id, t.planned_date, t.deadline_stale, t.step_no,
        (SELECT count(*) FROM task_items AS step

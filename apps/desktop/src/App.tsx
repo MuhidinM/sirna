@@ -6,6 +6,7 @@ import { query, transact } from "./kernel/db";
 import { ulid } from "./kernel/ulid";
 import { healPlans } from "./features/plan/dayplan";
 import { followLedger, replaceLedger } from "./features/plan/ledgerRun";
+import { ensureOpen } from "./features/plan/open";
 import { systemClock } from "./kernel/clock";
 import { logicalDate } from "./kernel/dates";
 import { applyTheme, LOOK_SQL, THEME_EVENT, themeFromSetting } from "./theme/theme";
@@ -167,9 +168,18 @@ export function App() {
       ]),
       invoke<string | null>("take_screen").catch(() => null),
     ])
-      .then(([[row], pending]) => {
-        if (row?.value_json !== "true") setScreen("setup");
-        else setScreen(open(pending) ?? "today");
+      .then(async ([[row], pending]) => {
+        if (row?.value_json !== "true") {
+          setScreen("setup");
+          return;
+        }
+        // Open days are the only mode (T-105): set up before them, you get
+        // the switch once here. It is final; past days and old months keep
+        // their blocks.
+        await ensureOpen({ query, transact }, systemClock.now()).catch((error: unknown) =>
+          console.error("could not switch to open days", error),
+        );
+        setScreen(open(pending) ?? "today");
       })
       .catch(() => setScreen("today"));
 

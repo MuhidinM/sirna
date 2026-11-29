@@ -20,9 +20,9 @@ export function nextDate(date: string): string {
 export const REVIEW_SQL =
   "SELECT status, energy, spent_none, mind FROM day_reviews WHERE logical_date = ?";
 
-/** Open tasks on today's list or earlier: what "All the rest to tomorrow" moves. */
+/** Open tasks on today's list or earlier: what a day off's carry looks at (`carryOps`). */
 export const OPEN_DUE_SQL = `
-  SELECT id, title, carries, due_date, due_at FROM task_items
+  SELECT id, title, carries, due_date, due_at, planned_by FROM task_items
   WHERE deleted_at IS NULL AND status = 'todo' AND COALESCE(planned_date, due_date) <= ?1
   ORDER BY COALESCE(planned_date, due_date), created_at`;
 
@@ -65,10 +65,29 @@ export function chipsSince(today: string): string {
   return logicalDate(logicalDayStart(today) - 60 * DAY_MS + 60 * 60 * 1000);
 }
 
+/** A task as the night carry sees it. */
+export interface CarryTask {
+  id: string;
+  carries: number;
+  due_at?: number | null;
+  /** 'auto' when Sirna chose its day: the week packer owns it. */
+  planned_by?: string | null;
+}
+
 /**
- * Moves open tasks to tomorrow's list, counting the carry. Only the planned
- * day changes: the deadline stays what it was (T-050). Today's reminder time
- * has passed, so it is dropped. The system chose the day, so the week packer
+ * The night carry moves a task you dated, or one at a time `today`; a task
+ * Sirna dated (`planned_by` 'auto') is the week packer's to move (T-105),
+ * even with a deadline time on another day.
+ */
+export function carries(task: Pick<CarryTask, "due_at" | "planned_by">, today: string): boolean {
+  return task.planned_by !== "auto" || (task.due_at != null && logicalDate(task.due_at) === today);
+}
+
+/**
+ * Moves open tasks you dated to tomorrow's list, counting the carry; a task
+ * the week packer owns is left to it (`carries`). Only the planned day
+ * changes: the deadline stays what it was (T-050). Today's reminder time has
+ * passed, so it is dropped. The system chose the new day, so the week packer
  * may move it again (`planned_by` 'auto').
  *
  * A task with a time today ("call bank at 2pm") is an appointment, and its
@@ -79,15 +98,31 @@ export function chipsSince(today: string): string {
  * move, `carries` stays (`countRolls` false).
  */
 export function carryOps(
-  tasks: { id: string; carries: number; due_at?: number | null }[],
+  tasks: CarryTask[],
   tomorrow: string,
   { countRolls = true }: { countRolls?: boolean } = {},
 ): Op[] {
   const roll = countRolls ? 1 : 0;
   const today = logicalDate(logicalDayStart(tomorrow) - 12 * 60 * 60 * 1000);
-  return tasks.map((task) => {
-    if (task.due_at != null && logicalDate(task.due_at) === today) {
-      const at = task.due_at + DAY_MS;
+  return tasks
+    .filter((task) => carries(task, today))
+    .map((task): Op => {
+      if (task.due_at != null && logicalDate(task.due_at) === today) {
+        const at = task.due_at + DAY_MS;
+        return {
+          op: "update",
+          table: "task_items",
+          id: task.id,
+          values: {
+            planned_date: tomorrow,
+            planned_by: "auto",
+            due_date: tomorrow,
+            due_at: at,
+            remind_at: at,
+            carries: task.carries + roll,
+          },
+        };
+      }
       return {
         op: "update",
         table: "task_items",
@@ -95,25 +130,11 @@ export function carryOps(
         values: {
           planned_date: tomorrow,
           planned_by: "auto",
-          due_date: tomorrow,
-          due_at: at,
-          remind_at: at,
+          remind_at: null,
           carries: task.carries + roll,
         },
       };
-    }
-    return {
-      op: "update",
-      table: "task_items",
-      id: task.id,
-      values: {
-        planned_date: tomorrow,
-        planned_by: "auto",
-        remind_at: null,
-        carries: task.carries + roll,
-      },
-    };
-  });
+    });
 }
 
 export interface SpendingLine {

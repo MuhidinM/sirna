@@ -1,13 +1,11 @@
 /**
- * The desktop mini widget (plan §3.16; R-WID-01): Now, the timer and the
- * top 3, with one pinned cheat sheet if you chose one. On open days (T-099)
- * Now is the next run, Up next stands in for the top 3, and the bars line
- * gets the finish-line dots. Pure: main.ts feeds
- * it rows and draws what it returns.
+ * The desktop mini widget (plan §3.16; R-WID-01; open days, T-099): the next
+ * run, the timer, Up next's first three, the bars line with the finish-line
+ * dots, and one pinned cheat sheet if you chose one. Pure: main.ts feeds it
+ * rows and draws what it returns.
  */
 import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
 import { dayOff, type DayStatus } from "../features/plan/daymark";
-import { type BlockRow, firstStep, nowAndNext } from "../features/plan/now";
 import { type BarRow, barsLine } from "../features/forward/forward";
 import { nextRunText, runDots } from "../features/plan/openToday";
 
@@ -34,22 +32,22 @@ export interface WidgetLane {
 }
 
 export interface WidgetView {
-  /** "Now · Job hunt: CV" or "Next 14:00 · Gym", or nothing planned. */
+  /** "Next run · Login bug +2", "Run on", "On a break", or nothing up next. */
   now: string;
   timer: { label: string; clock: string; fraction: number; paused: boolean } | null;
   top: { title: string; done: boolean }[];
-  /** While a run's focus part is on, its lanes stand in for the Top 3. */
+  /** While a run's focus part is on, its lanes stand in for Up next. */
   lanes: WidgetLane[] | null;
   note: { title: string; lines: string[] } | null;
   /** This week's Forward bars, "Applied 2/5 · Learn 1.5/4 h"; empty with none set (T-097). */
   bars: string;
-  /** Open days (T-099): "3 of 8 runs ●●●○○○○○"; empty before the switch. */
+  /** "3 of 8 runs ●●●○○○○○"; empty while loading. */
   finish: string;
 }
 
 /**
- * Open days (T-099): the run the widget would start (Up next's proposal), Up
- * next's first tasks and today's runs against the finish line.
+ * The run the widget would start (Up next's proposal), Up next's first tasks
+ * and today's runs against the finish line (T-099).
  */
 export interface WidgetOpenDay {
   proposal: readonly { title: string }[];
@@ -73,38 +71,26 @@ export const NOTE_SQL = `SELECT n.title, n.body FROM note_items AS n
 export const CHEATS_SQL = `SELECT id, title FROM note_items
   WHERE kind = 'cheat' AND deleted_at IS NULL AND status != 'archived' ORDER BY title`;
 
-const clockFmt = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "Africa/Addis_Ababa",
-});
-
 export function clock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 export function widgetView(input: {
-  blocks: BlockRow[];
-  top: { title: string; status: string }[];
   focus: WidgetFocus | null;
   note: { title: string | null; body: string } | null;
   nowMs: number;
   bars?: readonly BarRow[];
-  /** Set after the switch to open days. */
-  open?: WidgetOpenDay | null;
+  /** Null until Up next has loaded. */
+  open: WidgetOpenDay | null;
 }): WidgetView {
-  const live = input.blocks.filter((block) => block.status !== "skipped");
-  const { now, next } = nowAndNext(live, input.nowMs);
-  const open = input.open ?? null;
+  const open = input.open;
   const focus = input.focus;
   let line = "Nothing planned right now";
-  // Open days: the next run, not a block (set times are only anchors). While
-  // a run or break is on, the proposal would be the run you are in: no "Next".
-  if (open && focus && focus.kind !== null) line = focus.kind === "focus" ? "Run on" : "On a break";
+  // The next run, not a block (set times are only anchors). While a run or
+  // break is on, the proposal would be the run you are in: no "Next".
+  if (focus && focus.kind !== null) line = focus.kind === "focus" ? "Run on" : "On a break";
   else if (open) line = nextRunText(open.proposal.map((task) => task.title));
-  else if (now) line = `Now · ${firstStep(now)}`;
-  else if (next) line = `Next ${clockFmt.format(next.start_at)} · ${firstStep(next)}`;
 
   const timer =
     focus && focus.kind !== null
@@ -151,9 +137,7 @@ export function widgetView(input: {
   return {
     now: line,
     timer,
-    top: open
-      ? open.upNext.slice(0, 3).map((task) => ({ title: task.title, done: false }))
-      : input.top.slice(0, 3).map((task) => ({ title: task.title, done: task.status === "done" })),
+    top: (open?.upNext ?? []).slice(0, 3).map((task) => ({ title: task.title, done: false })),
     lanes,
     note,
     bars: barsLine(input.bars ?? []),

@@ -1,7 +1,8 @@
 //! The tray icon and its native menu: no webview needed (plan §4.1).
 //!
-//! The menu shows today's top 3 as check items and "Last: … · Undo", and is
-//! rebuilt whenever data changes.
+//! The menu shows the run to start, Up next and "Last: … · Undo", and is
+//! rebuilt whenever data changes. Open days are the only mode (T-105): no
+//! top 3, no focus block to start on.
 
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -9,13 +10,11 @@ use tauri::{AppHandle, Emitter, Error, Manager, Wry};
 
 use crate::db::Db;
 use crate::hotkey::ActiveHotkey;
-use crate::{clock, focus, notify, review, tasks, windows};
+use crate::{clock, focus, review, tasks, windows};
 
 const TRAY_ID: &str = "sirna";
 const OPEN_ID: &str = "open";
 const QUIT_ID: &str = "quit";
-const TEST_TOAST_ID: &str = "test-toast";
-const TASK_PREFIX: &str = "task:";
 const UNDO_PREFIX: &str = "undo:";
 const FOCUS_START_ID: &str = "focus-start";
 const FOCUS_PAUSE_ID: &str = "focus-pause";
@@ -121,17 +120,6 @@ pub fn loops_text(count: usize) -> Option<String> {
     (count > 0).then(|| format!("Open loops · {count}"))
 }
 
-/// The focus block happening now, to start a session on from the tray.
-fn current_focus_block(conn: &rusqlite::Connection, now: i64) -> Option<String> {
-    conn.query_row(
-        "SELECT id FROM day_blocks WHERE deleted_at IS NULL AND kind = 'area'
-           AND start_at <= ?1 AND end_at > ?1 ORDER BY start_at LIMIT 1",
-        [now],
-        |row| row.get(0),
-    )
-    .ok()
-}
-
 /// Menu text kept short; native menus don't wrap.
 fn short(text: &str) -> String {
     let mut chars = text.chars();
@@ -154,11 +142,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     // (Up next, anchors, prayer times, under the write lock) during one.
     let idle = status.kind.is_none() || focus_line.is_none();
 
-    let (top, last, offer_review, stopped, city, run, called_off, up_next, loops) = {
+    let (last, offer_review, stopped, city, run, called_off, up_next, loops) = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
         let now = clock::now_ms();
-        let top = tasks::today_top(&conn, now).unwrap_or_default();
         // A capture you have changed since can't be undone here (F2): the
         // line stays, greyed, so the menu doesn't offer an Undo that refuses.
         let last = tasks::last_capture(&conn).map(|(raw_id, body)| {
@@ -195,7 +182,6 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         };
         let loops = tasks::open_loops(&conn, now).unwrap_or(0);
         (
-            top,
             last,
             review::offered(&conn, now),
             crate::guard::stopped_now(&conn, now),
@@ -325,27 +311,6 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?));
     }
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    if top.is_empty() {
-        items.push(Box::new(MenuItem::with_id(
-            app,
-            "empty",
-            "Nothing due today",
-            false,
-            None::<&str>,
-        )?));
-    } else {
-        for task in &top {
-            items.push(Box::new(CheckMenuItem::with_id(
-                app,
-                format!("{TASK_PREFIX}{}", task.id),
-                short(&task.title),
-                true,
-                task.done,
-                None::<&str>,
-            )?));
-        }
-    }
-    items.push(Box::new(PredefinedMenuItem::separator(app)?));
     items.push(Box::new(MenuItem::with_id(
         app,
         OPEN_ID,
@@ -389,13 +354,6 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "Location",
         true,
         &place_refs,
-    )?));
-    items.push(Box::new(MenuItem::with_id(
-        app,
-        TEST_TOAST_ID,
-        "Test notification",
-        true,
-        None::<&str>,
     )?));
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
     items.push(Box::new(MenuItem::with_id(
@@ -677,18 +635,6 @@ fn set_city(app: &AppHandle, city: &str) -> Result<(), String> {
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
-    if let Some(task_id) = id.strip_prefix(TASK_PREFIX) {
-        let result = {
-            let db = app.state::<Db>();
-            let mut conn = db.write.lock();
-            tasks::toggle_done(&mut conn, task_id, clock::now_ms())
-        };
-        if let Err(error) = result {
-            log::warn!("could not tick the task: {error}");
-        }
-        changed(app, &["task_items"]);
-        return;
-    }
     if let Some(task_id) = id.strip_prefix(UP_NEXT_PREFIX) {
         start_one(app, task_id);
         return;
@@ -745,15 +691,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         return;
     }
     match id {
-        FOCUS_START_ID => {
-            let block = {
-                let db = app.state::<Db>();
-                let conn = db.write.lock();
-                current_focus_block(&conn, clock::now_ms())
-            };
-            // The sheet asks again past the hard stop or during a long break.
-            windows::spawn_open_setup(app.clone(), block);
-        }
+        // The sheet asks again past the hard stop or during a long break.
+        FOCUS_START_ID => windows::spawn_open_setup(app.clone(), None),
         RUN_START_ID => start_run(app),
         QUIET_ID => crate::ladder::quiet(app),
         FOCUS_PAUSE_ID => {
@@ -775,7 +714,6 @@ fn on_menu(app: &AppHandle, id: &str) {
                 log::warn!("could not resume the day: {error}");
             }
         }
-        TEST_TOAST_ID => notify::show_check(app),
         QUIT_ID => {
             // Fold the WAL into sirna.db first, so a quit leaves one file
             // (what the restore steps in docs/smoke.md expect).

@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { logicalDate, showDate } from "../kernel/dates";
+import { logicalDate } from "../kernel/dates";
 import { type Op, type SqlValue, transact } from "../kernel/db";
 import { ulid } from "../kernel/ulid";
 import { localToEpoch } from "../capture/when";
@@ -37,30 +37,21 @@ import {
   spanOf,
   undoOps,
 } from "../features/plan/edit";
-import { AREA_TASKS_SQL, blockTaskLists, type JobTask } from "../features/plan/jobs";
-import { isOpenOn } from "../features/plan/open";
-import { shiftDate } from "../features/plan/dayplan";
-import { statusOps } from "../features/tasks/list";
 import { systemClock } from "../kernel/clock";
 import {
   type BlockRow,
   blockProgress,
   doneToggle,
   FOCUS_DONE_SHARE,
-  firstStep,
-  focusOffer,
-  formatMinutes,
   nowAndNext,
   skipToggle,
 } from "../features/plan/now";
 import { FinishBy } from "./FinishBy";
-import { type FocusStatus, startFocus } from "./Focus";
 import { IconPlus } from "./icons";
 import { cardLabel, laneBox, NOW_LABEL_GAP_PX, taskLine } from "./board";
-import { EventCard, NowCard, toneOf } from "./kit";
+import { EventCard, toneOf } from "./kit";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
-import { useOpenSince } from "./useOpenSince";
 
 const time = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -71,66 +62,6 @@ const time = new Intl.DateTimeFormat("en-GB", {
 /** "12.00", as in the reference: the day board only. */
 const dot = (ms: number) => time.format(ms).replace(":", ".");
 const range = (block: BlockRow) => `${dot(block.start_at)} – ${dot(block.end_at)}`;
-/** "12:00–13:00": times in prose (the Now card), as in the brief. */
-const span = (block: BlockRow) => `${time.format(block.start_at)}–${time.format(block.end_at)}`;
-/** "in 1 h" never breaks between "1" and "h" on the narrow card. */
-const unbroken = (text: string) => text.replace(/ /g, " ");
-
-/** The yellow Now card: the current block, or the next one, with the time left. */
-export function NowCards({
-  blocks,
-  nowMs,
-  focus,
-}: {
-  blocks: BlockRow[];
-  nowMs: number;
-  focus?: FocusStatus | undefined;
-}) {
-  const { now, next, minutesToNext } = nowAndNext(blocks, nowMs);
-  // Always offered while no session runs (rule 7); the sheet asks what it's for.
-  const offer = focusOffer(now, focus?.kind);
-  const focusButton = offer && (
-    <Button className="btn-orange" onClick={() => void startFocus(offer.blockId)}>
-      Start focus
-    </Button>
-  );
-  if (now) {
-    const left = Math.max(0, Math.round((now.end_at - nowMs) / 60_000));
-    return (
-      <NowCard
-        when={span(now)}
-        left={unbroken(`${formatMinutes(left)} left`)}
-        title={now.title}
-        sub={
-          <>
-            {now.kind === "area" && (
-              <>
-                First step: {firstStep(now)}
-                <br />
-              </>
-            )}
-            {next && minutesToNext !== undefined
-              ? `Next: ${next.title} at ${time.format(next.start_at)} · ${unbroken(`in ${formatMinutes(minutesToNext)}`)}`
-              : "Nothing after this today."}
-          </>
-        }
-      >
-        {focusButton}
-      </NowCard>
-    );
-  }
-  return (
-    <NowCard
-      when={next ? `Next at ${time.format(next.start_at)}` : "Free time"}
-      left={next && minutesToNext !== undefined ? formatMinutes(minutesToNext) : null}
-      title={next ? next.title : "Nothing else today"}
-      sub={next ? "Free time until then." : "The rest of the day is yours."}
-    >
-      {focusButton}
-    </NowCard>
-  );
-}
-
 /** The board fits about this tall; a long day packs its hours closer. */
 const BOARD_PX = 680;
 const MAX_PX_PER_MIN = 1.1;
@@ -207,8 +138,6 @@ export function Timeline({
   blocks,
   nowMs,
   date,
-  blockTasks,
-  onDone,
   edit,
   label = "Today's plan",
 }: {
@@ -216,16 +145,11 @@ export function Timeline({
   nowMs: number;
   /** The logical date shown; today when left out. */
   date?: string;
-  /** The open tasks listed inside each block, by block id (rule 6; `blockTaskLists`). */
-  blockTasks?: Map<string, JobTask[]>;
-  onDone?: (task: JobTask) => void;
   edit?: BoardEdit;
   label?: string;
 }) {
   const day = date ?? logicalDate(nowMs);
   const today = logicalDate(nowMs);
-  // A block whose task list is opened in full.
-  const [open, setOpen] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   /** Counts add clicks: each one opens a fresh popover (`editorKey`). */
@@ -511,19 +435,12 @@ export function Timeline({
             const minutes = (block.end_at - block.start_at) / 60_000;
             const short = minutes * perMin < SHORT_PX;
             const dragging = drag?.id === block.id && drag.moved;
-            // One block per area lists that area's open tasks (rule 6).
-            const tasks = blockTasks?.get(block.id) ?? [];
             const next = nextInLane(block);
             const room = next === null || dragging ? Infinity : y(next) - y(block.start_at) - 3;
             const height = Math.max(
               18,
               Math.min(room, Math.max(MIN_CARD_PX - 4, y(block.end_at) - y(block.start_at) - 4)),
             );
-            const expanded = open === block.id;
-            // As many tasks as the card has room for; the rest behind "+N more".
-            const fits = short ? 0 : Math.max(1, Math.floor((height - 64) / 22));
-            const shownTasks = expanded ? tasks : tasks.slice(0, fits);
-            const hidden = tasks.length - shownTasks.length;
             const skipped = block.status === "skipped";
             // Focus on a block counts toward it; 80% of its length (or Done) finishes it.
             const progress = blockProgress(block);
@@ -533,9 +450,8 @@ export function Timeline({
                 : "";
             const style: CSSProperties = {
               top: y(block.start_at),
-              height: expanded ? "auto" : height,
-              minHeight: expanded ? height : undefined,
-              zIndex: expanded || dragging ? 6 : undefined,
+              height,
+              zIndex: dragging ? 6 : undefined,
               ...laneBox(lane),
             };
             const color = block.color ?? "admin";
@@ -551,8 +467,7 @@ export function Timeline({
                   faded={(day === today && block.end_at <= nowMs) || progress.done || skipped}
                   current={day === today && block.id === now?.id}
                   className={[
-                    short && !expanded ? "short" : "",
-                    expanded ? "expanded" : "",
+                    short ? "short" : "",
                     dragging ? "dragging" : "",
                     edit ? "editable" : "",
                   ]
@@ -575,34 +490,6 @@ export function Timeline({
                     : {})}
                 >
                   {!short && taskName && <span className="event-label">{taskName}</span>}
-                  {shownTasks.length > 0 && (
-                    <ul className="event-check" aria-label={`${block.title} tasks`}>
-                      {shownTasks.map((task) => (
-                        <li key={task.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={false}
-                              onChange={() => onDone?.(task)}
-                            />
-                            {/* One span, so the time and due date wrap with the title, not as columns. */}
-                            <span>
-                              {task.due_at !== null && task.due_at !== undefined && (
-                                <span className="event-at">{dot(task.due_at)} </span>
-                              )}
-                              {task.title}
-                              {task.due_date && !(task.due_at && task.due_date === day) && (
-                                <span className="event-due">
-                                  {" "}
-                                  · due {showDate(task.due_date, today)}
-                                </span>
-                              )}
-                            </span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                   {focusText && (
                     <div
                       className="event-progress"
@@ -619,20 +506,6 @@ export function Timeline({
                         }}
                       />
                     </div>
-                  )}
-                  {(hidden > 0 || expanded) && tasks.length > 0 && (
-                    <button
-                      type="button"
-                      className="event-more"
-                      aria-expanded={expanded}
-                      onClick={() => setOpen(expanded ? null : block.id)}
-                    >
-                      {expanded
-                        ? "Show less"
-                        : shownTasks.length === 0
-                          ? `${tasks.length} task${tasks.length === 1 ? "" : "s"}`
-                          : `+${hidden} more`}
-                    </button>
                   )}
                   {edit && (
                     <span
@@ -913,22 +786,12 @@ const BOARD_AREAS_SQL =
   "SELECT id, name FROM area_items WHERE deleted_at IS NULL AND active = 1 ORDER BY priority_rank";
 
 /**
- * What a day's board needs besides its blocks: each area's open tasks for the
- * cards (a task with its own block that day isn't listed again), and the
- * areas and tasks the popover picks from.
+ * What a day's board needs besides its blocks: the areas and tasks the
+ * popover picks from. Blocks hold no task lists on open days (ADR 0013):
+ * Up next orders the work.
  */
-export function useBoard(date: string, blocks: BlockRow[], nowMs: number) {
-  const areaRows = useLiveQuery<AreaTaskRow>(AREA_TASKS_SQL, [shiftDate(date, 7)]);
-  // An open day lists no checklists inside blocks: Up next orders the work (ADR 0013).
-  const open = isOpenOn(useOpenSince(), date);
+export function useBoard() {
   const areas = useLiveQuery<{ id: string; name: string }>(BOARD_AREAS_SQL);
   const tasks = useLiveQuery<BoardTask & Record<string, string | number | null>>(BOARD_TASKS_SQL);
-  return {
-    blockTasks: blockTaskLists(blocks, open ? [] : areaRows.rows, nowMs),
-    edit: { areas: areas.rows, tasks: tasks.rows } satisfies BoardEdit,
-    onDone: (task: JobTask) =>
-      void transact("user", statusOps(task, "done", systemClock.now()), `task:${task.id}`),
-  };
+  return { edit: { areas: areas.rows, tasks: tasks.rows } satisfies BoardEdit };
 }
-
-type AreaTaskRow = JobTask & Record<string, string | number | null>;

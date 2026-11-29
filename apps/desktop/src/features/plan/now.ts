@@ -137,21 +137,3 @@ export function formatEstimate(minutes: number): string {
   const whole = Math.max(1, Math.round(minutes));
   return `~${formatMinutes(whole < 60 ? whole : Math.round(whole / 5) * 5)}`;
 }
-
-/** The first step to show for a block: its task, else the block's own title. */
-export function firstStep(block: BlockRow): string {
-  return block.task_title ?? block.title;
-}
-
-/**
- * What the Now card's Start focus does (time first §1 rule 7): always offered
- * while no session runs; during a block it starts on that block, otherwise
- * on nothing, and the focus sheet asks what it's for. Null while a session runs.
- */
-export function focusOffer(
-  now: Pick<BlockRow, "id"> | undefined,
-  running: string | null | undefined,
-): { blockId: string | null } | null {
-  if (running) return null;
-  return { blockId: now?.id ?? null };
-}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_ANSWERS, defaultRoutine, toMinutes } from "../plan/routine";
+import { DEFAULT_ANSWERS, toMinutes } from "../plan/routine";
+import { blockRoutine } from "../../test/blockSetup";
 import {
   admitStatus,
   areaCommitted,
@@ -268,7 +269,7 @@ describe("ideas without a date (slot finder)", () => {
 });
 
 describe("the template week", () => {
-  const blocks = defaultRoutine(DEFAULT_ANSWERS).map((block): TemplateBlock => ({
+  const blocks = blockRoutine(DEFAULT_ANSWERS).map((block): TemplateBlock => ({
     weekday: block.weekday,
     start_min: block.startMin,
     duration_min: block.durationMin,
@@ -335,7 +336,7 @@ describe("helpers", () => {
 describe("loading the week from the database", () => {
   it("matches the hand count on a fresh setup", async () => {
     const { openTestDb } = await import("../../test/sqlite");
-    const { setupOps } = await import("../plan/setup");
+    const { setupOps } = await import("../../test/blockSetup");
     const db = openTestDb();
     let n = 0;
     const ops = setupOps(

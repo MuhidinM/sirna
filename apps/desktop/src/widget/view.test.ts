@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { localToEpoch } from "../capture/when";
-import { type BlockRow } from "../features/plan/now";
 import { openTestDb } from "../test/sqlite";
 import { clock, CHEATS_SQL, dayButton, NOTE_SQL, timerSummary, widgetView } from "./view";
 
@@ -9,20 +8,7 @@ const at = (hhmm: string) => {
   const [h = 0, m = 0] = hhmm.split(":").map(Number);
   return localToEpoch("2026-11-12", h * 60 + m);
 };
-const block = (id: string, from: string, to: string, extra: Partial<BlockRow> = {}): BlockRow => ({
-  id,
-  start_at: at(from),
-  end_at: at(to),
-  kind: "area",
-  area_id: null,
-  task_id: null,
-  title: id,
-  status: "planned",
-  color: null,
-  task_title: null,
-  ...extra,
-});
-const base = { blocks: [], top: [], focus: null, note: null, nowMs: at("10:00") };
+const base = { focus: null, note: null, nowMs: at("10:00"), open: null };
 
 describe("the desktop widget", () => {
   it("shows this week's Forward bars in one line, and nothing with none set", () => {
@@ -37,7 +23,7 @@ describe("the desktop widget", () => {
     expect(view.bars).toBe("Applied 2/5 · Learn 1.5/4 h");
   });
 
-  it("on open days shows the next run, Up next and the finish-line dots (T-099)", () => {
+  it("shows the next run, Up next and the finish-line dots (T-099)", () => {
     const open = {
       proposal: [{ title: "Login bug" }, { title: "Invoice export" }],
       upNext: [
@@ -49,20 +35,15 @@ describe("the desktop widget", () => {
       runs: 3,
       target: 8,
     };
-    const view = widgetView({
-      ...base,
-      blocks: [block("gym", "09:00", "11:00")],
-      top: [{ title: "Old top", status: "todo" }],
-      open,
-    });
+    const view = widgetView({ ...base, open });
     expect(view.now).toBe("Next run · Login bug +1");
     expect(view.top.map((task) => task.title)).toEqual(["Login bug", "Invoice export", "Kifiya"]);
     expect(view.finish).toBe("3 of 8 runs ●●●○○○○○");
-    // Before the switch: the block day as it was, no dots.
-    const before = widgetView({ ...base, blocks: [block("gym", "09:00", "11:00")] });
-    expect(before.now).toBe("Now · gym");
-    expect(before.finish).toBe("");
-    // A run on: its lanes stand in for Up next, as for the top 3.
+    // Still loading: no line, no dots.
+    expect(widgetView(base).now).toBe("Nothing planned right now");
+    expect(widgetView(base).finish).toBe("");
+    expect(widgetView({ ...base, open: { ...open, proposal: [] } }).now).toBe("Nothing up next");
+    // A run on: its lanes stand in for Up next.
     const running = widgetView({
       ...base,
       open,
@@ -97,23 +78,6 @@ describe("the desktop widget", () => {
     expect(resting.now).toBe("On a break");
   });
 
-  it("shows the block now, with its task", () => {
-    const view = widgetView({
-      ...base,
-      blocks: [block("Job hunt", "09:30", "11:00", { task_title: "Send CV" })],
-    });
-    expect(view.now).toBe("Now · Send CV");
-  });
-
-  it("shows the next block when nothing is on, and says when nothing is planned", () => {
-    expect(widgetView({ ...base, blocks: [block("Gym", "14:00", "15:00")] }).now).toBe(
-      "Next 14:00 · Gym",
-    );
-    expect(widgetView(base).now).toBe("Nothing planned right now");
-    const skipped = block("Gym", "09:00", "11:00", { status: "skipped" });
-    expect(widgetView({ ...base, blocks: [skipped] }).now).toBe("Nothing planned right now");
-  });
-
   it("draws the timer ring from what is left", () => {
     const view = widgetView({
       ...base,
@@ -140,24 +104,7 @@ describe("the desktop widget", () => {
     ).toBeNull();
   });
 
-  it("keeps the top 3 and marks done ones", () => {
-    const view = widgetView({
-      ...base,
-      top: [
-        { title: "a", status: "todo" },
-        { title: "b", status: "done" },
-        { title: "c", status: "todo" },
-        { title: "d", status: "todo" },
-      ],
-    });
-    expect(view.top).toEqual([
-      { title: "a", done: false },
-      { title: "b", done: true },
-      { title: "c", done: false },
-    ]);
-  });
-
-  it("lists a run's lanes in place of the top 3, with the paused reminder", () => {
+  it("lists a run's lanes in place of Up next, with the paused reminder", () => {
     const lane = {
       area_id: "joba",
       area: "Job A",
@@ -178,7 +125,7 @@ describe("the desktop widget", () => {
         { ...lane, id: "inv", title: "Invoice", area: null, done: true, wall_min: 4 },
       ],
     };
-    const view = widgetView({ ...base, top: [{ title: "a", status: "todo" }], focus });
+    const view = widgetView({ ...base, focus });
     expect(view.lanes).toEqual([
       {
         id: "k",

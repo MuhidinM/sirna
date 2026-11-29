@@ -206,7 +206,6 @@ describe("a task's day apart from its deadline (T-050)", () => {
     const [top] = db.prepare(todayTopSql).all("2026-11-14", dayStart);
     expect(top).toMatchObject({ id: "cv", due_date: null, deadline_stale: 1 });
     expect(db.prepare(DUE_SQL).all("2026-11-14")[0]).toMatchObject({ due_date: null });
-    expect(db.prepare(OPEN_TASKS_SQL).all("2026-11-14")[0]).toMatchObject({ due_date: null });
   });
 
   it("never corrects a history guess on an Also due row", () => {

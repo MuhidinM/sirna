@@ -17,7 +17,6 @@ import {
   runDots,
   runsTodayParams,
   setTimeRows,
-  todayMode,
 } from "./openToday";
 
 // Wednesday 11 Nov 2026, 10:00 in Addis Ababa.
@@ -31,17 +30,6 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
 });
 afterEach(() => vi.useRealTimers());
-
-describe("Today's sections", () => {
-  it("keeps the block day before the switch and shows the open day after", () => {
-    expect(todayMode(null, TODAY)).toBe("block");
-    expect(todayMode("2026-11-12", TODAY)).toBe("block");
-    expect(todayMode(TODAY, TODAY)).toBe("open");
-    expect(todayMode("2026-11-01", TODAY)).toBe("open");
-    // Still loading: neither, so the old day doesn't flash.
-    expect(todayMode(undefined, TODAY)).toBe("loading");
-  });
-});
 
 describe("Enter to start", () => {
   const enter: EnterKey = {

@@ -8,12 +8,11 @@ import { ask } from "../features/ai/ask";
 import { aiUnavailable } from "../features/ai/codes";
 import { splitOps } from "../features/ai/facts";
 import { STRICT_SQL, strictOrNull } from "../features/ai/strict";
-import { label, SPLIT, SPLIT_MAX_MIN, type SplitReply } from "../features/ai/touchpoints";
+import { label, SPLIT, type SplitReply } from "../features/ai/touchpoints";
 import { ulid } from "../kernel/ulid";
-import { LATER_STEPS_SQL, stepLabel } from "../features/tasks/list";
+import { LATER_STEPS_SQL } from "../features/tasks/list";
 import { TODAY_PARSER_ID, todayTask } from "../capture/today";
 import { toOps } from "../capture/ops";
-import { Estimate } from "./Estimate";
 import { ensureRepeats } from "../features/tasks/repeat";
 import { AWAY_SQL, awayUntil, returnLabel } from "../features/plan/away";
 import { ensureDayPlan, weekStart } from "../features/plan/dayplan";
@@ -21,10 +20,8 @@ import { ensureLedger, replaceLedger } from "../features/plan/ledgerRun";
 import { ensureCalib, replaceCalib } from "../features/plan/calib";
 import { useWeekOutcomes } from "./WeekAhead";
 import {
-  DUE_SQL,
   INBOX_SQL,
   SPENT_TODAY_SQL,
-  taskMeta,
   todayParams,
   todayTopSql,
   WAITING_SQL,
@@ -32,22 +29,12 @@ import {
 import { type BlockRow, lightDayTop, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
-import { CantNow } from "./CantNow";
-import { StuckAsk, useStuck } from "./Stuck";
-import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
-import { FinishBy } from "./FinishBy";
-import { ForwardAsks, ForwardBars } from "./Forward";
-import { CareerAsks, DrillDue } from "./Career";
-import { isDrillTask } from "../features/career/drill";
-import { Missed } from "./Missed";
-import { OpenDaysCard } from "./OpenDays";
-import { useOpenSince } from "./useOpenSince";
-import { todayMode } from "../features/plan/openToday";
+import { ForwardAsks } from "./Forward";
+import { CareerAsks } from "./Career";
 import { Bars, DoneToday, NextRun, SetTimes, UpNext } from "./TodayOpen";
 import { TodayMoney } from "./Money";
-import { FocusPanel, useFocus } from "./Focus";
-import { NowCards, Timeline, useBoard } from "./Timeline";
+import { useFocus } from "./Focus";
 import { FocusWeek } from "./FocusWeek";
 import { IconPlus } from "./icons";
 import { PanelHead } from "./kit";
@@ -81,9 +68,6 @@ interface TaskRow extends Record<string, string | number | null> {
 
 /** What the split needs that today's rows don't carry: part of the day and step place. */
 const SPLIT_FACTS_SQL = "SELECT planned_window, parent_id, step_no FROM task_items WHERE id = ?";
-
-/** A task this long can be split into steps (plan §7.3, the AI's suggestion). */
-export const SPLIT_FROM_MIN = 90;
 
 /**
  * Split with AI: shows the proposed steps; nothing changes until "Use these
@@ -187,88 +171,6 @@ const longWeekday = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
   timeZone: "Africa/Addis_Ababa",
 });
-function toggle(task: TaskRow) {
-  const done = task.status !== "done";
-  void transact("user", [
-    {
-      op: "update",
-      table: "task_items",
-      id: task.id,
-      values: { status: done ? "done" : "todo", completed_at: done ? systemClock.now() : null },
-    },
-  ]);
-}
-
-function TaskLine({
-  task,
-  today,
-  stuck = false,
-  asked = {},
-}: {
-  task: TaskRow;
-  today: string;
-  /** Its time left didn't drop over its last 2 runs (T-103): ask once. */
-  stuck?: boolean;
-  asked?: Record<string, string>;
-}) {
-  const [splitting, setSplitting] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const [cantNow, setCantNow] = useState(false);
-  const big =
-    task.status === "todo" &&
-    (task.estimate_min ?? 0) >= SPLIT_FROM_MIN &&
-    (task.estimate_min ?? 0) <= SPLIT_MAX_MIN;
-  // An open task shows its time guess and where it came from; a done one just its time.
-  const open = task.status !== "done";
-  const rest = taskMeta(task, today, { estimate: !open });
-  return (
-    <li className="task">
-      <label>
-        <input type="checkbox" checked={task.status === "done"} onChange={() => toggle(task)} />
-        <span className={task.status === "done" ? "done" : undefined}>
-          {stepLabel(task.step_no, task.step_total) && (
-            <span className="meta">{stepLabel(task.step_no, task.step_total)} </span>
-          )}
-          {task.title}
-        </span>
-      </label>
-      <span className="meta">
-        {open && <Estimate task={task} />}
-        {open && rest && " · "}
-        {rest}
-        {open && isDrillTask(task.title) && <DrillDue today={today} />}
-        {big && !splitting && (
-          <Button className="split-button" onClick={() => setSplitting(true)}>
-            Split
-          </Button>
-        )}
-        {task.status === "todo" && !finishing && (
-          <Button className="split-button" onClick={() => setFinishing(true)}>
-            Finish by…
-          </Button>
-        )}
-        {task.status === "todo" && !cantNow && (
-          <Button className="split-button" onClick={() => setCantNow(true)}>
-            Can&apos;t now
-          </Button>
-        )}
-      </span>
-      {stuck && !splitting && (
-        <StuckAsk task={task} today={today} asked={asked} onSplit={() => setSplitting(true)} />
-      )}
-      {splitting && <SplitTask task={task} onClose={() => setSplitting(false)} />}
-      {finishing && (
-        <FinishBy
-          taskId={task.id}
-          defaultDate={task.due_date}
-          onClose={() => setFinishing(false)}
-        />
-      )}
-      {cantNow && <CantNow taskId={task.id} onClose={() => setCantNow(false)} />}
-    </li>
-  );
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -332,8 +234,8 @@ export function Today({
       () => undefined,
     );
   }, [today, nowMs]);
+  // The brief's task lines read the day's tasks (due or planned today).
   const top = useLiveQuery<TaskRow>(todayTopSql, [today, dayStart]);
-  const due = useLiveQuery<TaskRow>(DUE_SQL, [today]);
   const waiting = useLiveQuery<{
     id: string;
     title: string;
@@ -347,11 +249,6 @@ export function Today({
     today,
   ]);
   const minuteNow = useMinute();
-  // Each area's tasks inside its blocks (rule 6); the board is editable (rule 8).
-  const board = useBoard(today, blocks.rows, minuteNow);
-  // Open days (ADR 0013, T-099): five sections, no Top 3, board or Missed.
-  const mode = todayMode(useOpenSince(), today);
-  const open = mode === "open";
   const away = useLiveQuery<{ value_json: string }>(AWAY_SQL);
   const backOn = awayUntil(away.rows[0]?.value_json, today);
   const focus = useFocus();
@@ -364,25 +261,14 @@ export function Today({
   const showPrayer = prayer !== null && prayerSettings.enabled;
   const ramadan = showPrayer ? ramadanLine(prayerSettings.ramadanStart, prayerDay, prayer) : null;
 
-  // A light day keeps one task in Top 3 (F53); the rest stay under Also due.
+  // A light day keeps one task in the brief (F53).
   const light = lightDayTop(top.rows, blocks.rows);
-  const topIds = new Set(light.top.map((task) => task.id));
-  const moreDue = due.rows.filter((task) => !topIds.has(task.id));
-  // Stuck? on a row whose time left didn't drop over its last 2 runs (T-103).
-  const { stuck, asked } = useStuck([...light.top, ...moreDue], today);
-  const error =
-    top.error ?? due.error ?? waiting.error ?? inbox.error ?? spent.error ?? blocks.error;
+  const error = top.error ?? waiting.error ?? inbox.error ?? spent.error ?? blocks.error;
 
-  // The logical day (D22: it starts at 03:00), as the board and the brief
-  // count it: at 00:30 it is still the evening before. Never a year for "today".
+  // The logical day (D22: it starts at 03:00), as the brief counts it: at
+  // 00:30 it is still the evening before. Never a year for "today".
   const weekday = longWeekday.format(Date.parse(`${today}T12:00:00+03:00`));
   const dayMonth = showDate(today);
-  const nowCards = (
-    <>
-      <NowCards blocks={blocks.rows} nowMs={minuteNow} focus={focus} />
-      {focus && focus.kind !== null && <FocusPanel status={focus} />}
-    </>
-  );
   const prayerLineEl = showPrayer && (
     <p className="meta today-prayer" aria-label="Prayer times today">
       {prayerLine(prayer)}
@@ -394,23 +280,22 @@ export function Today({
       )}
     </p>
   );
+  // Away mode pauses the brief (plan §3.11), as the banner says.
   const brief = !backOn && !top.loading && !blocks.loading && (
     <Brief nowMs={minuteNow} today={today} blocks={blocks.rows} top={light.top} />
   );
 
+  // Open days (ADR 0013, T-099, T-105): the next run, Up next, set times, the
+  // bars and what got done. No Top 3, hour board or Missed.
   return (
     <main className="page today">
       <div className="layout-split">
         <aside className="side" aria-label="Today at a glance">
           <MonthPanel today={today} onOpen={onOpenPlan} />
-          {mode === "block" && <div className="today-now in-side">{nowCards}</div>}
           <LooseEnds inbox={inbox.rows} total={inboxTotal} waiting={waiting.rows} today={today} />
         </aside>
 
         <div className="main">
-          {/* Below 1200px the side column drops under the board; the Now card
-              (Start focus) shows here instead, at the top. CSS shows one of the two. */}
-          {mode === "block" && <div className="today-now in-main">{nowCards}</div>}
           <section className="canvas" aria-labelledby="today-title">
             <header className="canvas-head">
               <h1 id="today-title" className="page-title">
@@ -421,13 +306,9 @@ export function Today({
                 <IconPlus size={16} /> Capture
               </Button>
             </header>
-            {!open && prayerLineEl}
             <p className="meta today-hint">
-              {open
-                ? "Enter starts the next run. Capture anything with your capture key."
-                : "Capture anything with your capture key; it shows up here."}
+              Enter starts the next run. Capture anything with your capture key.
             </p>
-            {!open && <ForwardBars nowMs={minuteNow} />}
 
             {backOn && (
               <p className="row meta notice" role="status">
@@ -437,105 +318,29 @@ export function Today({
             )}
             {/* Call off the day, Resume day, an off or light day (T-094). */}
             {!backOn && <DayMark today={today} onOpenMoney={onOpenMoney} />}
-            <OpenDaysCard />
             {error && (
               <p role="alert" className="error">
                 Couldn&apos;t load today: {error}
               </p>
             )}
-            {!open && <CheckoutCard dayStart={dayStart} />}
             <ForwardAsks today={today} dayStart={dayStart} nowMs={nowMs} />
             <CareerAsks today={today} nowMs={minuteNow} />
 
-            {/* Away mode pauses the brief (plan §3.11), as the banner says. On
-                open days it follows the five sections: the next run comes first. */}
-            {!open && brief}
-
-            {open ? (
-              <div className="today-cols today-open">
-                <div className="today-tasks">
-                  <NextRun focus={focus} dayStart={dayStart} />
-                  <WeekOutcomes monday={weekStart(today)} />
-                  <UpNext nowMs={minuteNow} today={today}>
-                    <AddForToday today={today} />
-                  </UpNext>
-                </div>
-                <div className="today-side">
-                  <SetTimes blocks={blocks.rows} nowMs={minuteNow} prayer={prayerLineEl} />
-                  <Bars nowMs={minuteNow} today={today} dayStart={dayStart} />
-                  <DoneToday today={today} dayStart={dayStart} />
-                </div>
-                <div className="today-brief">{brief}</div>
+            <div className="today-cols today-open">
+              <div className="today-tasks">
+                <NextRun focus={focus} dayStart={dayStart} />
+                <WeekOutcomes monday={weekStart(today)} />
+                <UpNext nowMs={minuteNow} today={today}>
+                  <AddForToday today={today} />
+                </UpNext>
               </div>
-            ) : (
-              mode === "block" && (
-                <div className="today-cols">
-                  <div className="today-tasks">
-                    <WeekOutcomes monday={weekStart(today)} />
-
-                    <section aria-labelledby="top3">
-                      <h2 id="top3">{light.light ? "Top task" : "Top 3"}</h2>
-                      {light.light && (
-                        <p className="meta">
-                          {light.light === "rest"
-                            ? "Rest day: one task at most."
-                            : "Light day: two drained nights, so one task is enough."}
-                        </p>
-                      )}
-                      {top.rows.length === 0 && !top.loading ? (
-                        <p className="empty">
-                          Tasks due or planned for today show up here; capture one with a date.
-                        </p>
-                      ) : (
-                        <ul className="task-rows">
-                          {light.top.map((task) => (
-                            <TaskLine
-                              key={task.id}
-                              task={task}
-                              today={today}
-                              stuck={stuck.has(task.id)}
-                              asked={asked}
-                            />
-                          ))}
-                        </ul>
-                      )}
-                      <AddForToday today={today} />
-                    </section>
-
-                    {moreDue.length > 0 && (
-                      <section aria-labelledby="due">
-                        <h2 id="due">Also due</h2>
-                        <ul className="task-rows">
-                          {moreDue.map((task) => (
-                            <TaskLine
-                              key={task.id}
-                              task={task}
-                              today={today}
-                              stuck={stuck.has(task.id)}
-                              asked={asked}
-                            />
-                          ))}
-                        </ul>
-                      </section>
-                    )}
-
-                    <Missed today={today} nowMs={minuteNow} blocks={blocks.rows} />
-                  </div>
-
-                  <section className="today-plan" aria-labelledby="plan">
-                    <h2 id="plan">Today&apos;s plan</h2>
-                    <Timeline
-                      blocks={blocks.rows}
-                      nowMs={minuteNow}
-                      date={today}
-                      blockTasks={board.blockTasks}
-                      onDone={board.onDone}
-                      edit={board.edit}
-                    />
-                  </section>
-                </div>
-              )
-            )}
+              <div className="today-side">
+                <SetTimes blocks={blocks.rows} nowMs={minuteNow} prayer={prayerLineEl} />
+                <Bars nowMs={minuteNow} today={today} dayStart={dayStart} />
+                <DoneToday today={today} dayStart={dayStart} />
+              </div>
+              <div className="today-brief">{brief}</div>
+            </div>
           </section>
 
           <div className="panel-row">

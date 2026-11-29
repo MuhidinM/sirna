@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openTestDb } from "../../test/sqlite";
-import { OPEN_TASKS_SQL } from "../plan/dayplan";
-import { JOB_SHARE_MINUTES_SQL, TASK_SHARE_SQL } from "./share";
+import { LEDGER_TASKS_SQL } from "../plan/ledgerRun";
+import { JOB_SHARE_MINUTES_SQL } from "./share";
 
 type Db = ReturnType<typeof openTestDb>;
 
@@ -151,25 +151,9 @@ describe("v_focus_share", () => {
     ).run(min(0), min(5));
     expect(db.prepare("SELECT count(*) AS n FROM v_focus_share").get()).toEqual({ n: 0 });
   });
-
-  it("sums per task for the remaining-time query", () => {
-    const db = openTestDb();
-    task(db, "a", null);
-    task(db, "b", null);
-    session(db, "old", 0, 20, { task: "a" });
-    session(db, "r", 30, 50);
-    lane(db, "r", "a", null, 1);
-    lane(db, "r", "b", null, 2);
-    span(db, "r", "a", 30, 50);
-    span(db, "r", "b", 30, 50);
-    const rows = db.prepare(TASK_SHARE_SQL).all() as { task_id: string; minutes: number }[];
-    const byTask = Object.fromEntries(rows.map((row) => [row.task_id, row.minutes]));
-    expect(byTask.a).toBeCloseTo(30, 6);
-    expect(byTask.b).toBeCloseTo(10, 6);
-  });
 });
 
-describe("time left on a task in a run (OPEN_TASKS_SQL)", () => {
+describe("effort on a task in a run (LEDGER_TASKS_SQL)", () => {
   it("subtracts each task's share, not the whole run, and only from its own task", () => {
     const db = openTestDb();
     task(db, "a", null);
@@ -181,13 +165,11 @@ describe("time left on a task in a run (OPEN_TASKS_SQL)", () => {
     lane(db, "r", "b", null, 2);
     span(db, "r", "a", 0, 40);
     span(db, "r", "b", 0, 20);
-    const rows = db.prepare(OPEN_TASKS_SQL).all("2026-11-11") as {
-      id: string;
-      remaining_min: number;
-    }[];
-    const left = Object.fromEntries(rows.map((row) => [row.id, row.remaining_min]));
-    // a: 10 + 20 = 30 of 30 → 0 (taskOnDay raises it to the floor); b: 10 of 30.
-    expect(left).toEqual({ a: 0, b: 20 });
+    const rows = db.prepare(LEDGER_TASKS_SQL).all() as { id: string; spent_min: number }[];
+    const spent = Object.fromEntries(rows.map((row) => [row.id, row.spent_min]));
+    // a: 10 + 20 = 30 (half the shared 20, then 20 alone); b: half the shared 20.
+    expect(spent.a).toBeCloseTo(30, 6);
+    expect(spent.b).toBeCloseTo(10, 6);
   });
 });
 
