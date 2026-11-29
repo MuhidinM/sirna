@@ -307,6 +307,19 @@ export async function install(): Promise<void> {
         })
         .then(() => null);
     },
+    open_cant_now: (a) => {
+      const id = String(a.taskId ?? "");
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return Promise.reject(new Error("not a task id"));
+      const pending = `cantnow:${id}`;
+      return store
+        .write((state, emit) => {
+          state.pendingScreen = pending;
+          state.windows.push({ at: now(), command: "open_cant_now", page: "index.html", args: a });
+          emit("show-screen", pending);
+          return null;
+        })
+        .then(() => null);
+    },
     take_screen: async () => {
       if (screen !== null) {
         const taken = screen;
@@ -415,7 +428,7 @@ export async function install(): Promise<void> {
     realNow,
     /** Back to dev-data/sirna.db in every page; the clock stays. */
     reset: () => store.reset(everything),
-    /** open_capture, open_main, open_notes, focus_setup_open, widget_apply, in order. */
+    /** open_capture, open_main, open_notes, open_cant_now, focus_setup_open, widget_apply, in order. */
     get openedWindows() {
       return store.state().windows.filter((entry) => entry.command !== "close_window");
     },

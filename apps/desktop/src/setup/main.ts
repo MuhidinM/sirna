@@ -8,6 +8,7 @@
 // from the toast's Some…, the sheet is only the check-out: tick what got
 // finished, fix the big task's time left, Enter saves.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import "@fontsource-variable/bricolage-grotesque";
 import {
@@ -42,6 +43,7 @@ import {
   RUN,
   runArea,
   runName,
+  liveRows,
   type RunRow,
   runRows,
   type SetupInfo,
@@ -272,12 +274,59 @@ function renderRun(focusIndex?: number) {
         textContent: rowMeta(row.task),
       });
       label.append(box, name, meta);
-      item.append(label);
+      item.append(label, cantNowButton(row.task.id, row.task.title));
       return item;
     }),
   );
   if (focusIndex !== undefined) focusRow(focusIndex);
 }
+
+/**
+ * Can't now (T-100) on a proposed task: its menu opens in the main window.
+ * The row stays until an exit is applied there (see refreshRun): Cancel or
+ * Escape leaves the run as it was.
+ */
+function cantNowButton(taskId: string, taskTitle: string): HTMLButtonElement {
+  const button = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "setup-run-cant",
+    textContent: "Can't now",
+  });
+  button.setAttribute("aria-label", `Can't do ${taskTitle} now`);
+  button.addEventListener("click", () => {
+    void invoke("open_cant_now", { taskId }).catch((error: unknown) => {
+      if (message) message.textContent = `Couldn't open Can't now: ${String(error)}`;
+    });
+  });
+  return button;
+}
+
+/**
+ * Tasks changed elsewhere (a Can't now applied in the main window): Up next
+ * is read again, and a row whose task left it goes. The ticks stay.
+ */
+async function refreshRun(): Promise<void> {
+  if (!run || checkoutMode) return;
+  try {
+    const proposal = await invoke<RunInfo>("run_info");
+    if (!run) return;
+    run = { ...run, tasks: proposal.tasks };
+    const next = liveRows(rows, run);
+    if (next.length === rows.length) return;
+    rows = next;
+    if (chosen !== RUN) return;
+    renderRun();
+    await showRunKit();
+  } catch {
+    // Up next unreadable: the rows stay as they are.
+  }
+}
+
+void listen<string[]>("data-changed", (event) => {
+  const tables = Array.isArray(event.payload) ? event.payload : [];
+  if (tables.some((table) => table === "task_items" || table === "task_daily_top"))
+    void refreshRun();
+});
 
 function focusRow(index: number) {
   runList?.querySelector<HTMLInputElement>(`input[data-index="${index}"]`)?.focus();

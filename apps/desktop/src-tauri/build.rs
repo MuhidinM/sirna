@@ -91,6 +91,7 @@ fn main() {
         "lane_start",
         "notes_undo",
         "open_notes",
+        "open_cant_now",
         "prayer_times",
         "run_info",
         "ledger_replace",

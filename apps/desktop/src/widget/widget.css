@@ -261,7 +261,7 @@ body {
 
 .widget-lane {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
   align-items: center;
   gap: var(--space-1);
   padding: 2px var(--space-1);

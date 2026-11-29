@@ -9,6 +9,7 @@ import {
   confirmText,
   defaultChoice,
   enterStarts,
+  liveRows,
   moveRow,
   OTHER,
   PLAIN,
@@ -223,6 +224,17 @@ describe("a run from Up next (T-087)", () => {
       }),
     ).toBe('Job A · ~40 min · like your past "fix bug" tasks');
     expect(rowMeta({ ...task("a", 60), estimate_source: "ai" })).toBe("Job A · ~1 h · AI guess");
+  });
+
+  it("drops a row only once its task left Up next (Can't now applied), keeping the ticks", () => {
+    const rows = runRows(run).map((row, index) => ({ ...row, ticked: index === 0 }));
+    // Can't now opened but cancelled: Up next is the same, the rows stay.
+    expect(liveRows(rows, run)).toEqual(rows);
+    // Can't now applied to Kifiya: it left Up next.
+    const after = { ...run, tasks: run.tasks.filter((task) => task.id !== "Kifiya") };
+    expect(liveRows(rows, after).map((row) => [row.task.id, row.ticked])).toEqual([
+      ["Login bug", false],
+    ]);
   });
 
   it("moves between rows with Up and Down", () => {

@@ -65,11 +65,6 @@ export function chipsSince(today: string): string {
   return logicalDate(logicalDayStart(today) - 60 * DAY_MS + 60 * 60 * 1000);
 }
 
-/** The third carry asks "Make it smaller?" (plan §3.9 step 1). */
-export function asksToShrink(carries: number): boolean {
-  return carries >= 2;
-}
-
 /**
  * Moves open tasks to tomorrow's list, counting the carry. Only the planned
  * day changes: the deadline stays what it was (T-050). Today's reminder time

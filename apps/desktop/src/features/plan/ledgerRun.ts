@@ -69,6 +69,11 @@ export const LEDGER_RAN_SQL = "SELECT MAX(computed_at) AS at FROM ledger_slots";
 /** Monday to Friday, until a job's routine says otherwise. */
 const DEFAULT_WORK_WEEKDAYS = [1, 2, 3, 4, 5];
 
+/** Your workdays from WORK_WEEKDAYS_SQL's rows: Monday to Friday when no job has a routine. */
+export function workWeekdays(rows: readonly { weekday: number }[]): Set<number> {
+  return new Set(rows.length > 0 ? rows.map((row) => row.weekday) : DEFAULT_WORK_WEEKDAYS);
+}
+
 export type LedgerTaskRow = {
   id: string;
   title: string;
@@ -159,9 +164,7 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
   return {
     today,
     days,
-    workWeekdays: new Set(
-      weekdays.length > 0 ? weekdays.map((row) => row.weekday) : DEFAULT_WORK_WEEKDAYS,
-    ),
+    workWeekdays: workWeekdays(weekdays),
     tasks: tasks.map((row) => packTask(row, pinned)),
     reportDaily: new Set(report.map((row) => row.id)),
     previous: {

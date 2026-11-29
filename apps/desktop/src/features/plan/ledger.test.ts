@@ -393,9 +393,12 @@ describe("packWeek", () => {
       expect(second.slots).toEqual(first.slots);
     });
 
-    it("an auto task with a planned day is still placed by the packer", () => {
+    it("an auto task moved to a later day (Not today, a carry) is placed from that day on", () => {
       const result = pack([task("x", { plannedBy: "auto", plannedDate: day(4) })]);
-      expect(daysOf(result, "x")).toEqual([TODAY]);
+      expect(daysOf(result, "x")).toEqual([day(4)]);
+      // A planned day already past is no bound: the packer places it.
+      const old = pack([task("y", { plannedBy: "auto", plannedDate: day(-2) })]);
+      expect(daysOf(old, "y")).toEqual([TODAY]);
     });
 
     it("a pinned task and one pulled ahead go on today", () => {

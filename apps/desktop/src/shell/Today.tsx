@@ -31,6 +31,7 @@ import {
 import { type BlockRow, lightDayTop, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
+import { CantNow } from "./CantNow";
 import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
 import { FinishBy } from "./FinishBy";
@@ -193,6 +194,7 @@ function toggle(task: TaskRow) {
 function TaskLine({ task, today }: { task: TaskRow; today: string }) {
   const [splitting, setSplitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [cantNow, setCantNow] = useState(false);
   const big =
     task.status === "todo" &&
     (task.estimate_min ?? 0) >= SPLIT_FROM_MIN &&
@@ -225,6 +227,11 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
             Finish by…
           </Button>
         )}
+        {task.status === "todo" && !cantNow && (
+          <Button className="split-button" onClick={() => setCantNow(true)}>
+            Can&apos;t now
+          </Button>
+        )}
       </span>
       {splitting && <SplitTask task={task} onClose={() => setSplitting(false)} />}
       {finishing && (
@@ -234,6 +241,7 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
           onClose={() => setFinishing(false)}
         />
       )}
+      {cantNow && <CantNow taskId={task.id} onClose={() => setCantNow(false)} />}
     </li>
   );
 }

@@ -355,6 +355,39 @@ body {
   text-decoration: line-through;
 }
 
+.setup-run-rows:not(.setup-checkout-rows) > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.setup-run-rows:not(.setup-checkout-rows) > li > label {
+  flex: 1;
+  min-width: 0;
+}
+
+.setup-run-cant {
+  flex: none;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--canvas-ink-2);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.setup-run-cant:hover {
+  background: var(--canvas-2);
+  color: var(--canvas-ink);
+}
+
+.setup-run-cant:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .setup-run-meta {
   font-size: var(--text-xs);
   color: var(--canvas-ink-2);

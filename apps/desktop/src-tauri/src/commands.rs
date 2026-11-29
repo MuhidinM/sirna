@@ -532,6 +532,19 @@ mod tests {
     use serde_json::{Map, Value};
 
     #[test]
+    fn cant_now_opens_only_for_a_task_id() {
+        use super::cant_now_screen;
+        assert_eq!(
+            cant_now_screen("01JABCDEF").as_deref(),
+            Some("cantnow:01JABCDEF")
+        );
+        assert_eq!(cant_now_screen("a-b_c").as_deref(), Some("cantnow:a-b_c"));
+        assert_eq!(cant_now_screen(""), None);
+        assert_eq!(cant_now_screen("notes:x"), None);
+        assert_eq!(cant_now_screen(&"a".repeat(65)), None);
+    }
+
+    #[test]
     fn captures_may_only_insert_tasks_notes_money_and_ideas() {
         let insert = |table: &str| Op::Insert {
             table: table.into(),
@@ -1729,6 +1742,26 @@ pub fn notes_undo(
 pub fn open_notes(query: String, app: AppHandle) {
     let query: String = query.chars().take(200).collect();
     crate::review::open_screen(&app, &format!("notes:{query}"));
+}
+
+/// The screen a task's Can't now opens on (T-100): "cantnow:<id>", for a
+/// task id of 1 to 64 letters, digits, `-` or `_`; None for anything else.
+pub fn cant_now_screen(task_id: &str) -> Option<String> {
+    let valid = !task_id.is_empty()
+        && task_id.len() <= 64
+        && task_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    valid.then(|| format!("cantnow:{task_id}"))
+}
+
+/// Can't now on a widget lane or a run sheet row (T-100): the main window
+/// opens on Today with that task's Can't now menu.
+#[tauri::command]
+pub fn open_cant_now(task_id: String, app: AppHandle) -> Result<(), String> {
+    let screen = cant_now_screen(&task_id).ok_or("not a task id")?;
+    crate::review::open_screen(&app, &screen);
+    Ok(())
 }
 
 /// `away till mon` (plan §3.11): pauses the brief, the review and block
