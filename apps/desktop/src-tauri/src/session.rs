@@ -213,6 +213,11 @@ pub struct Checks {
     pub autostart_off: bool,
 }
 
+/// The lock screen is up (pushes stay quiet, #203).
+pub fn locked() -> bool {
+    platform::locked()
+}
+
 /// A full-screen app, game or presentation is in front (the widget hides).
 pub fn fullscreen() -> bool {
     platform::busy()

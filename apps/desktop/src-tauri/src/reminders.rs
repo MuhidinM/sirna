@@ -532,6 +532,13 @@ pub fn start(app: AppHandle) {
                 if prayed.is_err() {
                     log::error!("the prayer tick panicked; it will run again next minute");
                 }
+                // Strict push (#203): decided and logged only; the ladder sends (#204).
+                let pushed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::push::tick(&app, clock::now_ms());
+                }));
+                if pushed.is_err() {
+                    log::error!("the push check panicked; it will run again next minute");
+                }
                 // Important pop-ups held behind a full-screen app.
                 let popped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     crate::popup::tick(&app, clock::now_ms());

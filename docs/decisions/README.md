@@ -19,3 +19,4 @@ The planning-stage decisions (D1–D49) are logged in [plan §15](../plan.md#15-
 | [0011](0011-effort-insight-thresholds.md)  | When an effort insight is worth saying                   | accepted |
 | [0012](0012-time-left-floor.md)            | Time left on an open task never reads 0                  | accepted |
 | [0014](0014-ai-in-capture.md)              | AI in the capture box                                    | accepted |
+| [0015](0015-strict-push.md)                | Strict push: a finish line, firmer not more frequent     | accepted |

@@ -38,7 +38,7 @@ pub fn focused_today(conn: &Connection, now_ms: i64) -> i64 {
         .unwrap_or(0)
 }
 
-fn cap_min(conn: &Connection) -> i64 {
+pub(crate) fn cap_min(conn: &Connection) -> i64 {
     conn.query_row(
         "SELECT value_json FROM core_settings WHERE key = 'focus.daily_cap_min'",
         [],

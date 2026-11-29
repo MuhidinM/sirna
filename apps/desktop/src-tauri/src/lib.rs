@@ -18,6 +18,7 @@ mod migrate;
 mod notify;
 mod popup;
 mod prayer;
+mod push;
 mod reminders;
 mod review;
 mod run_plan;
