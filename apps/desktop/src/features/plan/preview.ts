@@ -94,7 +94,14 @@ export async function loadPreview(
 
 /** Move earlier: plan the task for today, so it gets the first free time. */
 export function planTodayOps(taskId: string, today: string): Op[] {
-  return [{ op: "update", table: "task_items", id: taskId, values: { planned_date: today } }];
+  return [
+    {
+      op: "update",
+      table: "task_items",
+      id: taskId,
+      values: { planned_date: today, planned_by: "user" },
+    },
+  ];
 }
 
 /** Push the deadline a week (you said it can wait). */

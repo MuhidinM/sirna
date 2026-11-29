@@ -50,6 +50,11 @@ pub const TABLES: &[TableSpec] = &[
             "completed_at",
             "started_at",
             "planned_window",
+            "planned_by",
+            "estimate_source",
+            "left_min",
+            "left_at",
+            "finish_by",
         ],
         has_created_at: true,
         soft_delete: true,
@@ -258,6 +263,7 @@ pub const TABLES: &[TableSpec] = &[
             "focus_min",
             "break_min",
             "active",
+            "report_daily",
         ],
         has_created_at: true,
         soft_delete: true,
@@ -825,6 +831,10 @@ mod tests {
         "focus_sessions",
         "focus_run_tasks",
         "focus_lane_spans",
+        // Derived by the week packer, replaced whole by `ledger_replace`
+        // (ledger.rs); never in core_activity or undo (T-095).
+        "ledger_slots",
+        "plan_calib",
     ];
 
     #[test]

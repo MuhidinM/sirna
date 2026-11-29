@@ -16,6 +16,7 @@ import { toOps } from "../capture/ops";
 import { ensureRepeats } from "../features/tasks/repeat";
 import { AWAY_SQL, awayUntil, returnLabel } from "../features/plan/away";
 import { ensureDayPlan, weekStart } from "../features/plan/dayplan";
+import { ensureLedger, replaceLedger } from "../features/plan/ledgerRun";
 import { useWeekOutcomes } from "./WeekAhead";
 import {
   DUE_SQL,
@@ -262,7 +263,11 @@ export function Today({
       (ops) => transact("system", ops, "day-plan"),
       nowMs,
       () => ulid(),
-    ).catch((error: unknown) => console.error("could not plan the day", error));
+    )
+      .catch((error: unknown) => console.error("could not plan the day", error))
+      // The week ledger, once a day after the plan (T-095): not shown yet.
+      .then(() => ensureLedger(query, replaceLedger, nowMs))
+      .catch((error: unknown) => console.error("could not pack the week", error));
     // The next copy of each repeating task that was finished (T-068).
     void ensureRepeats(query, (ops) => transact("system", ops, "repeat"), today).catch(
       () => undefined,

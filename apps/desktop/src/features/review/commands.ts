@@ -107,12 +107,14 @@ export interface CommandTask {
   title: string;
   area_id: string | null;
   planned_date: string | null;
+  /** Who chose its day: a move here is yours ('user'). */
+  planned_by: string;
   estimate_min: number | null;
 }
 
 /** Open tasks a command can name. */
 export const COMMAND_TASKS_SQL = `
-  SELECT id, title, area_id, planned_date, estimate_min FROM task_items
+  SELECT id, title, area_id, planned_date, planned_by, estimate_min FROM task_items
   WHERE deleted_at IS NULL AND status = 'todo' ORDER BY created_at`;
 
 export interface CommandContext {
@@ -193,12 +195,17 @@ export function planCommand(command: Command, context: CommandContext): CommandR
   const day = command.day ?? "tomorrow";
   const date = day === "today" ? context.today : context.tomorrow;
   const before: Record<string, Record<string, SqlValue>> = {
-    [task.id]: { planned_date: task.planned_date },
+    [task.id]: { planned_date: task.planned_date, planned_by: task.planned_by },
   };
   if (command.kind === "skip") {
     const later = shiftDate(date, 1);
     const ops: Op[] = [
-      { op: "update", table: "task_items", id: task.id, values: { planned_date: later } },
+      {
+        op: "update",
+        table: "task_items",
+        id: task.id,
+        values: { planned_date: later, planned_by: "user" },
+      },
     ];
     return {
       ops,
@@ -211,7 +218,12 @@ export function planCommand(command: Command, context: CommandContext): CommandR
   const start = Math.min(command.minutes, DAY_END_MIN - length);
   const blockId = context.newId();
   const ops: Op[] = [
-    { op: "update", table: "task_items", id: task.id, values: { planned_date: date } },
+    {
+      op: "update",
+      table: "task_items",
+      id: task.id,
+      values: { planned_date: date, planned_by: "user" },
+    },
     {
       op: "insert",
       table: "day_blocks",

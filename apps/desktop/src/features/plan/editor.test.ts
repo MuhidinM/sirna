@@ -177,6 +177,9 @@ describe("areas", () => {
     ]);
     apply(db, music.ops);
     expect(job.id).toBe("job-c");
+    // A job reports daily by default (T-095); other areas don't.
+    expect(job.ops[0]).toMatchObject({ values: { report_daily: 1 } });
+    expect(music.ops[0]).toMatchObject({ values: { report_daily: 0 } });
     expect(areas(db).find((a) => a.id === "music")).toMatchObject({
       name: "Music",
       kind: "growth",

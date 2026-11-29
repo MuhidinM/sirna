@@ -23,6 +23,18 @@ const ready =
     ? import("./dev/tauriPreview").then((preview) => preview.install())
     : Promise.resolve();
 
+// Dev only: `await sirnaLedger()` in the console packs the week without writing it (T-095).
+if (import.meta.env.DEV)
+  void Promise.all([
+    import("./features/plan/ledgerRun"),
+    import("./kernel/db"),
+    import("./kernel/clock"),
+  ]).then(([ledger, db, clock]) =>
+    Object.assign(window, {
+      sirnaLedger: () => ledger.ledgerDebug(db.query, clock.systemClock.now()),
+    }),
+  );
+
 void ready.then(() =>
   createRoot(root).render(
     <StrictMode>

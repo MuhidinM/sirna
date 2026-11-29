@@ -73,7 +73,8 @@ export function asksToShrink(carries: number): boolean {
 /**
  * Moves open tasks to tomorrow's list, counting the carry. Only the planned
  * day changes: the deadline stays what it was (T-050). Today's reminder time
- * has passed, so it is dropped.
+ * has passed, so it is dropped. The system chose the day, so the week packer
+ * may move it again (`planned_by` 'auto').
  *
  * A task with a time today ("call bank at 2pm") is an appointment, and its
  * time is when it starts (time-first §1 rule 1), not a deadline: it moves
@@ -93,6 +94,7 @@ export function carryOps(
         id: task.id,
         values: {
           planned_date: tomorrow,
+          planned_by: "auto",
           due_date: tomorrow,
           due_at: at,
           remind_at: at,
@@ -104,7 +106,12 @@ export function carryOps(
       op: "update",
       table: "task_items",
       id: task.id,
-      values: { planned_date: tomorrow, remind_at: null, carries: task.carries + 1 },
+      values: {
+        planned_date: tomorrow,
+        planned_by: "auto",
+        remind_at: null,
+        carries: task.carries + 1,
+      },
     };
   });
 }

@@ -13,6 +13,7 @@ mod focus;
 mod guard;
 mod hotkey;
 mod kit;
+mod ledger;
 mod migrate;
 mod notify;
 mod prayer;
@@ -153,6 +154,7 @@ pub fn run() {
             commands::lane_remove,
             commands::lane_start,
             commands::run_info,
+            commands::ledger_replace,
             commands::run_start,
             commands::secret_status,
             commands::set_away,

@@ -87,6 +87,7 @@ fn main() {
         "open_notes",
         "prayer_times",
         "run_info",
+        "ledger_replace",
         "run_start",
         "secret_set",
         "secret_status",

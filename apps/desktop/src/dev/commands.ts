@@ -490,3 +490,28 @@ export function clearAway(conn: Conn, args: { rawId?: unknown }, now: number): D
   writeAway(conn, "", rawId === null ? "away" : `capture:${rawId}`, now, rawId);
   return { result: null, changed: ["core_settings", "core_raw_items"] };
 }
+
+// --- The week ledger (ledger.rs) ----------------------------------------------------
+
+/** ledger::replace: every slot replaced in one transaction, never logged (T-095). */
+export function ledgerReplace(conn: Conn, args: { slots?: unknown }, now: number): Done<number> {
+  if (!Array.isArray(args.slots)) throw new Error("invalid args `slots` for ledger_replace");
+  const slots = args.slots.map((value: unknown) => {
+    const slot = (value ?? {}) as Record<string, unknown>;
+    const taskId = typeof slot.task_id === "string" ? slot.task_id : "";
+    const date = typeof slot.logical_date === "string" ? slot.logical_date : "";
+    const minutes = typeof slot.minutes === "number" ? slot.minutes : 0;
+    if (!taskId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || minutes <= 0)
+      throw new Error(`bad ledger slot: ${taskId} ${date} ${minutes}`);
+    return [taskId, date, minutes, slot.ink === true ? 1 : 0] as const;
+  });
+  inTransaction(conn, () => {
+    conn.run("DELETE FROM ledger_slots");
+    for (const [taskId, date, minutes, ink] of slots)
+      conn.run(
+        "INSERT INTO ledger_slots (task_id, logical_date, minutes, ink, computed_at) VALUES (?, ?, ?, ?, ?)",
+        [taskId, date, minutes, ink, now],
+      );
+  });
+  return { result: slots.length, changed: ["ledger_slots"] };
+}

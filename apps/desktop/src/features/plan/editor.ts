@@ -318,7 +318,15 @@ export function addAreaOps(draft: AreaDraft, taken: Iterable<string>): { ops: Op
   const id = areaId(draft.name, taken);
   return {
     id,
-    ops: [{ op: "insert", table: "area_items", id, values: { ...areaValues(draft), active: 1 } }],
+    ops: [
+      {
+        op: "insert",
+        table: "area_items",
+        id,
+        // A job reports daily by default (T-095): each workday moves it forward.
+        values: { ...areaValues(draft), active: 1, report_daily: draft.kind === "work" ? 1 : 0 },
+      },
+    ],
   };
 }
 

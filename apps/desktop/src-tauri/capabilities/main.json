@@ -38,6 +38,7 @@
     "allow-ai-usage",
     "allow-calendar-fetch",
     "allow-widget-apply",
-    "allow-prayer-times"
+    "allow-prayer-times",
+    "allow-ledger-replace"
   ]
 }
