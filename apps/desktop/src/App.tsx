@@ -96,6 +96,8 @@ export function App() {
   const [rebuild, setRebuild] = useState(false);
   // The date Plan → Day shows; a Next 7 days column opens it on its date.
   const [day, setDay] = useState(() => logicalDate(systemClock.now()));
+  // Money opened from Today's blank-day question: its add form on that date.
+  const [moneyFor, setMoneyFor] = useState<string | null>(null);
   useCalendarSync();
   usePlanHealing(screen !== "loading" && screen !== "setup");
 
@@ -150,6 +152,7 @@ export function App() {
   const home = () => setScreen("today");
   const go = (page: Page) => {
     setRebuild(false);
+    setMoneyFor(null);
     // Opening Cheat sheets from the sidebar starts with an empty search.
     if (page === "notes") setNotes((old) => ({ query: "", visit: old.visit + 1 }));
     setScreen(page);
@@ -176,7 +179,7 @@ export function App() {
   else if (screen === "review") page = <Review onClose={home} />;
   else if (screen === "kits") page = <Kits onClose={home} />;
   else if (screen === "settings") page = <Settings />;
-  else if (screen === "money") page = <Money />;
+  else if (screen === "money") page = <Money addFor={moneyFor} />;
   else if (screen === "projects") page = <Projects />;
   else if (screen === "tasks") page = <Tasks />;
   else if (screen === "weekcard") page = <WeekCard onOpenDay={openDay} />;
@@ -184,7 +187,16 @@ export function App() {
   else if (screen === "dashboard") page = <Dashboard />;
   else if (screen === "notes")
     page = <Notes key={notes.visit} initialQuery={notes.query} onClose={home} />;
-  else page = <Today onOpenMoney={() => go("money")} onOpenPlan={() => go("weekcard")} />;
+  else
+    page = (
+      <Today
+        onOpenMoney={(date) => {
+          setMoneyFor(date ?? null);
+          go("money");
+        }}
+        onOpenPlan={() => go("weekcard")}
+      />
+    );
   return (
     <div className="app-shell">
       <Nav current={screen} onGo={go} />

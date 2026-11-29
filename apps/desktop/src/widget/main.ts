@@ -14,7 +14,15 @@ import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
 import { type BlockRow, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { todayParams, todayTopSql } from "../features/tasks/today";
 import { applyTheme, cachedTheme } from "../theme/theme";
-import { NOTE_SQL, timerSummary, type WidgetFocus, type WidgetLane, widgetView } from "./view";
+import { type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
+import {
+  dayButton,
+  NOTE_SQL,
+  timerSummary,
+  type WidgetFocus,
+  type WidgetLane,
+  widgetView,
+} from "./view";
 
 // In a plain browser during development, stand in for Tauri before this page
 // calls it (src/dev/tauriPreview.ts). Removed from production builds.
@@ -36,6 +44,7 @@ const add = $<HTMLButtonElement>("widget-add");
 const note = $("widget-note");
 const noteTitle = $("widget-note-title");
 const noteLines = $<HTMLUListElement>("widget-note-lines");
+const dayBox = $<HTMLButtonElement>("widget-day");
 const RING = 2 * Math.PI * 19;
 
 let blocks: BlockRow[] = [];
@@ -205,16 +214,37 @@ add?.addEventListener("click", () => {
 
 async function loadData(): Promise<void> {
   const [date, dayStart] = todayParams(systemClock.now());
-  const [rows, top3, notes] = await Promise.all([
+  const [rows, top3, notes, day] = await Promise.all([
     query<BlockRow & Record<string, string | number | null>>(TODAY_BLOCKS_SQL, [date]),
     query<{ title: string; status: string }>(todayTopSql, [date, dayStart]),
     query<{ title: string | null; body: string }>(NOTE_SQL),
+    query<DayStatusRow>(dayStatusSql, [date]),
   ]);
+  drawDay(dayButton(readDayStatus(date, day[0])));
   blocks = rows;
   tasks = top3;
   pinned = notes[0] ?? null;
   draw();
 }
+
+/** Call off the day (one tap, reason Other) or Resume day. */
+function drawDay(shown: ReturnType<typeof dayButton>): void {
+  if (!dayBox) return;
+  dayBox.hidden = shown === null;
+  if (!shown) return;
+  dayBox.textContent = shown.label;
+  dayBox.dataset.action = shown.action;
+}
+
+dayBox?.addEventListener("click", () => {
+  dayBox.disabled = true;
+  const command = dayBox.dataset.action === "resume" ? "day_resume" : "day_call_off";
+  void invoke(command)
+    .catch(() => undefined)
+    .finally(() => {
+      dayBox.disabled = false;
+    });
+});
 
 async function loadFocus(): Promise<void> {
   focus = await invoke<WidgetFocus>("focus_status");

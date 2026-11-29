@@ -29,6 +29,9 @@ const LANE_DONE_PREFIX: &str = "lane-done:";
 /// Lanes the menu lists; more would make it long (the widget shows them all).
 const TRAY_LANES: usize = 5;
 const REVIEW_ID: &str = "review";
+/// Call off the day (T-094): `call-off:<reason>` from the reason chips.
+const CALL_OFF_PREFIX: &str = "call-off:";
+const DAY_RESUME_ID: &str = "day-resume";
 const CITY_PREFIX: &str = "city:";
 /// The Location submenu (T-092): where prayer times are calculated for.
 pub const CITIES: [(&str, &str); 2] = [("addis", "Addis Ababa"), ("adama", "Adama")];
@@ -118,7 +121,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     // (Up next, anchors, prayer times, under the write lock) during one.
     let idle = status.kind.is_none() || focus_line.is_none();
 
-    let (top, last, offer_review, stopped, city, run) = {
+    let (top, last, offer_review, stopped, city, run, called_off) = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
         let now = clock::now_ms();
@@ -147,6 +150,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             crate::guard::stopped_now(&conn, now),
             crate::prayer::config(&conn).city,
             run,
+            crate::daymark::stopped_today(&conn, now),
         )
     };
 
@@ -232,6 +236,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             )?));
         }
     }
+    items.push(day_item(app, called_off)?);
     if offer_review {
         items.push(Box::new(MenuItem::with_id(
             app,
@@ -325,6 +330,41 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|item| item.as_ref()).collect();
     Menu::with_items(app, &refs)
+}
+
+/// Call off the day with its reason chips, or Resume day while it is called off.
+fn day_item(app: &AppHandle, called_off: bool) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
+    if called_off {
+        return Ok(Box::new(MenuItem::with_id(
+            app,
+            DAY_RESUME_ID,
+            "Day called off · Resume day",
+            true,
+            None::<&str>,
+        )?));
+    }
+    let chips = crate::daymark::CALL_OFF_REASONS
+        .iter()
+        .map(|(reason, label)| {
+            MenuItem::with_id(
+                app,
+                format!("{CALL_OFF_PREFIX}{reason}"),
+                *label,
+                true,
+                None::<&str>,
+            )
+        })
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let refs: Vec<&dyn IsMenuItem<Wry>> = chips
+        .iter()
+        .map(|item| item as &dyn IsMenuItem<Wry>)
+        .collect();
+    Ok(Box::new(Submenu::with_items(
+        app,
+        "Call off the day",
+        true,
+        &refs,
+    )?))
 }
 
 /// One lane: done is a greyed line; otherwise a submenu with ▶ or ⏸ and ✓.
@@ -513,6 +553,13 @@ fn on_menu(app: &AppHandle, id: &str) {
         );
         return;
     }
+    if let Some(reason) = id.strip_prefix(CALL_OFF_PREFIX) {
+        // The menu's own ids: always a known reason.
+        if let Ok(reason) = crate::daymark::call_off_reason(Some(reason)) {
+            crate::daymark::call_off_from_tray(app, reason);
+        }
+        return;
+    }
     if let Some(city) = id.strip_prefix(CITY_PREFIX) {
         if let Err(error) = set_city(app, city) {
             log::warn!("could not set the location: {error}");
@@ -555,6 +602,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         OPEN_ID => windows::spawn_open_main(app.clone()),
         REVIEW_ID => review::open(app),
+        DAY_RESUME_ID => {
+            if let Err(error) = crate::daymark::resume_app(app, "tray", None) {
+                log::warn!("could not resume the day: {error}");
+            }
+        }
         TEST_TOAST_ID => notify::show_check(app),
         QUIT_ID => {
             // Fold the WAL into sirna.db first, so a quit leaves one file
@@ -721,6 +773,18 @@ mod tests {
             start_run_text(&titles(&["Kifiya", "Login bug", "Invoice"]), 25),
             "Start run · Kifiya +2 · 25 min"
         );
+    }
+
+    #[test]
+    fn every_call_off_chip_is_a_reason_the_day_takes() {
+        for (reason, _) in crate::daymark::CALL_OFF_REASONS {
+            assert_eq!(crate::daymark::call_off_reason(Some(reason)), Ok(reason));
+        }
+        let labels: Vec<&str> = crate::daymark::CALL_OFF_REASONS
+            .iter()
+            .map(|(_, label)| *label)
+            .collect();
+        assert_eq!(labels, ["Emergency", "Sick", "Family", "Other"]);
     }
 
     #[test]

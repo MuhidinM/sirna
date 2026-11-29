@@ -34,7 +34,8 @@ fn tables_of(ops: &[Op]) -> Vec<String> {
 
 /// A capture may only add tasks, notes and money, tick or skip a block
 /// (`gym done`, plan §3.5: its status and nothing else), move a task's day
-/// (smart capture, ADR-0014) and set the prayer city (`I'm in Adama`, T-092).
+/// (smart capture, ADR-0014), set the prayer city (`I'm in Adama`, T-092)
+/// and mark a day off or light (`off tue`, T-094).
 /// Anything else (deletes, other settings) goes
 /// through db_tx, which the capture window can't call.
 pub fn capture_ops_allowed(ops: &[Op]) -> bool {
@@ -48,6 +49,22 @@ pub fn capture_ops_allowed(ops: &[Op]) -> bool {
                 | "project_items"
                 | "savings_entries"
         ),
+        // `off tue`, `light fri` (T-094): a day's mode and reason, nothing else.
+        Op::Upsert { table, id, values } if table == "day_marks" => {
+            is_iso_date(id)
+                && !values.is_empty()
+                && values.iter().all(|(key, value)| match key.as_str() {
+                    "mode" => matches!(value.as_str(), Some("normal" | "light" | "off" | "crunch")),
+                    "reason" => {
+                        value.is_null()
+                            || matches!(
+                                value.as_str(),
+                                Some("user" | "sick" | "emergency" | "family" | "holiday")
+                            )
+                    }
+                    _ => false,
+                })
+        }
         // `I'm in Adama` (T-092): only the prayer city, only a known one.
         Op::Upsert { table, id, values } => {
             table == "core_settings"
@@ -411,6 +428,7 @@ pub(crate) fn undo_blocked(
             "note_items" => "You've changed this note since. Edit it on Notes.",
             "note_items:cheat" => "You've changed this line since. Edit it on Plan > Cheat sheets.",
             "day_blocks" => "You've changed this block since. Edit it on Today.",
+            "day_marks" => "This day has changed since. Change it on Today.",
             "savings_entries" => "You've changed this saving since. Edit it on Money.",
             "core_settings" => "Away has changed since. Set it on Today.",
             "core_settings:prayer.city" => {
@@ -656,6 +674,47 @@ mod tests {
             "status",
             "done".into()
         )]));
+    }
+
+    #[test]
+    fn a_capture_may_mark_a_day_and_nothing_more() {
+        let mark = |id: &str, pairs: &[(&str, Value)]| {
+            let mut values = Map::new();
+            for (key, value) in pairs {
+                values.insert((*key).into(), value.clone());
+            }
+            Op::Upsert {
+                table: "day_marks".into(),
+                id: id.into(),
+                values,
+            }
+        };
+        assert!(capture_ops_allowed(&[mark(
+            "2026-12-01",
+            &[("mode", "off".into()), ("reason", "user".into())]
+        )]));
+        assert!(capture_ops_allowed(&[mark(
+            "2026-12-04",
+            &[("mode", "light".into()), ("reason", Value::Null)]
+        )]));
+        // Calling off goes through day_call_off, never a capture's own ops.
+        assert!(!capture_ops_allowed(&[mark(
+            "2026-12-01",
+            &[("mode", "off".into()), ("stopped_at", 1.into())]
+        )]));
+        assert!(!capture_ops_allowed(&[mark(
+            "2026-12-01",
+            &[("mode", "away".into())]
+        )]));
+        assert!(!capture_ops_allowed(&[mark(
+            "2026-12-01",
+            &[("reason", "blank".into())]
+        )]));
+        assert!(!capture_ops_allowed(&[mark(
+            "tue",
+            &[("mode", "off".into())]
+        )]));
+        assert!(!capture_ops_allowed(&[mark("2026-12-01", &[])]));
     }
 
     #[test]
@@ -1818,4 +1877,27 @@ pub fn ledger_replace(
     };
     emit_changed(&app, vec!["ledger_slots".into()]);
     Ok(written)
+}
+
+/// Call off the day (T-094) from Today, the widget or the capture box
+/// (`call off today`, `sick`: `raw_id` logs it under that capture, so undoing
+/// or fixing the capture undoes it). Ends the run, marks today off with the
+/// reason (Sick also makes tomorrow light) and lists what is due in 2 days.
+#[tauri::command]
+pub fn day_call_off(
+    reason: Option<String>,
+    raw_id: Option<i64>,
+    app: AppHandle,
+) -> Result<crate::daymark::CallOff, String> {
+    let reason = crate::daymark::call_off_reason(reason.as_deref())?;
+    let context = raw_id.map_or_else(|| "day".to_string(), |id| format!("capture:{id}"));
+    crate::daymark::call_off_app(&app, reason, &context, raw_id)
+}
+
+/// Resume day (T-094): today is normal again, with the finish line cut to
+/// the time left before the night review.
+#[tauri::command]
+pub fn day_resume(raw_id: Option<i64>, app: AppHandle) -> Result<(), String> {
+    let context = raw_id.map_or_else(|| "day".to_string(), |id| format!("capture:{id}"));
+    crate::daymark::resume_app(&app, &context, raw_id)
 }

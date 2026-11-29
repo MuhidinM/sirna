@@ -79,11 +79,16 @@ export function asksToShrink(carries: number): boolean {
  * A task with a time today ("call bank at 2pm") is an appointment, and its
  * time is when it starts (time-first §1 rule 1), not a deadline: it moves
  * whole, to the same time tomorrow, so it keeps its slot and isn't late.
+ *
+ * On an off or called-off day nothing counts as a roll (T-094): the tasks
+ * move, `carries` stays (`countRolls` false).
  */
 export function carryOps(
   tasks: { id: string; carries: number; due_at?: number | null }[],
   tomorrow: string,
+  { countRolls = true }: { countRolls?: boolean } = {},
 ): Op[] {
+  const roll = countRolls ? 1 : 0;
   const today = logicalDate(logicalDayStart(tomorrow) - 12 * 60 * 60 * 1000);
   return tasks.map((task) => {
     if (task.due_at != null && logicalDate(task.due_at) === today) {
@@ -98,7 +103,7 @@ export function carryOps(
           due_date: tomorrow,
           due_at: at,
           remind_at: at,
-          carries: task.carries + 1,
+          carries: task.carries + roll,
         },
       };
     }
@@ -110,7 +115,7 @@ export function carryOps(
         planned_date: tomorrow,
         planned_by: "auto",
         remind_at: null,
-        carries: task.carries + 1,
+        carries: task.carries + roll,
       },
     };
   });

@@ -34,6 +34,16 @@ import {
   stoppedNow,
 } from "./focus";
 import { cappedRun } from "./run";
+import { logicalDay, markParsed } from "./commands";
+import { applyOps } from "./tx";
+import {
+  type CallOffResult,
+  callOffOps,
+  callOffReason,
+  dayStatusSql,
+  dueSoonSql,
+  resumeOps,
+} from "../features/plan/daymark";
 
 export interface Toast {
   at: number;
@@ -322,4 +332,50 @@ export function toastAction(world: World, toast: Toast, action: string, now: num
     );
     world.emit("data-changed", ["focus_sessions"]);
   }
+}
+
+// --- Day marks (daymark.rs) -----------------------------------------------------------
+
+/** commands::day_call_off: the run ends, today goes off, what is due in 2 days comes back. */
+export function dayCallOff(
+  world: World,
+  args: { reason?: unknown; rawId?: unknown },
+  now: number,
+): CallOffResult {
+  const reason = callOffReason(args.reason);
+  if (world.machine.current) dispatch(world, { type: "stop" }, now);
+  const rawId = args.rawId === null || args.rawId === undefined ? null : Number(args.rawId);
+  const context = rawId === null ? "day" : `capture:${rawId}`;
+  const [today, dayStart] = logicalDay(now);
+  const [tomorrow] = logicalDay(dayStart + 25 * 60 * 60 * 1000);
+  const { conn } = world;
+  const result = inTransaction(conn, () => {
+    const marked = first(
+      conn,
+      "SELECT 1 AS x FROM day_marks WHERE logical_date = ? AND deleted_at IS NULL",
+      [tomorrow],
+    );
+    const ops = callOffOps(today, tomorrow, reason, now, marked !== undefined);
+    applyOps(conn, "user", context, ops, now);
+    if (rawId !== null) markParsed(conn, rawId, "day", now);
+    const deadlines = conn.all(dueSoonSql, [today]) as CallOffResult["deadlines"];
+    return { deadlines, tomorrow_light: ops.length > 1 };
+  });
+  world.emit("data-changed", rawId === null ? ["day_marks"] : ["day_marks", "core_raw_items"]);
+  return result;
+}
+
+/** commands::day_resume: only while today is called off. */
+export function dayResume(world: World, args: { rawId?: unknown }, now: number): null {
+  const [today] = logicalDay(now);
+  const { conn } = world;
+  const row = first(conn, dayStatusSql, [today]);
+  if (row?.stopped !== 1) throw "Today isn't called off";
+  const rawId = args.rawId === null || args.rawId === undefined ? null : Number(args.rawId);
+  inTransaction(conn, () => {
+    applyOps(conn, "user", rawId === null ? "day" : `capture:${rawId}`, resumeOps(today, now), now);
+    if (rawId !== null) markParsed(conn, rawId, "day", now);
+  });
+  world.emit("data-changed", rawId === null ? ["day_marks"] : ["day_marks", "core_raw_items"]);
+  return null;
 }

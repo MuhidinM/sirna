@@ -176,6 +176,8 @@ pub fn start(app: AppHandle, logon: bool) {
         .name("session".into())
         .spawn(move || {
             if logon && !platform::locked() {
+                // The day log first: a blank day before it is off before the brief opens.
+                crate::daymark::on_session(&app, false);
                 handle(&app, Trigger::Unlock);
             }
             let mut was_locked = platform::locked();
@@ -184,6 +186,7 @@ pub fn start(app: AppHandle, logon: bool) {
                 std::thread::sleep(POLL);
                 let locked = platform::locked();
                 if was_locked && !locked {
+                    crate::daymark::on_session(&app, false);
                     handle(&app, Trigger::Unlock);
                     crate::review::tick(&app);
                     crate::bills::tick(&app);
@@ -193,6 +196,9 @@ pub fn start(app: AppHandle, logon: bool) {
                 if polls >= TICK_EVERY {
                     polls = 0;
                     if !locked {
+                        // One more minute at the PC (T-094); logs a first
+                        // unlock the app started too late to see.
+                        crate::daymark::on_session(&app, true);
                         handle(&app, Trigger::Tick);
                         crate::review::tick(&app);
                         crate::bills::tick(&app);

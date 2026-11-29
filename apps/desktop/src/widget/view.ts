@@ -129,6 +129,19 @@ export function widgetView(input: {
   };
 }
 
+/**
+ * The day button (T-094): Call off the day, or Resume day while it is called
+ * off; none on a day that is off anyway.
+ */
+export function dayButton(day: {
+  mode: string;
+  stopped: boolean;
+}): { label: string; action: "call-off" | "resume" } | null {
+  if (day.stopped) return { label: "Resume day", action: "resume" };
+  if (day.mode === "off") return null;
+  return { label: "Call off the day", action: "call-off" };
+}
+
 /** The timer in words, for screen readers. */
 export function timerSummary(view: WidgetView): string {
   if (!view.timer) return "";

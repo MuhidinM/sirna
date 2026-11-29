@@ -105,6 +105,46 @@ describe("loadPackInput", () => {
     expect(left.get("half")).toBe(50);
     expect(left.get("over")).toBe(5); // under the 10-min floor only when told so
   });
+
+  it("gives an off or called-off day nothing and a light day half (T-094)", async () => {
+    // Today (Mon 30) called off, Wed off, Thu light; Sunday is the rest day.
+    ops([
+      {
+        op: "upsert",
+        table: "day_marks",
+        id: "2026-11-30",
+        values: { mode: "off", reason: "sick", stopped_at: MONDAY },
+      },
+      { op: "upsert", table: "day_marks", id: "2026-12-02", values: { mode: "off" } },
+      { op: "upsert", table: "day_marks", id: "2026-12-03", values: { mode: "light" } },
+      {
+        op: "upsert",
+        table: "core_settings",
+        id: "setup.answers",
+        values: { value_json: JSON.stringify({ restDay: 7 }) },
+      },
+    ]);
+    const input = await loadPackInput(query, Date.now());
+    expect(input.days.map((day) => [day.date, day.capacityMin])).toEqual([
+      ["2026-11-30", 0],
+      ["2026-12-01", 144],
+      ["2026-12-02", 0],
+      ["2026-12-03", 72],
+      ["2026-12-04", 144],
+      ["2026-12-05", 144],
+      ["2026-12-06", 0],
+    ]);
+    // Resumed: the day packs again.
+    ops([
+      {
+        op: "upsert",
+        table: "day_marks",
+        id: "2026-11-30",
+        values: { mode: "normal", resumed_at: MONDAY + 1 },
+      },
+    ]);
+    expect((await loadPackInput(query, Date.now())).days[0]?.capacityMin).toBe(144);
+  });
 });
 
 describe("runLedger", () => {

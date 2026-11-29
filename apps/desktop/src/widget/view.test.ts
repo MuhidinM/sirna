@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { localToEpoch } from "../capture/when";
 import { type BlockRow } from "../features/plan/now";
 import { openTestDb } from "../test/sqlite";
-import { clock, CHEATS_SQL, NOTE_SQL, timerSummary, widgetView } from "./view";
+import { clock, CHEATS_SQL, dayButton, NOTE_SQL, timerSummary, widgetView } from "./view";
 
 const at = (hhmm: string) => {
   const [h = 0, m = 0] = hhmm.split(":").map(Number);
@@ -172,5 +172,20 @@ describe("the desktop widget", () => {
     expect(db.prepare(CHEATS_SQL).all()).toEqual([{ id: "n1", title: "Git" }]);
     db.prepare("UPDATE note_items SET deleted_at = 1").run();
     expect(db.prepare(NOTE_SQL).all()).toEqual([]);
+  });
+});
+
+describe("the widget's day button (T-094)", () => {
+  it("calls off a working day, resumes a called-off one, hides on a day off", () => {
+    expect(dayButton({ mode: "normal", stopped: false })).toEqual({
+      label: "Call off the day",
+      action: "call-off",
+    });
+    expect(dayButton({ mode: "light", stopped: false })?.action).toBe("call-off");
+    expect(dayButton({ mode: "off", stopped: true })).toEqual({
+      label: "Resume day",
+      action: "resume",
+    });
+    expect(dayButton({ mode: "off", stopped: false })).toBeNull();
   });
 });
