@@ -63,6 +63,18 @@ describe("day lines", () => {
 
   it("refuses a day that is over and leaves other lines alone", () => {
     expect(read("off yesterday")).toEqual({ kind: "inbox", body: "", why: "That day is over" });
+    // A span is not one day: `off next week` would mark only its Monday.
+    for (const line of [
+      "off next week",
+      "light this weekend",
+      "off the week",
+      "day off next month",
+    ])
+      expect(read(line), line).toEqual({
+        kind: "inbox",
+        body: "",
+        why: "A mark is one day: say which (off mon)",
+      });
     expect(read("off to the bank tomorrow").kind).not.toBe("day");
     expect(read("light bulb tomorrow").kind).toBe("task");
     expect(read("offer letter tue").kind).not.toBe("day");

@@ -1312,6 +1312,10 @@ function readDay(text: string, nowMs: number, clockStyle: ClockStyle): Parsed | 
   if (!head?.[1] || !head[2]) return undefined;
   const mode = head[1].toLowerCase() as "off" | "light" | "normal";
   const words = head[2].trim().split(" ");
+  // `off next week`, `light this weekend`: readWhen gives the span's first
+  // day, but a mark is one day. Nothing is saved; the box says so.
+  if (/^(?:(?:this|next|the)\s+)?(?:week|weekend|month)\b/i.test(head[2].trim()))
+    return { kind: "inbox", body: "", why: "A mark is one day: say which (off mon)" };
   for (let n = Math.min(3, words.length); n >= 1; n -= 1) {
     const when = readWhen(words.slice(0, n).join(" "), nowMs, clockStyle);
     if (!when.date || when.rest.trim() || when.minutes !== undefined || when.window) continue;
