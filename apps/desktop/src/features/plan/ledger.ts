@@ -46,21 +46,19 @@ export type DayMode = "normal" | "light" | "off" | "crunch";
 /**
  * The minutes a day can take: the good day (hours × 60) times the cold-start
  * factor, cut to the free time left after set times when that is known.
- * Away or off: 0. Light: half.
+ * Off: 0 (an away day reads as off, day_status.sql). Light: half.
  */
 export function dayCapacity({
   goodHours = DEFAULT_GOOD_HOURS,
   freeMin,
   mode = "normal",
-  away = false,
 }: {
   goodHours?: number;
   /** Free minutes after anchors (prayers, calls, timed tasks), when known. */
   freeMin?: number;
   mode?: DayMode;
-  away?: boolean;
 }): number {
-  if (away || mode === "off") return 0;
+  if (mode === "off") return 0;
   const hours = Number.isFinite(goodHours) && goodHours > 0 ? goodHours : DEFAULT_GOOD_HOURS;
   const minutes = freeMin === undefined ? hours * 60 : Math.min(hours * 60, Math.max(0, freeMin));
   const capacity = minutes * COLD_START_FACTOR;
