@@ -1,7 +1,7 @@
 -- The Forward lead (T-097), loaded by upNext.test.ts and the Rust test in
 -- tasks.rs, so the tray and Today pick the same first task. Now is
 -- 2026-11-11 12:00 Addis (1794387600000), a Wednesday; no run yet today.
--- jobhunt and coding are Forward areas (migration 0035).
+-- jobhunt and coding are Forward areas (migration 0036).
 INSERT INTO task_items (id, title, status, area_id, due_date, due_at, forward_kind, lead, evergreen,
                         created_at, updated_at) VALUES
   ('n1',        'No area',               'todo', NULL,      NULL,         NULL,          NULL,     NULL,        0, 0, 0),

@@ -1,6 +1,6 @@
 -- Which of a run's tasks are done (T-097 #199). A task is done when its
 -- status is; an evergreen task ("Find 3 leads") never keeps status 'done'
--- (the trigger in 0035 puts it back to to do), so in a run it is done once
+-- (the trigger in 0036 puts it back to to do), so in a run it is done once
 -- ticked since the run began. The lanes (focus.rs) and the check-out
 -- (checkout.rs) read done from here, so ticking an evergreen lane sticks and
 -- leaves nothing to ask at check-out.

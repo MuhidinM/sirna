@@ -2906,7 +2906,7 @@ mod tests {
     #[test]
     fn a_ticked_evergreen_lane_stays_done_and_leaves_nothing_to_check_out() {
         let conn = run_db();
-        // "Find 3 leads" goes straight back to to do when ticked (migration 0035).
+        // "Find 3 leads" goes straight back to to do when ticked (migration 0036).
         conn.execute("UPDATE task_items SET evergreen = 1 WHERE id = 'a'", [])
             .expect("evergreen");
         let mut m = Machine::default();

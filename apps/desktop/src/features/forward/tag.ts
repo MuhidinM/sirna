@@ -7,7 +7,7 @@
 
 export type ForwardKind = "apply" | "reach" | "follow" | "prep" | "learn";
 
-/** The Forward areas the seed made (migration 0035): where tagged work goes by default. */
+/** The Forward areas the seed made (migration 0036): where tagged work goes by default. */
 const FORWARD_IDS = new Set(["jobhunt", "coding"]);
 
 /** Shots: outward actions that can lead to a job (plan v3, "Shots, explained"). */
