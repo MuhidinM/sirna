@@ -37,6 +37,9 @@ import { DayMark } from "./DayMark";
 import { FinishBy } from "./FinishBy";
 import { ForwardAsks, ForwardBars } from "./Forward";
 import { Missed } from "./Missed";
+import { OpenDaysCard } from "./OpenDays";
+import { useOpenSince } from "./useOpenSince";
+import { isOpenOn } from "../features/plan/open";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
 import { NowCards, Timeline, useBoard } from "./Timeline";
@@ -323,6 +326,8 @@ export function Today({
   const minuteNow = useMinute();
   // Each area's tasks inside its blocks (rule 6); the board is editable (rule 8).
   const board = useBoard(today, blocks.rows, minuteNow);
+  // Open days (ADR 0013) have no focus slots, so nothing to call missed.
+  const openToday = isOpenOn(useOpenSince(), today);
   const away = useLiveQuery<{ value_json: string }>(AWAY_SQL);
   const backOn = awayUntil(away.rows[0]?.value_json, today);
   const focus = useFocus();
@@ -400,6 +405,7 @@ export function Today({
             )}
             {/* Call off the day, Resume day, an off or light day (T-094). */}
             {!backOn && <DayMark today={today} onOpenMoney={onOpenMoney} />}
+            <OpenDaysCard />
             {error && (
               <p role="alert" className="error">
                 Couldn&apos;t load today: {error}
@@ -451,7 +457,7 @@ export function Today({
                   </section>
                 )}
 
-                <Missed today={today} nowMs={minuteNow} blocks={blocks.rows} />
+                {!openToday && <Missed today={today} nowMs={minuteNow} blocks={blocks.rows} />}
               </div>
 
               <section className="today-plan" aria-labelledby="plan">

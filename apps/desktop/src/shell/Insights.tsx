@@ -18,6 +18,7 @@ import {
   SESSIONS_SQL,
 } from "../features/dashboard/insights";
 import { RATES_SQL, readRates } from "../features/money/currency";
+import { hourWord, openParam } from "../features/money/rate";
 import { monthLabel } from "../features/money/money";
 import {
   AREA_CREATED_SQL,
@@ -26,6 +27,7 @@ import {
   compareRates,
   compareText,
   type EffortInsight,
+  effortMutes,
   gapInsights,
   type GapBlock,
   GAP_BLOCKS_SQL,
@@ -52,6 +54,7 @@ import { shiftDate, weekStart } from "../features/plan/carry";
 import { logicalDayStart } from "../features/tasks/today";
 import { AREA_WEEK_SQL } from "../features/week/card";
 import { useLiveQuery } from "./useLiveQuery";
+import { useOpenSince } from "./useOpenSince";
 
 type Row<T> = T & Record<string, string | number | null>;
 
@@ -80,7 +83,13 @@ function useAreaWeek(today: string, weeksBack: number) {
 export function useEffortInsights(today: string): EffortInsight[] | null {
   const month = lastFullMonth(today);
   const { from, to } = monthDates(month);
-  const minutes = useLiveQuery<Row<MonthMinutes>>(JOB_MONTH_MINUTES_SQL, [from, to]);
+  // After the switch to open days, a job's hours are its focused time (#200).
+  const openSince = useOpenSince();
+  const minutes = useLiveQuery<Row<MonthMinutes>>(JOB_MONTH_MINUTES_SQL, [
+    from,
+    to,
+    openParam(openSince),
+  ]);
   const pay = useLiveQuery<Row<MonthPay>>(JOB_MONTH_PAY_SQL, [from, to]);
   const rates = useLiveQuery<{ value_json: string }>(RATES_SQL);
   const wording = useLiveQuery<{ value_json: string }>(INSIGHT_AI_SQL);
@@ -114,12 +123,13 @@ export function useEffortInsights(today: string): EffortInsight[] | null {
     sessions,
     ...weeks,
   ];
-  if (all.some((q) => q.loading)) return null;
+  if (all.some((q) => q.loading) || openSince === undefined) return null;
+  const mutes = effortMutes(openSince, today);
   const out: EffortInsight[] = [];
   const byMonth = ratesByMonth(minutes.rows, pay.rows, readRates(rates.rows[0]?.value_json));
   const compare = compareRates(byMonth.get(month) ?? []);
   if (compare) {
-    const template = compareText(compare);
+    const template = compareText(compare, hourWord(openSince, from, to));
     out.push({
       key: "jobRate",
       id: "jobRate",
@@ -127,7 +137,9 @@ export function useEffortInsights(today: string): EffortInsight[] | null {
       reword: { template, facts: insightFacts(compare) },
     });
   }
-  out.push(...skipInsights(jobSkips(days.rows), monthLabel(month).split(" ")[0] ?? month));
+  // Open days have no job blocks to skip (ADR 0013).
+  if (!mutes.skips)
+    out.push(...skipInsights(jobSkips(days.rows), monthLabel(month).split(" ")[0] ?? month));
   out.push(
     ...areaGaps(
       weeks.map((w) => ({

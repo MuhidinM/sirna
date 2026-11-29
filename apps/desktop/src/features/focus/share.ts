@@ -6,6 +6,12 @@
  */
 import { query } from "../../kernel/db";
 
+/**
+ * A session's logical date in SQL: its UTC date (the day starts at 03:00
+ * Addis, which is midnight UTC). The one place job hours from runs read it.
+ */
+export const SESSION_DAY_SQL = "date(s.started_at / 1000, 'unixepoch')";
+
 /** Shared focus minutes per task, every ended session so far. */
 export const TASK_SHARE_SQL = `
   SELECT task_id, SUM(minutes) AS minutes FROM v_focus_share
@@ -22,8 +28,8 @@ export const JOB_SHARE_MINUTES_SQL = `
   SELECT s.area_id, a.name, CAST(ROUND(SUM(s.minutes)) AS INTEGER) AS minutes
   FROM v_focus_share AS s
   JOIN area_items AS a ON a.id = s.area_id AND a.kind = 'work'
-  WHERE date(s.started_at / 1000, 'unixepoch') >= ?1
-    AND date(s.started_at / 1000, 'unixepoch') <= ?2
+  WHERE ${SESSION_DAY_SQL} >= ?1
+    AND ${SESSION_DAY_SQL} <= ?2
     AND s.started_at < ?3
   GROUP BY s.area_id
   HAVING SUM(s.minutes) > 0`;

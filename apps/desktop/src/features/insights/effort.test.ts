@@ -11,6 +11,7 @@ import {
   compareText,
   driftMoneyText,
   driftText,
+  effortMutes,
   gapInsights,
   type GapBlock,
   GAP_BLOCKS_SQL,
@@ -36,6 +37,7 @@ import { mock } from "../ai/providers";
 import { plain, runTask } from "../ai/task";
 import { INSIGHT } from "../ai/touchpoints";
 import { shiftDate } from "../plan/carry";
+import { NOT_OPEN } from "../money/rate";
 
 /** An instant at an Addis local time. */
 const at = (date: string, hhmm: string) => Date.parse(`${date}T${hhmm}:00+03:00`);
@@ -252,7 +254,7 @@ describe("the job SQL", () => {
   ).run();
 
   it("adds split-shift hours per month, skipped and moved blocks left out", () => {
-    expect(db.prepare(JOB_MONTH_MINUTES_SQL).all("2026-09-01", "2026-10-31")).toEqual([
+    expect(db.prepare(JOB_MONTH_MINUTES_SQL).all("2026-09-01", "2026-10-31", NOT_OPEN)).toEqual([
       { area_id: "joba", name: "Job A", month: "2026-10", minutes: 6 * H },
       { area_id: "jobb", name: "Job B", month: "2026-09", minutes: 4 * H },
     ]);
@@ -297,7 +299,7 @@ describe("the job SQL", () => {
     ).run();
     add("o1", "2026-12-07", "08:00", "12:00", "old");
     add("o2", "2026-12-07", "13:00", "17:00", "old");
-    expect(db.prepare(JOB_MONTH_MINUTES_SQL).all("2026-12-01", "2026-12-31")).toEqual([]);
+    expect(db.prepare(JOB_MONTH_MINUTES_SQL).all("2026-12-01", "2026-12-31", NOT_OPEN)).toEqual([]);
     expect(db.prepare(JOB_DAYS_SQL).all("2026-12-01", "2026-12-31")).toEqual([]);
     const rows = db.prepare(GAP_BLOCKS_SQL).all("2026-12-07", "2026-12-07");
     expect(rows.map((r) => (r as { job: string | null }).job)).toEqual([null, null]);
@@ -555,6 +557,56 @@ describe("the AI's wording of the compare line", () => {
     expect(insightWording(template, saved)).toBe("Job A pays 1.6 times Job B per hour worked.");
     expect(insightWording("Job A pays 1.3× Job B per hour worked.", saved)).toBe(
       "Job A pays 1.3× Job B per hour worked.",
+    );
+  });
+});
+
+describe("effort after the switch to open days (#200)", () => {
+  const db = openTestDb();
+  const at = (date: string, hhmm: string) => Date.parse(`${date}T${hhmm}:00+03:00`);
+  const block = db.prepare(
+    "INSERT INTO day_blocks (id, logical_date, start_at, end_at, kind, area_id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'fixed', 'joba', 'Job A', 'planned', 0, 0)",
+  );
+  block.run("oct", "2026-10-05", at("2026-10-05", "08:00"), at("2026-10-05", "12:00"));
+  block.run("nov", "2026-11-20", at("2026-11-20", "08:00"), at("2026-11-20", "12:00"));
+  const session = db.prepare(
+    "INSERT INTO focus_sessions (id, area_id, kind, started_at, planned_min, ended_at) VALUES (?, 'joba', 'focus', ?, 25, ?)",
+  );
+  session.run("s-oct", at("2026-10-06", "09:00"), at("2026-10-06", "10:00"));
+  session.run("s-nov", at("2026-11-20", "09:00"), at("2026-11-20", "09:50"));
+
+  it("counts run minutes from the switch on and keeps the months before as they were", () => {
+    const month = (open: string) =>
+      db.prepare(JOB_MONTH_MINUTES_SQL).all("2026-10-01", "2026-11-30", open);
+    expect(month(NOT_OPEN)).toEqual([
+      { area_id: "joba", name: "Job A", month: "2026-10", minutes: 240 },
+      { area_id: "joba", name: "Job A", month: "2026-11", minutes: 240 },
+    ]);
+    expect(month("2026-11-01")).toEqual([
+      { area_id: "joba", name: "Job A", month: "2026-10", minutes: 240 },
+      { area_id: "joba", name: "Job A", month: "2026-11", minutes: 50 },
+    ]);
+  });
+
+  it("quiets the trend 2 months and the skipped days for good", () => {
+    expect(effortMutes(null, "2026-12-01")).toEqual({ drift: false, skips: false });
+    expect(effortMutes("2026-11-30", "2026-11-29")).toEqual({ drift: false, skips: false });
+    expect(effortMutes("2026-11-30", "2026-11-30")).toEqual({ drift: true, skips: true });
+    expect(effortMutes("2026-11-30", "2027-01-29")).toEqual({ drift: true, skips: true });
+    expect(effortMutes("2026-11-30", "2027-01-30")).toEqual({ drift: false, skips: true });
+  });
+
+  it("says per focused hour after the switch", () => {
+    const rate = (name: string, pay: number) => ({
+      areaId: name,
+      name,
+      pay,
+      minutes: 30 * 60,
+      perHour: null,
+    });
+    const compare = compareRates([rate("Job A", 3_000_000), rate("Job B", 1_500_000)]);
+    expect(compare && compareText(compare, "focused hour")).toBe(
+      "Job A pays 2× Job B per focused hour.",
     );
   });
 });

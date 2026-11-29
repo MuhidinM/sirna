@@ -163,11 +163,18 @@ import {
 } from "../features/money/advisor";
 import { type Afford, afford } from "../features/money/afford";
 import { monthReview } from "../features/money/review";
-import { JOB_MINUTES_SQL, JOB_PAY_SQL, jobRates } from "../features/money/rate";
+import {
+  hourWord,
+  JOB_MINUTES_SQL,
+  JOB_PAY_SQL,
+  jobRates,
+  openParam,
+} from "../features/money/rate";
 import {
   compareMoneyText,
   compareRates,
   driftMoneyText,
+  effortMutes,
   JOB_MONTH_MINUTES_SQL,
   JOB_MONTH_PAY_SQL,
   type MonthMinutes,
@@ -207,6 +214,7 @@ import { Segmented } from "./Nav";
 import { Savings, useSavingsSync } from "./Savings";
 import { Bar, Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
+import { useOpenSince } from "./useOpenSince";
 
 interface Category extends Record<string, string> {
   id: string;
@@ -1181,7 +1189,7 @@ export function MonthReviewCard({ month, today }: { month: string; today: string
 
 /**
  * Birr per hour for each job (T-073): a whole month's pay over its blocks'
- * hours. While a month is running, the last full one is shown, so a job paid
+ * hours, or its focused hours from the switch to open days on (#200). While a month is running, the last full one is shown, so a job paid
  * on the 21st isn't missing and one paid on the 10th isn't counted early.
  */
 function JobRatesCard({ month, today }: { month: string; today: string }) {
@@ -1189,9 +1197,11 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
   const shown = running ? monthOf(previousMonthStart(month)) : monthOf(month);
   const { from, to } = shown;
   const [nowMs] = useState(() => systemClock.now());
+  const openSince = useOpenSince();
+  const open = openParam(openSince);
   const minutes = useLiveQuery<{ area_id: string; name: string; minutes: number }>(
     JOB_MINUTES_SQL,
-    [from, to, nowMs],
+    [from, to, nowMs, open],
   );
   const pay = useLiveQuery<{ area_id: string; minor: number; currency: string | null }>(
     JOB_PAY_SQL,
@@ -1202,7 +1212,7 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
   const since = `${shiftMonth(shown.key, -USUAL_MONTHS)}-01`;
   const history = useLiveQuery<MonthMinutes & Record<string, string | number>>(
     JOB_MONTH_MINUTES_SQL,
-    [since, to],
+    [since, to, open],
   );
   const historyPay = useLiveQuery<MonthPay & Record<string, string | number | null>>(
     JOB_MONTH_PAY_SQL,
@@ -1214,9 +1224,21 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
     thisMonth.from,
     thisMonth.to,
     nowMs,
+    open,
   ]);
-  if (minutes.loading || pay.loading || current.loading || history.loading || historyPay.loading)
+  if (
+    minutes.loading ||
+    pay.loading ||
+    current.loading ||
+    history.loading ||
+    historyPay.loading ||
+    openSince === undefined
+  )
     return null;
+  const hour = hourWord(openSince, from, to);
+  const focused = hour === "focused hour";
+  // The month of the switch: block hours before it, focused ones from it.
+  const mixed = hour === "hour";
   if (minutes.rows.length === 0) {
     if (!running || current.rows.length === 0) return null;
     return (
@@ -1230,7 +1252,10 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
   }
   const perJob = jobRates(minutes.rows, pay.rows, rates);
   const compare = compareRates(perJob);
-  const drifts = rateDrifts(ratesByMonth(history.rows, historyPay.rows, rates), shown.key);
+  // A focused hour is not a block hour: the trend stays quiet 2 months after the switch.
+  const drifts = effortMutes(openSince, today).drift
+    ? []
+    : rateDrifts(ratesByMonth(history.rows, historyPay.rows, rates), shown.key);
   const tagged = new Set(pay.rows.map((p) => p.area_id));
   return (
     <section className="card" aria-labelledby="job-rates">
@@ -1243,7 +1268,9 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
               {tagged.has(rate.areaId) ? (
                 <>
                   {formatAmount(rate.pay)} for {Math.round(rate.minutes / 60)} h
-                  {rate.perHour !== null ? ` · about ${formatAmount(rate.perHour)} an hour` : ""}
+                  {rate.perHour !== null
+                    ? ` · about ${formatAmount(rate.perHour)} ${focused ? "per focused hour" : "an hour"}`
+                    : ""}
                 </>
               ) : (
                 <>{Math.round(rate.minutes / 60)} h · Tag pay with the job to see its rate</>
@@ -1252,15 +1279,20 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
           </li>
         ))}
       </ul>
-      {compare && <p className="meta">{compareMoneyText(compare)}</p>}
+      {compare && <p className="meta">{compareMoneyText(compare, hour)}</p>}
       {drifts.map((drift) => (
         <p key={drift.areaId} className="meta">
           {driftMoneyText(drift)}
         </p>
       ))}
       <p className="hint">
-        Hours are the job&apos;s blocks that month (skipped or moved ones left out); pay is income
-        you recorded for that job.{running ? " This month shows once it is over." : ""}
+        {focused
+          ? "Hours are your focused time on the job's tasks in runs, shared between lanes; "
+          : mixed
+            ? `Hours are the job's blocks before ${showDate(openSince ?? to, today)} and your focused time in runs from then on; `
+            : "Hours are the job's blocks that month (skipped or moved ones left out); "}
+        pay is income you recorded for that job.
+        {running ? " This month shows once it is over." : ""}
       </p>
     </section>
   );

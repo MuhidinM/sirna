@@ -142,6 +142,12 @@ export interface PlanInput {
    * name isn't copied again, and an area block's time stays empty.
    */
   removedBlocks?: RemovedBlock[];
+  /**
+   * An open day (on or after `plan.open_since`, ADR 0013): only what is at a
+   * set time is planned (routine blocks, calendar events, timed tasks). No
+   * job blocks, no focus slots filled, no part-of-day blocks.
+   */
+  open?: boolean;
 }
 
 export interface RemovedBlock {
@@ -332,9 +338,14 @@ export function generateDay(input: PlanInput): DayPlan {
   const standIns = keptStandIns(input.kept, input.template, events);
   const notMoved = (block: object) => !standIns.has(block);
 
+  // An open day has no job hours: a job's fixed block is not planned.
+  const jobs = new Set(input.areas.filter((area) => area.kind === "work").map((area) => area.id));
+  const anchor = (block: TemplateBlock) =>
+    !input.open || block.kind !== "fixed" || block.areaId === null || !jobs.has(block.areaId);
   // 1. Fixed and routine blocks (and the rest block) from the template.
   const blocks: PlannedBlock[] = input.template
     .filter((block) => block.kind !== "area")
+    .filter(anchor)
     .filter(free)
     .filter(notRemoved)
     .filter(notMoved)
@@ -412,8 +423,9 @@ export function generateDay(input: PlanInput): DayPlan {
     if (!hostOf(task, startMin, length)) addTaskBlock(task, startMin, length);
     drop(task);
   }
-  // Rule 2: a task with a part of the day goes into the first free gap in it.
-  for (const task of tasksLeft.filter((t) => t.window).sort(byDeadlineThenAge)) {
+  // Rule 2: a task with a part of the day goes into the first free gap in it
+  // (an open day plans set times only: Up next orders the rest).
+  for (const task of tasksLeft.filter((t) => t.window && !input.open).sort(byDeadlineThenAge)) {
     const window = WINDOWS[task.window ?? "morning"];
     const length = lengthOf(task);
     const from = Math.max(window.startMin, input.notBeforeMin ?? 0);
@@ -437,7 +449,7 @@ export function generateDay(input: PlanInput): DayPlan {
     return task;
   };
 
-  if (!light) {
+  if (!light && !input.open) {
     // 5. Free time = waking time not taken by fixed/routine blocks; keep 20% of it open.
     // Time off (a short Rest block) is busy: no slot overlapping it is filled.
     const off = input.template.filter((block) => block.kind === "rest");

@@ -16,7 +16,12 @@ import {
   dayStatusSql,
   readDayStatus,
 } from "../features/plan/daymark";
-import { WORK_WEEKDAYS_SQL, workWeekdays } from "../features/plan/ledgerRun";
+import {
+  WORK_WEEKDAYS_SQL,
+  SETUP_ANSWERS_SQL,
+  ACTIVE_JOBS_SQL,
+  workWeekdays,
+} from "../features/plan/ledgerRun";
 import {
   applyCantNow,
   CANT_NOW_TASK_SQL,
@@ -165,8 +170,17 @@ export function CantNow({ taskId, onClose }: { taskId: string; onClose: () => vo
   const waiting = (who: string) =>
     run(async () => {
       if (!task) throw new Error("no task");
-      const rows = await query<{ weekday: number }>(WORK_WEEKDAYS_SQL);
-      return { change: waitingChange(task, who, today, workWeekdays(rows), systemClock.now()) };
+      const [rows, answers, jobs] = await Promise.all([
+        query<{ weekday: number }>(WORK_WEEKDAYS_SQL),
+        query<{ value_json: string | null }>(SETUP_ANSWERS_SQL),
+        query<{ id: string }>(ACTIVE_JOBS_SQL),
+      ]);
+      const days = workWeekdays(
+        answers[0]?.value_json,
+        jobs.map((row) => row.id),
+        rows.map((row) => row.weekday),
+      );
+      return { change: waitingChange(task, who, today, days, systemClock.now()) };
     });
   const later = (at: number) =>
     run(async () => {

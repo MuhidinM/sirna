@@ -59,6 +59,11 @@ export const WORK_WEEKDAYS_SQL = `
   JOIN area_items AS a ON a.id = r.area_id AND a.kind = 'work' AND a.active = 1
   WHERE r.active = 1 AND r.deleted_at IS NULL`;
 
+/** The job days setup saved, and the jobs still active (open days have no job hours). */
+export const SETUP_ANSWERS_SQL = "SELECT value_json FROM core_settings WHERE key = 'setup.answers'";
+export const ACTIVE_JOBS_SQL = `
+  SELECT id FROM area_items WHERE kind = 'work' AND active = 1 AND deleted_at IS NULL`;
+
 export const GOOD_HOURS_SQL = "SELECT value_json FROM core_settings WHERE key = 'day.good_hours'";
 
 export const LEDGER_SQL =
@@ -66,12 +71,36 @@ export const LEDGER_SQL =
 
 export const LEDGER_RAN_SQL = "SELECT MAX(computed_at) AS at FROM ledger_slots";
 
-/** Monday to Friday, until a job's routine says otherwise. */
+/** Monday to Friday, until a job's days or routine say otherwise. */
 const DEFAULT_WORK_WEEKDAYS = [1, 2, 3, 4, 5];
 
-/** Your workdays from WORK_WEEKDAYS_SQL's rows: Monday to Friday when no job has a routine. */
-export function workWeekdays(rows: readonly { weekday: number }[]): Set<number> {
-  return new Set(rows.length > 0 ? rows.map((row) => row.weekday) : DEFAULT_WORK_WEEKDAYS);
+/**
+ * Your workdays: the days setup saved for the active jobs, else the days a
+ * job has routine time (before open days), else Monday to Friday. Open days
+ * keep no job hours in the routine (ADR 0013), so the saved days come first.
+ */
+export function workWeekdays(
+  answersJson: string | null | undefined,
+  activeJobs: readonly string[],
+  routineWeekdays: readonly number[],
+): Set<number> {
+  const days = new Set<number>();
+  try {
+    const answers: unknown = answersJson ? JSON.parse(answersJson) : undefined;
+    const jobs = (answers as { jobs?: unknown } | undefined)?.jobs;
+    if (Array.isArray(jobs))
+      for (const job of jobs as { areaId?: unknown; days?: unknown }[]) {
+        if (typeof job.areaId !== "string" || !activeJobs.includes(job.areaId)) continue;
+        if (!Array.isArray(job.days)) continue;
+        for (const day of job.days as unknown[])
+          if (typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 7)
+            days.add(day);
+      }
+  } catch {
+    // Unreadable answers: fall back to the routine.
+  }
+  if (days.size > 0) return days;
+  return new Set(routineWeekdays.length > 0 ? routineWeekdays : DEFAULT_WORK_WEEKDAYS);
 }
 
 export type LedgerTaskRow = {
@@ -142,16 +171,19 @@ function goodHours(valueJson: string | null | undefined): number {
 export async function loadPackInput(query: Query, nowMs: number): Promise<PackInput> {
   const today = logicalDate(nowMs);
   const dates = Array.from({ length: LEDGER_DAYS }, (_, n) => shiftDate(today, n));
-  const [tasks, top, report, weekdays, hours, previous, statuses] = await Promise.all([
-    query<LedgerTaskRow>(LEDGER_TASKS_SQL),
-    query<{ task_id: string }>(CHOSEN_TOP_SQL, [today]),
-    query<{ id: string }>(REPORT_DAILY_SQL),
-    query<{ weekday: number }>(WORK_WEEKDAYS_SQL),
-    query<{ value_json: string | null }>(GOOD_HOURS_SQL),
-    query<LedgerRow>(LEDGER_SQL),
-    // Each day's mode (day_status.sql): a mark, away, the rest day, or normal.
-    Promise.all(dates.map((date) => query<DayStatusRow>(dayStatusSql, [date]))),
-  ]);
+  const [tasks, top, report, weekdays, answers, jobs, hours, previous, statuses] =
+    await Promise.all([
+      query<LedgerTaskRow>(LEDGER_TASKS_SQL),
+      query<{ task_id: string }>(CHOSEN_TOP_SQL, [today]),
+      query<{ id: string }>(REPORT_DAILY_SQL),
+      query<{ weekday: number }>(WORK_WEEKDAYS_SQL),
+      query<{ value_json: string | null }>(SETUP_ANSWERS_SQL),
+      query<{ id: string }>(ACTIVE_JOBS_SQL),
+      query<{ value_json: string | null }>(GOOD_HOURS_SQL),
+      query<LedgerRow>(LEDGER_SQL),
+      // Each day's mode (day_status.sql): a mark, away, the rest day, or normal.
+      Promise.all(dates.map((date) => query<DayStatusRow>(dayStatusSql, [date]))),
+    ]);
   const pinned = new Set(top.map((row) => row.task_id));
   const good = goodHours(hours[0]?.value_json);
   // Day marks (T-094): off and called-off days hold nothing, a light day
@@ -164,7 +196,11 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
   return {
     today,
     days,
-    workWeekdays: workWeekdays(weekdays),
+    workWeekdays: workWeekdays(
+      answers[0]?.value_json,
+      jobs.map((row) => row.id),
+      weekdays.map((row) => row.weekday),
+    ),
     tasks: tasks.map((row) => packTask(row, pinned)),
     reportDaily: new Set(report.map((row) => row.id)),
     previous: {
