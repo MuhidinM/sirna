@@ -280,7 +280,7 @@ export function packWeek(input: PackInput): PackResult {
         urgent: aim.urgent,
         slack: daysBetween(today, clamped) + 1 - Math.ceil(need / typical),
         rank: 0,
-        canInk: !!task.finishBy || (!!task.dueDate && task.dueDate <= tomorrow),
+        canInk: false,
         fixedDay,
         beyond: fixedDay !== null && fixedDay > last,
         before: null,
@@ -311,6 +311,15 @@ export function packWeek(input: PackInput): PackResult {
       if (step) step.before = chain[i - 1] ?? null;
     }
   }
+  // Ink takes a finish-by placement only: a deadline by tomorrow, or a
+  // finish-by (yours, or a hard deadline's working day before) inside the
+  // week. place() tries pencil days first, so ink is used only when the
+  // finish-by is on an ink day or the pencil days before it can't hold it.
+  for (const info of infos) {
+    const due = info.task.dueDate;
+    info.canInk =
+      (info.urgent && maxDate(info.finishBy, today) <= last) || (!!due && due <= tomorrow);
+  }
   infos.sort(compare);
   infos.forEach((info, index) => (info.rank = index));
 
@@ -336,7 +345,19 @@ export function packWeek(input: PackInput): PackResult {
     load.set(date, (load.get(date) ?? 0) - minutes);
     return minutes;
   };
-  const multiDay = () => [...placed.values()].filter((slots) => slots.size >= 2).length;
+  /**
+   * The first day `info` may start spreading over several days on: at most
+   * MAX_MULTI_DAY such tasks are open at once, so with that many placed it
+   * waits until the one that ends first is done. null: from any day.
+   */
+  const spreadFrom = (info: Info): string | null => {
+    const ends = [...placed]
+      .filter(([id, slots]) => id !== info.task.id && slots.size >= 2)
+      .map(([, slots]) => [...slots.keys()].sort().pop() ?? today)
+      .sort();
+    const end = ends[ends.length - MAX_MULTI_DAY];
+    return end === undefined ? null : shiftDate(end, 1);
+  };
   const note = (id: string, reason: MoveReason) => {
     if (!reasons.has(id)) reasons.set(id, reason);
   };
@@ -360,14 +381,17 @@ export function packWeek(input: PackInput): PackResult {
     previous.set(slot.taskId, slots);
   }
 
-  // 1. Ink the last run made stays as it was.
+  // 1. Ink the last run made stays as it was. A task on your day keeps the
+  //    chunks after that day only when the last run started it there too.
   for (const info of infos) {
     const id = info.task.id;
+    const fixed = info.fixedDay;
+    const startedThere = fixed !== null && !!previous.get(id)?.has(fixed);
     for (const [date, minutes] of [...(previous.get(id) ?? [])].sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
       if (!frozen.has(date)) continue;
-      if (info.fixedDay && info.fixedDay !== date) {
+      if (fixed !== null && (date < fixed || !startedThere)) {
         note(id, "dated");
         continue;
       }
@@ -486,9 +510,9 @@ export function packWeek(input: PackInput): PackResult {
     const from = after ? maxDate(earliest, shiftDate(after, 1)) : earliest;
     const open = (withInk: boolean) =>
       dates.filter((date) => date >= from && cap(date) > 0 && (withInk || !frozen.has(date)));
-    const canSplit = info.urgent || slotsOf(info.task.id).size > 0 || multiDay() < MAX_MULTI_DAY;
-    const attempt = (days: string[]) =>
-      whole(info, days) || (canSplit && spread(info, days, false));
+    const free = info.urgent || slotsOf(info.task.id).size > 0 ? null : spreadFrom(info);
+    const splitDays = (days: string[]) => (free ? days.filter((date) => date >= free) : days);
+    const attempt = (days: string[]) => whole(info, days) || spread(info, splitDays(days), false);
 
     for (const withInk of info.canInk ? [false, true] : [false]) {
       const usable = open(withInk);
@@ -519,7 +543,7 @@ export function packWeek(input: PackInput): PackResult {
       )
     )
       return;
-    if (canSplit) spread(info, usable, true);
+    spread(info, splitDays(usable), true);
   };
 
   for (let guard = 0; guard < infos.length * 8 + 16; guard++) {

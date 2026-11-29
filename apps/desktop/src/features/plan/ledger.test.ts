@@ -148,6 +148,28 @@ describe("packWeek", () => {
       expect(second.moved[0]?.from).toBe(TOMORROW);
     });
 
+    it("a far finish-by never goes on an ink day, even when the pencil days are full", () => {
+      // Each pencil day is full with a task you dated; the ink days have room.
+      const fill = [2, 3, 4, 5, 6].map((n) =>
+        task(`f${n}`, { plannedBy: "user", plannedDate: day(n), leftMin: CAP }),
+      );
+      const first = pack(fill);
+      expect(loadOf(first, TODAY)).toBe(0);
+      const later = task("later", { finishBy: shiftDate(TODAY, 60), leftMin: 30 });
+      const second = pack([...fill, later], { previous: previous(first) });
+      expect(inkOf(second.slots)).toEqual(inkOf(first.slots));
+      expect(daysOf(second, "later").every((date) => date > TOMORROW)).toBe(true);
+    });
+
+    it("a job's deadline the day after tomorrow uses tomorrow's ink, its finish-by", () => {
+      const tasks = base();
+      const first = pack(tasks);
+      const job = task("report", { areaKind: "work", dueDate: day(2), leftMin: 60 });
+      const second = pack([...tasks, job], { previous: previous(first) });
+      expect(daysOf(second, "report").every((date) => date <= TOMORROW)).toBe(true);
+      expect(second.late).toEqual([]);
+    });
+
     it("on a new day, yesterday's tomorrow stays and the new tomorrow is filled from pencil", () => {
       const tasks = base();
       const yesterday = packWeek({
@@ -334,15 +356,22 @@ describe("packWeek", () => {
       for (const slot of slots) expect(slot.minutes).toBeGreaterThanOrEqual(100);
     });
 
-    it("keeps at most two tasks spread over several days", () => {
-      const result = pack([
-        task("one", { leftMin: 300 }),
-        task("two", { leftMin: 300 }),
-        task("three", { leftMin: 300 }),
-      ]);
-      const spread = ["one", "two", "three"].filter((id) => daysOf(result, id).length >= 2);
-      expect(spread.length).toBeLessThanOrEqual(MAX_MULTI_DAY);
-      expect(daysOf(result, "three")).toEqual([]);
+    it("keeps at most two tasks spread over several days at once", () => {
+      const ids = ["one", "two", "three"];
+      const result = pack(ids.map((id) => task(id, { leftMin: 400 })));
+      // The third waits for the first to end, then still gets a day.
+      expect(daysOf(result, "one")).toEqual([TODAY, TOMORROW, day(2)]);
+      const [start] = daysOf(result, "three");
+      expect(start !== undefined && start > day(2)).toBe(true);
+      for (let n = 0; n < 7; n++) {
+        const open = ids.filter((id) => {
+          const days = daysOf(result, id);
+          const [from] = days;
+          const to = days[days.length - 1];
+          return days.length >= 2 && !!from && !!to && from <= day(n) && day(n) <= to;
+        });
+        expect(open.length).toBeLessThanOrEqual(MAX_MULTI_DAY);
+      }
     });
   });
 
@@ -355,6 +384,14 @@ describe("packWeek", () => {
       // Dated past the week: no slot yet.
       const far = pack([task("later", { plannedBy: "user", plannedDate: day(9) })]);
       expect(far.slots).toEqual([]);
+    });
+
+    it("a dated task bigger than a day keeps its ink when run again", () => {
+      const big = task("big", { plannedBy: "user", plannedDate: TODAY, leftMin: 300 });
+      const first = pack([big]);
+      expect(daysOf(first, "big")).toEqual([TODAY, TOMORROW, day(2)]);
+      const second = pack([big], { previous: previous(first) });
+      expect(second.slots).toEqual(first.slots);
     });
 
     it("an auto task with a planned day is still placed by the packer", () => {
