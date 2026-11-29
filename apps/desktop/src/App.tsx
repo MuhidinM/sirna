@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { query, transact } from "./kernel/db";
 import { ulid } from "./kernel/ulid";
 import { healPlans } from "./features/plan/dayplan";
+import { followLedger, replaceLedger } from "./features/plan/ledgerRun";
 import { systemClock } from "./kernel/clock";
 import { logicalDate } from "./kernel/dates";
 import { applyTheme, LOOK_SQL, THEME_EVENT, themeFromSetting } from "./theme/theme";
@@ -88,6 +89,26 @@ function usePlanHealing(active: boolean) {
   }, [active]);
 }
 
+/**
+ * Re-packs the week when a finish-by changed (T-096): when the window opens
+ * (a capture made while it was closed, or its Ctrl+Z) and after task changes.
+ * Cheap when nothing changed: one read of the activity log.
+ */
+function useLedgerFollow(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const follow = () =>
+      void followLedger(query, replaceLedger, systemClock.now()).catch((error: unknown) =>
+        console.error("could not pack the week", error),
+      );
+    follow();
+    const unlisten = listen<unknown>("data-changed", (event) => {
+      if (Array.isArray(event.payload) && event.payload.includes("task_items")) follow();
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [active]);
+}
+
 export function App() {
   const [screen, setScreen] = useState<Screen>("loading");
   // Each search from the capture box remounts Notes with its query.
@@ -100,6 +121,7 @@ export function App() {
   const [moneyFor, setMoneyFor] = useState<string | null>(null);
   useCalendarSync();
   usePlanHealing(screen !== "loading" && screen !== "setup");
+  useLedgerFollow(screen !== "loading" && screen !== "setup");
 
   // The native title bar follows the theme (Rust paints it on open too).
   useEffect(() => {

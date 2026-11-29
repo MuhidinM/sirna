@@ -691,3 +691,36 @@ input[type="range"] {
 .estimate-chip[aria-pressed="true"] {
   background: var(--chip);
 }
+
+/* Finish by… (T-096): quick day chips, the preview lines, Do it and Cancel. */
+.finish-by {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.finish-by-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.finish-by-day {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--canvas-line);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.finish-by-day[aria-pressed="true"] {
+  background: var(--cream);
+  color: var(--cream-ink);
+}
+
+.finish-by-preview p {
+  margin: 0;
+}
