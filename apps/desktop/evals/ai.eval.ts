@@ -19,13 +19,15 @@ import {
   type CaptureCase,
   type CommandCase,
   readJsonl,
+  type ReportCase,
   type TimingCase,
 } from "../src/features/ai/evalset";
+import { jobReport } from "../src/features/review/report";
 import { commandFacts } from "../src/capture/smart";
 import { timingFacts } from "../src/features/ai/facts";
 import { geminiBody } from "../src/features/ai/providers";
 import { type AiTask, type LlmProvider, plain, runTask } from "../src/features/ai/task";
-import { CAPTURE, COMMAND, STAR, TIMING } from "../src/features/ai/touchpoints";
+import { CAPTURE, COMMAND, REPORT, STAR, TIMING } from "../src/features/ai/touchpoints";
 
 const KEY = process.env.GEMINI_API_KEY ?? "";
 const MODEL = process.env.GEMINI_MODEL ?? "";
@@ -75,6 +77,8 @@ interface Score {
   command?: { pass: number; total: number };
   /** STAR drafts that parse, fit 2 sentences a part and invent no number (T-104). */
   star?: { pass: number; total: number };
+  /** Job report polishes that came back grounded (T-099). */
+  report?: { pass: number; total: number };
 }
 
 describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
@@ -161,6 +165,24 @@ describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
       }
       score.star = star;
 
+      // Job reports: the polish of the app's draft must come back grounded.
+      const report = { pass: 0, total: 0 };
+      for (const c of readJsonl<ReportCase>("report.jsonl")) {
+        report.total += 1;
+        const tasks = (titles: string[], kind: string) =>
+          titles.map((title, n) => ({ id: `${kind}${n}`, title, area_id: "job" }));
+        const draft = jobReport(
+          { id: "job", name: c.job },
+          tasks(c.done, "d"),
+          tasks(c.progress, "p"),
+          tasks(c.next, "n"),
+        );
+        const result = await fresh(REPORT, { job: c.job, lines: draft.lines });
+        if (result.ok) report.pass += 1;
+        else console.warn(`report ${c.ref}:`, result.code);
+      }
+      score.report = report;
+
       const file = new URL("./baseline.json", import.meta.url);
       writeFileSync(
         new URL("./last-run.json", import.meta.url),
@@ -184,6 +206,8 @@ describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
         );
       if (baseline.star)
         expect(star.pass, "STAR passes dropped").toBeGreaterThanOrEqual(baseline.star.pass);
+      if (baseline.report)
+        expect(report.pass, "report passes dropped").toBeGreaterThanOrEqual(baseline.report.pass);
     },
     20 * 60 * 1000,
   );

@@ -18,7 +18,8 @@ export type AiTaskId =
   | "money"
   | "insight"
   | "command"
-  | "star";
+  | "star"
+  | "report";
 
 export interface AiTask<I, O> {
   id: AiTaskId;

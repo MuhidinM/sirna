@@ -531,6 +531,24 @@ mod tests {
     use crate::tx::{self, Op};
     use serde_json::{Map, Value};
 
+    /// Every `AiTaskId` the webview can send is one the gate accepts, and no more:
+    /// a missing one is refused as unknown-task at run time.
+    #[test]
+    fn ai_tasks_match_the_webview_task_ids() {
+        let source = include_str!("../../src/features/ai/task.ts");
+        let start = source
+            .find("export type AiTaskId =")
+            .expect("AiTaskId in task.ts");
+        let union = &source[start..];
+        let union = &union[..union.find(';').expect("AiTaskId ends with ;")];
+        let mut webview: Vec<&str> = union.split('"').skip(1).step_by(2).collect();
+        let mut gate: Vec<&str> = super::AI_TASKS.to_vec();
+        webview.sort_unstable();
+        gate.sort_unstable();
+        assert!(!webview.is_empty());
+        assert_eq!(gate, webview);
+    }
+
     #[test]
     fn cant_now_opens_only_for_a_task_id() {
         use super::cant_now_screen;
@@ -1829,8 +1847,10 @@ fn write_away(
 }
 
 /// The task names the AI gate accepts (plan §7.3); each is logged by name.
-const AI_TASKS: [&str; 9] = [
-    "timing", "estimate", "brief", "week", "review", "capture", "split", "money", "command",
+/// Must list every `AiTaskId` in features/ai/task.ts (a test checks).
+const AI_TASKS: [&str; 12] = [
+    "timing", "estimate", "brief", "week", "review", "capture", "split", "money", "insight",
+    "command", "star", "report",
 ];
 
 /// Sends one model request through the gate (ai.rs). The webview builds the

@@ -146,6 +146,98 @@
   margin-top: 0;
 }
 
+/* Open days (T-099): the next run, Up next, set times, bars, done today. */
+.today-open .today-side > section:first-child > h2,
+.today-open .today-tasks > section:first-child > h2 {
+  margin-top: 0;
+}
+
+.today-open .today-brief {
+  grid-column: 1 / -1;
+}
+
+.today-run-card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--canvas-cream);
+  color: var(--canvas-cream-ink);
+  border-radius: var(--radius-tile);
+}
+
+.today-run-card .meta {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.today-run-ends {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-run-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  font-weight: 600;
+}
+
+.today-run-tasks li,
+.set-times li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.today-run-card kbd {
+  font: inherit;
+  opacity: 0.75;
+}
+
+.set-times {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.set-time-at {
+  min-width: 7.5em;
+  font-variant-numeric: tabular-nums;
+  color: var(--canvas-ink-2);
+}
+
+.set-time-past,
+.set-time-skipped {
+  color: var(--canvas-ink-3);
+}
+
+.set-time-skipped .grow {
+  text-decoration: line-through;
+}
+
+.set-time-now {
+  font-weight: 700;
+}
+
+.today-dots {
+  margin: 0 0 var(--space-2);
+  letter-spacing: 0.12em;
+  overflow-wrap: anywhere;
+}
+
+.today-dots .meta {
+  letter-spacing: normal;
+}
+
+.today-ahead {
+  margin: var(--space-3) 0 0;
+}
+
 .week-outcomes ol {
   margin: 0;
   padding: 0;

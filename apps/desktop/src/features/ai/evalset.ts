@@ -30,6 +30,16 @@ export interface CommandCase {
   intents: string[];
 }
 
+/** A job's day for the daily report (T-099): task titles and the 3 lines the app must draft. */
+export interface ReportCase {
+  ref: string;
+  job: string;
+  done: string[];
+  progress: string[];
+  next: string[];
+  lines: string[];
+}
+
 export function readJsonl<T>(name: string): T[] {
   const text = readFileSync(new URL(`../../../evals/${name}`, import.meta.url), "utf8");
   return text

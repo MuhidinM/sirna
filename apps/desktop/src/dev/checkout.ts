@@ -7,10 +7,11 @@ import { type Conn, first, inTransaction } from "./conn";
 import { logicalDay } from "./commands";
 import { applyOps, type Op, undoContext } from "./tx";
 import { KEEP_GOING_MIN, type TaskAnswer, titlesLine } from "../features/focus/checkout";
+import { countedRunSql, RUN_COUNTS_FROM_MIN } from "../features/plan/openToday";
+
+export { RUN_COUNTS_FROM_MIN };
 
 const MINUTE_MS = 60_000;
-/** checkout::RUN_COUNTS_FROM_MIN */
-export const RUN_COUNTS_FROM_MIN = 10;
 /** checkout::DEFAULT_GOOD_HOURS */
 export const DEFAULT_GOOD_HOURS = 4;
 
@@ -185,18 +186,13 @@ export function undo(conn: Conn, sessionId: string, now: number) {
   });
 }
 
-/** checkout::COUNTED_RUN: a session `s` that counts as a run (the last ? is the minimum in ms). */
-const COUNTED_RUN = `s.kind = 'focus' AND s.run_of IS NULL AND s.ended_at IS NOT NULL
-  AND s.ended_at - s.started_at - s.paused_ms >= ?
-  AND EXISTS (SELECT 1 FROM focus_run_tasks AS r WHERE r.session_id = s.id)`;
-
 /** runs_today: ended runs with tasks (not "+5 min") of at least RUN_COUNTS_FROM_MIN focus minutes. */
 export function runsToday(conn: Conn, now: number): number {
   const [, dayStart] = logicalDay(now);
   return Number(
     first(
       conn,
-      `SELECT count(*) AS n FROM focus_sessions AS s WHERE s.started_at >= ? AND ${COUNTED_RUN}`,
+      `SELECT count(*) AS n FROM focus_sessions AS s WHERE s.started_at >= ?1 AND ${countedRunSql}`,
       [dayStart, RUN_COUNTS_FROM_MIN * MINUTE_MS],
     )?.n ?? 0,
   );
@@ -206,7 +202,7 @@ export function runsToday(conn: Conn, now: number): number {
 export function runNumber(conn: Conn, sessionId: string, now: number): number | null {
   const row = first(
     conn,
-    `SELECT 1 AS ok FROM focus_sessions AS s WHERE s.id = ? AND ${COUNTED_RUN}`,
+    `SELECT 1 AS ok FROM focus_sessions AS s WHERE s.id = ?1 AND ${countedRunSql}`,
     [sessionId, RUN_COUNTS_FROM_MIN * MINUTE_MS],
   );
   return row ? runsToday(conn, now) : null;

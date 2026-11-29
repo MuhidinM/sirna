@@ -6,7 +6,7 @@
  * strict mode titles are replaced by area names.
  */
 import { readWhen } from "../../capture/when";
-import { groundText, unknownIds } from "./ground";
+import { groundText, unknownIds, unknownNames } from "./ground";
 import { unmask } from "./mask";
 import { s } from "./schema";
 import { type AiTask } from "./task";
@@ -148,6 +148,41 @@ export const REVIEW: AiTask<ReviewFacts, { reply: string }> = {
   ask: () =>
     "Reply kindly in at most 40 words. If it is a worry, name one small next step for tomorrow. No advice about health or money.",
   ground: (output, input) => groundText([output.reply], REVIEW.facts(input)),
+};
+
+// --- Daily job report (T-099; plan v3 "Every day must mix both jobs") -------------
+
+/** The job and its 3 lines, as the app drafted them (review/report.ts). Titles only. */
+export interface ReportFacts {
+  job: string;
+  /** "Done today: …", "In progress: …", "Next: …". */
+  lines: string[];
+}
+
+export const REPORT_LINES = 3;
+
+export const REPORT: AiTask<ReportFacts, { lines: string[] }> = {
+  id: "report",
+  version: "1",
+  schema: s.object({
+    lines: s.array(s.string({ maxLength: 200 }), {
+      maxItems: REPORT_LINES,
+      description: "Exactly 3 lines: done today, in progress, next",
+    }),
+  }),
+  system: SYSTEM,
+  facts: (f) => [`job: ${f.job}`, ...f.lines].join("\n"),
+  ask: () =>
+    "Polish these 3 lines into a short daily update to a manager: the same 3 lines in the same " +
+    "order (done today, in progress, next), plain and professional. Use only the tasks named; " +
+    "add no task, person, tool, number or date.",
+  ground: (output, input) => {
+    if (output.lines.length !== REPORT_LINES) return `${output.lines.length} lines, not 3`;
+    const facts = REPORT.facts(input);
+    const names = unknownNames(output.lines, facts);
+    if (names.length) return `names not in the facts: ${names.join(", ")}`;
+    return groundText(output.lines, facts);
+  },
 };
 
 // --- Capture fallback for loose ends (§7.3) ----------------------------------------

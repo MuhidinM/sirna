@@ -15,13 +15,23 @@ import { type BlockRow, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { todayParams, todayTopSql } from "../features/tasks/today";
 import { type BarRow, shotsParams, shotsSql } from "../features/forward/forward";
 import { applyTheme, cachedTheme } from "../theme/theme";
-import { type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
+import {
+  type DayStatusRow,
+  dayStatusSql,
+  readDayStatus,
+  targetRuns,
+} from "../features/plan/daymark";
+import { isOpenOn, OPEN_SINCE_SQL, readOpenSince } from "../features/plan/open";
+import { RUNS_TODAY_SQL, runsTodayParams } from "../features/plan/openToday";
+import { OFFER_ROWS, proposeRun, RUN_MIN } from "../features/focus/runPlan";
+import { type UpNextRow, upNextParams, upNextSql } from "../features/tasks/upNext";
 import {
   dayButton,
   NOTE_SQL,
   timerSummary,
   type WidgetFocus,
   type WidgetLane,
+  type WidgetOpenDay,
   widgetView,
 } from "./view";
 
@@ -47,6 +57,7 @@ const noteTitle = $("widget-note-title");
 const noteLines = $<HTMLUListElement>("widget-note-lines");
 const dayBox = $<HTMLButtonElement>("widget-day");
 const barsBox = $("widget-bars");
+const finishBox = $("widget-finish");
 const RING = 2 * Math.PI * 19;
 
 let blocks: BlockRow[] = [];
@@ -55,6 +66,7 @@ let pinned: { title: string | null; body: string } | null = null;
 let focus: WidgetFocus | null = null;
 let focusAt = 0;
 let bars: BarRow[] = [];
+let openDay: WidgetOpenDay | null = null;
 
 function draw(): void {
   const nowMs = systemClock.now();
@@ -63,7 +75,15 @@ function draw(): void {
     focus && counting
       ? { ...focus, remaining_ms: Math.max(0, focus.remaining_ms - (performance.now() - focusAt)) }
       : focus;
-  const view = widgetView({ blocks, top: tasks, focus: shown, note: pinned, nowMs, bars });
+  const view = widgetView({
+    blocks,
+    top: tasks,
+    focus: shown,
+    note: pinned,
+    nowMs,
+    bars,
+    open: openDay,
+  });
   if (now) {
     now.textContent = view.now;
     // Colour only: yellow while a block runs, cream for the next one.
@@ -92,12 +112,17 @@ function draw(): void {
     barsBox.hidden = view.bars === "";
     barsBox.textContent = view.bars;
   }
+  if (finishBox) {
+    finishBox.hidden = view.finish === "";
+    finishBox.textContent = view.finish;
+  }
+  if (top) top.setAttribute("aria-label", openDay ? "Up next" : "Top 3");
 }
 
 /** Lists are rebuilt only when they change, so a screen reader keeps its place. */
 let lastLists = "";
 function drawLists(view: ReturnType<typeof widgetView>): void {
-  const key = JSON.stringify([view.top, view.lanes, view.note]);
+  const key = JSON.stringify([view.top, view.lanes, view.note, openDay !== null]);
   if (key === lastLists) return;
   lastLists = key;
   if (lanesBox) lanesBox.hidden = view.lanes === null;
@@ -121,7 +146,7 @@ function drawLists(view: ReturnType<typeof widgetView>): void {
         : [
             Object.assign(document.createElement("li"), {
               className: "empty",
-              textContent: "No Top 3 yet. Pick them on Today.",
+              textContent: openDay ? "Nothing up next." : "No Top 3 yet. Pick them on Today.",
             }),
           ]),
     );
@@ -224,19 +249,37 @@ add?.addEventListener("click", () => {
 });
 
 async function loadData(): Promise<void> {
-  const [date, dayStart] = todayParams(systemClock.now());
-  const [rows, top3, notes, day, forward] = await Promise.all([
+  const nowMs = systemClock.now();
+  const [date, dayStart] = todayParams(nowMs);
+  const [rows, top3, notes, day, forward, since] = await Promise.all([
     query<BlockRow & Record<string, string | number | null>>(TODAY_BLOCKS_SQL, [date]),
     query<{ title: string; status: string }>(todayTopSql, [date, dayStart]),
     query<{ title: string | null; body: string }>(NOTE_SQL),
     query<DayStatusRow>(dayStatusSql, [date]),
-    query<BarRow>(shotsSql, shotsParams(systemClock.now())),
+    query<BarRow>(shotsSql, shotsParams(nowMs)),
+    query<{ value_json: string }>(OPEN_SINCE_SQL),
   ]);
-  drawDay(dayButton(readDayStatus(date, day[0])));
+  const status = readDayStatus(date, day[0]);
+  drawDay(dayButton(status));
   blocks = rows;
   tasks = top3;
   pinned = notes[0] ?? null;
   bars = forward;
+  // Open days (T-099): the next run, Up next and the finish line. Up next's
+  // proposal here leaves out the anchor cut; the run sheet and tray apply it.
+  if (isOpenOn(readOpenSince(since[0]?.value_json), date)) {
+    const [next, runs] = await Promise.all([
+      query<UpNextRow>(upNextSql, upNextParams(nowMs, OFFER_ROWS)),
+      query<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart)),
+    ]);
+    const picked = new Set(proposeRun(next, RUN_MIN));
+    openDay = {
+      proposal: next.filter((task) => picked.has(task.id)),
+      upNext: next,
+      runs: runs[0]?.n ?? 0,
+      target: targetRuns(status),
+    };
+  } else openDay = null;
   draw();
 }
 

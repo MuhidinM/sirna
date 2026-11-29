@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { groundText, numbersIn, unknownIds, ungroundedNumbers } from "./ground";
+import { groundText, numbersIn, unknownIds, unknownNames, ungroundedNumbers } from "./ground";
 
 const FACTS =
   "estimate 18 h; needs 3 h 15 a week; load 78% → 96%; finish 2026-11-29; 2 active projects";
@@ -40,5 +40,22 @@ describe("grounding", () => {
 
   it("finds unknown ids", () => {
     expect(unknownIds(["p1", "p9"], ["p1", "p2"])).toEqual(["p9"]);
+  });
+});
+
+describe("names in a polished text", () => {
+  const facts = "Done today: Login bug; Invoice export for Kifiya\nNext: Payroll report";
+  it("passes names the facts hold, in any case", () => {
+    expect(unknownNames(["Fixed the Login bug and the invoice export for Kifiya."], facts)).toEqual(
+      [],
+    );
+    expect(unknownNames(["Next: the Payroll report."], facts)).toEqual([]);
+  });
+
+  it("names a person, project or tool the facts never had", () => {
+    expect(unknownNames(["Fixed the login bug with Abebe on Jira."], facts)).toEqual([
+      "Abebe",
+      "Jira",
+    ]);
   });
 });

@@ -306,10 +306,9 @@ pub fn runs_today(conn: &Connection, now: i64) -> rusqlite::Result<i64> {
     )
 }
 
-/// A session `s` that counts as a run (?2: RUN_COUNTS_FROM_MIN in ms).
-const COUNTED_RUN: &str = "s.kind = 'focus' AND s.run_of IS NULL AND s.ended_at IS NOT NULL
-    AND s.ended_at - s.started_at - s.paused_ms >= ?2
-    AND EXISTS (SELECT 1 FROM focus_run_tasks AS r WHERE r.session_id = s.id)";
+/// A session `s` that counts as a run (?2: RUN_COUNTS_FROM_MIN in ms). The
+/// same file counts runs on Today, the widget and the night review.
+const COUNTED_RUN: &str = include_str!("../../src/features/focus/queries/counted_run.sql");
 
 /// The number of an ended run among today's (its toast's "Run N"), or None
 /// when it does not count (too short, or "+5 min").

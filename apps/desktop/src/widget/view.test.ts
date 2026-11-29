@@ -37,6 +37,66 @@ describe("the desktop widget", () => {
     expect(view.bars).toBe("Applied 2/5 · Learn 1.5/4 h");
   });
 
+  it("on open days shows the next run, Up next and the finish-line dots (T-099)", () => {
+    const open = {
+      proposal: [{ title: "Login bug" }, { title: "Invoice export" }],
+      upNext: [
+        { title: "Login bug" },
+        { title: "Invoice export" },
+        { title: "Kifiya" },
+        { title: "Gym plan" },
+      ],
+      runs: 3,
+      target: 8,
+    };
+    const view = widgetView({
+      ...base,
+      blocks: [block("gym", "09:00", "11:00")],
+      top: [{ title: "Old top", status: "todo" }],
+      open,
+    });
+    expect(view.now).toBe("Next run · Login bug +1");
+    expect(view.top.map((task) => task.title)).toEqual(["Login bug", "Invoice export", "Kifiya"]);
+    expect(view.finish).toBe("3 of 8 runs ●●●○○○○○");
+    // Before the switch: the block day as it was, no dots.
+    const before = widgetView({ ...base, blocks: [block("gym", "09:00", "11:00")] });
+    expect(before.now).toBe("Now · gym");
+    expect(before.finish).toBe("");
+    // A run on: its lanes stand in for Up next, as for the top 3.
+    const running = widgetView({
+      ...base,
+      open,
+      focus: {
+        kind: "focus",
+        title: "Run",
+        remaining_ms: 60_000,
+        planned_min: 30,
+        paused: false,
+        lanes: [
+          {
+            id: "a",
+            title: "Login bug",
+            area_id: null,
+            area: null,
+            running: true,
+            done: false,
+            wall_min: 4,
+            paused_min: null,
+          },
+        ],
+      },
+    });
+    expect(running.lanes?.map((lane) => lane.title)).toEqual(["Login bug"]);
+    // The proposal is the run you are in: not shown as the next one.
+    expect(running.now).toBe("Run on");
+    const resting = widgetView({
+      ...base,
+      open,
+      focus: { kind: "break", title: "", remaining_ms: 60_000, planned_min: 5, paused: false },
+    });
+    expect(resting.now).toBe("On a break");
+  });
+
   it("shows the block now, with its task", () => {
     const view = widgetView({
       ...base,
