@@ -4,6 +4,7 @@ import {
   checkCap,
   cleanSecret,
   DEFAULT_CAP_MIN,
+  pushModeFrom,
   readSettings,
   SECRETS,
   settingsOps,
@@ -15,6 +16,7 @@ describe("readSettings", () => {
       capMin: DEFAULT_CAP_MIN,
       dnd: true,
       theme: "night",
+      pushMode: "strict",
     });
   });
 
@@ -24,8 +26,9 @@ describe("readSettings", () => {
         { key: "focus.daily_cap_min", value_json: "180" },
         { key: "focus.dnd", value_json: '"off"' },
         { key: "ui.theme", value_json: '"forest"' },
+        { key: "push.mode", value_json: '"gentle"' },
       ]),
-    ).toEqual({ capMin: 180, dnd: false, theme: "forest" });
+    ).toEqual({ capMin: 180, dnd: false, theme: "forest", pushMode: "gentle" });
     // The old light and dark choices read as Night.
     expect(readSettings([{ key: "ui.theme", value_json: '"light"' }]).theme).toBe("night");
   });
@@ -36,7 +39,17 @@ describe("readSettings", () => {
         { key: "focus.daily_cap_min", value_json: "nope" },
         { key: "ui.theme", value_json: null },
       ]),
-    ).toEqual({ capMin: DEFAULT_CAP_MIN, dnd: true, theme: "night" });
+    ).toEqual({ capMin: DEFAULT_CAP_MIN, dnd: true, theme: "night", pushMode: "strict" });
+  });
+});
+
+describe("pushModeFrom", () => {
+  it("reads the three modes and treats anything else as strict", () => {
+    expect(pushModeFrom("strict")).toBe("strict");
+    expect(pushModeFrom("gentle")).toBe("gentle");
+    expect(pushModeFrom("off")).toBe("off");
+    expect(pushModeFrom("loud")).toBe("strict");
+    expect(pushModeFrom(undefined)).toBe("strict");
   });
 });
 
@@ -52,7 +65,7 @@ describe("checkCap", () => {
 
 describe("settingsOps", () => {
   it("writes JSON the Rust side reads", () => {
-    const ops = settingsOps({ capMin: 200, dnd: false, theme: "forest" });
+    const ops = settingsOps({ capMin: 200, dnd: false, theme: "forest", pushMode: "off" });
     expect(ops).toEqual([
       {
         op: "upsert",
@@ -62,6 +75,7 @@ describe("settingsOps", () => {
       },
       { op: "upsert", table: "core_settings", id: "focus.dnd", values: { value_json: '"off"' } },
       { op: "upsert", table: "core_settings", id: "ui.theme", values: { value_json: '"forest"' } },
+      { op: "upsert", table: "core_settings", id: "push.mode", values: { value_json: '"off"' } },
     ]);
   });
 });

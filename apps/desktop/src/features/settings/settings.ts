@@ -21,17 +21,32 @@ export const SECRETS = [
 export type SecretName = (typeof SECRETS)[number]["name"];
 
 export const SETTINGS_SQL = `SELECT key, value_json FROM core_settings
-  WHERE key IN ('focus.daily_cap_min', 'focus.dnd', 'ui.theme')`;
+  WHERE key IN ('focus.daily_cap_min', 'focus.dnd', 'ui.theme', 'push.mode')`;
 
 /** guard::DEFAULT_CAP_MIN: 7 h, every run counted (T-089). */
 export const DEFAULT_CAP_MIN = 420;
 export const MIN_CAP_MIN = 30;
 export const MAX_CAP_MIN = 720;
 
+/** Strict pushes (push.rs `Mode`): strict climbs the ladder, gentle nudges once, off never. */
+export const PUSH_MODES = [
+  { mode: "strict", label: "Strict" },
+  { mode: "gentle", label: "Gentle" },
+  { mode: "off", label: "Off" },
+] as const;
+
+export type PushMode = (typeof PUSH_MODES)[number]["mode"];
+
+/** Unknown or missing values are strict, as Rust reads them. */
+export function pushModeFrom(value: unknown): PushMode {
+  return value === "gentle" || value === "off" ? value : "strict";
+}
+
 export interface SettingsValues {
   capMin: number;
   dnd: boolean;
   theme: Theme;
+  pushMode: PushMode;
 }
 
 function parse(json: string | null | undefined): unknown {
@@ -51,6 +66,7 @@ export function readSettings(rows: { key: string; value_json: string | null }[])
     capMin: typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_CAP_MIN,
     dnd: value("focus.dnd") !== "off",
     theme: themeFromSetting(rows.find((row) => row.key === "ui.theme")?.value_json ?? undefined),
+    pushMode: pushModeFrom(value("push.mode")),
   };
 }
 
@@ -75,6 +91,7 @@ export function settingsOps(values: SettingsValues): Op[] {
     setting("focus.daily_cap_min", values.capMin),
     setting("focus.dnd", values.dnd ? "on" : "off"),
     setting("ui.theme", values.theme),
+    setting("push.mode", values.pushMode),
   ];
 }
 
