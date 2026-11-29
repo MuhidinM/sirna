@@ -50,20 +50,22 @@ function FreshStartRow({ today }: { today: string }) {
     setError(`Couldn't save: ${failure instanceof Error ? failure.message : String(failure)}`);
   if (done)
     return (
-      <p className="row meta" role="status">
-        {done.said}
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() =>
-            void transact("user", done.undo, `fresh-start:${today}:undo`)
-              .then(() => setDone(null))
-              .catch(fail)
-          }
-        >
-          Undo
-        </button>
-      </p>
+      <div className="pw-sunday-part">
+        <p className="row meta" role="status">
+          {done.said}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() =>
+              void transact("user", done.undo, `fresh-start:${today}:undo`)
+                .then(() => setDone(null))
+                .catch(fail)
+            }
+          >
+            Undo
+          </button>
+        </p>
+      </div>
     );
   const count = overdue.rows.length;
   if (count === 0) return null;
