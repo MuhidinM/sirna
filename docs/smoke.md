@@ -79,6 +79,17 @@ Prayers, timed task reminders and bills are important. Capture a reminder for th
 - [ ] A prayer toast in Alarms only shows the pop-up with a single OK.
 - [ ] Memory: with no pop-up open, `sirna.exe` has no extra WebView2 process (as before the pop-up).
 
+## Call off the day and come back (T-094)
+
+Against the installed build (`pnpm ship`):
+
+- Start a run from the tray, then tray → Call off the day → Sick: the run stops, a toast says "Day called off · Tomorrow is light. Due soon: …" (or "Nothing due in the next 2 days."), and Today shows "Day called off" with Resume day. The widget's button reads Resume day.
+- Tray → Day called off · Resume day: Today says "Resumed: the finish line is N runs" (the runs left before the review). Tomorrow shows "Tomorrow is light (sick yesterday)".
+- On Today press Call off the day → Emergency: same as the tray, the line lists what is due in 2 days.
+- Capture `off tue` with a task due Tuesday: the echo says "Tue off. Due Tue: <task>". `light fri` → "Fri light". `call off today` and `sick` call off the day from the capture bar.
+- Night review on a called-off day: three steps (Spending, Energy, Tomorrow), no Today step.
+- Leave the PC locked or off for a whole day (03:00 to 03:00). At the next unlock that day is off (reason blank); the next morning Today asks "Yesterday: no PC. Anything spent or earned?" and Add money opens Money's add form on that date. Nothing asks again after Add money or Nothing.
+
 ## Restore a backup (T-032)
 
 Sirna makes a checked copy once a day (`VACUUM INTO`, then `quick_check`) and before every migration. It keeps the newest 14 daily copies (`sirna-YYYY-MM-DD.db`) and 5 pre-migration copies in `D:\Sirna\backups` (next to the data when there is no D:).
