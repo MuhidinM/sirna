@@ -71,11 +71,12 @@ pub fn today_top(conn: &Connection, now_ms: i64) -> rusqlite::Result<Vec<TopTask
 pub struct NextTask {
     pub id: String,
     pub title: String,
+    pub area_id: Option<String>,
+    pub estimate_min: Option<i64>,
 }
 
-/// The first `limit` tasks in the Up next order, as Today shows them. The
-/// tray will offer them (T-085); until then only the test reads it.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The first `limit` tasks in the Up next order, as Today shows them (the
+/// tray's Start run and the run sheet propose from it, T-085/T-087).
 pub fn up_next(conn: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<Vec<NextTask>> {
     let (date, start) = logical_day(now_ms);
     let mut statement = conn.prepare(UP_NEXT_SQL)?;
@@ -83,6 +84,8 @@ pub fn up_next(conn: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<V
         Ok(NextTask {
             id: row.get(0)?,
             title: row.get(1)?,
+            area_id: row.get(2)?,
+            estimate_min: row.get(5)?,
         })
     })?;
     rows.collect()

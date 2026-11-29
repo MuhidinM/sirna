@@ -1,0 +1,71 @@
+{
+  "about": "Which Up next tasks a run proposes (T-087). Read by runPlan.test.ts and run_plan.rs, so both fill a run the same way.",
+  "cases": [
+    {
+      "name": "tasks in order until the run is full",
+      "minutes": 30,
+      "rows": [
+        { "id": "a", "estimate_min": 10 },
+        { "id": "b", "estimate_min": null },
+        { "id": "c", "estimate_min": 10 }
+      ],
+      "want": ["a", "b"]
+    },
+    {
+      "name": "one big task alone when it fills the run",
+      "minutes": 30,
+      "rows": [
+        { "id": "big", "estimate_min": 90 },
+        { "id": "b", "estimate_min": 10 }
+      ],
+      "want": ["big"]
+    },
+    {
+      "name": "a task that fits exactly fills it",
+      "minutes": 30,
+      "rows": [
+        { "id": "a", "estimate_min": 30 },
+        { "id": "b", "estimate_min": 5 }
+      ],
+      "want": ["a"]
+    },
+    {
+      "name": "at most five rows",
+      "minutes": 30,
+      "rows": [
+        { "id": "t1", "estimate_min": 5 },
+        { "id": "t2", "estimate_min": 5 },
+        { "id": "t3", "estimate_min": 5 },
+        { "id": "t4", "estimate_min": 5 },
+        { "id": "t5", "estimate_min": 5 },
+        { "id": "t6", "estimate_min": 5 }
+      ],
+      "want": ["t1", "t2", "t3", "t4", "t5"]
+    },
+    {
+      "name": "a run cut short by an anchor takes less",
+      "minutes": 10,
+      "rows": [
+        { "id": "a", "estimate_min": 15 },
+        { "id": "b", "estimate_min": 5 }
+      ],
+      "want": ["a"]
+    },
+    {
+      "name": "no estimate (or a zero one) counts 30 min",
+      "minutes": 45,
+      "rows": [
+        { "id": "a", "estimate_min": 0 },
+        { "id": "b", "estimate_min": null },
+        { "id": "c", "estimate_min": 5 }
+      ],
+      "want": ["a", "b"]
+    },
+    {
+      "name": "nothing up next, nothing proposed",
+      "minutes": 30,
+      "rows": [],
+      "want": []
+    }
+  ]
+}

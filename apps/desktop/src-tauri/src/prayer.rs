@@ -237,9 +237,10 @@ pub fn anchors(date: NaiveDate, config: &Config) -> Vec<Anchor> {
     ]
 }
 
-/// Windows (epoch ms, start..end) when pushes stay quiet and a run stops:
-/// from each prayer's toast for 20 min (Jumu'ah 60). Empty when prayer times are off.
-#[cfg_attr(not(test), allow(dead_code))] // used by pushes (#203) and run caps (#189)
+/// Windows (epoch ms, start..end) when pushes stay quiet: from each prayer's
+/// toast for 20 min (Jumu'ah 60). Empty when prayer times are off. A run
+/// stops at the toast itself (run_plan::anchors), not for the whole window.
+#[cfg_attr(not(test), allow(dead_code))] // used by pushes (#203)
 pub fn quiet_windows(date: NaiveDate, config: &Config) -> Vec<(i64, i64)> {
     if !config.enabled {
         return Vec::new();

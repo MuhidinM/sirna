@@ -27,11 +27,13 @@ import {
   refreshDone,
   removeOtherBlock,
   resolveTarget,
+  RUN_MIN,
   setIntent,
   type SetupTarget,
   startResult,
   stoppedNow,
 } from "./focus";
+import { cappedRun } from "./run";
 
 export interface Toast {
   at: number;
@@ -194,15 +196,18 @@ export function focusStart(
   return startResult(startFor(world, block, null, args.force === true, now));
 }
 
-/** run_start: a run of tasks, the first task's lane running at once. */
+/**
+ * run_start: a run of tasks, the first task's lane running at once, ending
+ * before the next set-time anchor inside it (focus::start_run).
+ */
 export function runStart(
   world: World,
   args: { taskIds?: unknown; minutes?: unknown; force?: unknown },
   now: number,
 ): string {
   const ids = Array.isArray(args.taskIds) ? args.taskIds.map(String) : [];
-  const minutes = typeof args.minutes === "number" ? args.minutes : null;
-  const context = contextForRun(world.conn, ids, minutes);
+  const minutes = typeof args.minutes === "number" ? args.minutes : RUN_MIN;
+  const context = contextForRun(world.conn, ids, cappedRun(world.conn, now, minutes).minutes);
   if (!context) throw "Pick at least one task for the run.";
   return startResult(startContext(world, context, args.force === true, now));
 }
@@ -244,6 +249,23 @@ export interface SetupStartArgs {
   intent?: unknown;
   force?: unknown;
   target?: unknown;
+  /** A run from the sheet (T-087): { taskIds, minutes }. */
+  run?: unknown;
+}
+
+/** setup_start with a run: the ticked tasks start; on "started" the sheet closes. */
+function setupStartRun(
+  world: World,
+  args: SetupStartArgs,
+  now: number,
+): { result: string; closed: boolean } {
+  const run = args.run as { taskIds?: unknown; minutes?: unknown };
+  const result = runStart(world, { ...run, force: args.force }, now);
+  if (result !== "started") return { result, closed: false };
+  const intent = typeof args.intent === "string" ? args.intent.trim() : "";
+  if (intent !== "" && setIntent(world.machine, world.conn, intent))
+    world.emit("focus-changed", null);
+  return { result, closed: true };
 }
 
 /**
@@ -256,6 +278,7 @@ export function setupStart(
   openedFor: string | null,
   now: number,
 ): { result: string; closed: boolean } {
+  if (args.run && typeof args.run === "object") return setupStartRun(world, args, now);
   const target = (args.target ?? null) as SetupTarget | null;
   const name = otherName(target);
   if (target?.other !== undefined && target.other !== null && name === null)

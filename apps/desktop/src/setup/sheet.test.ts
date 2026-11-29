@@ -1,20 +1,29 @@
 import { describe, expect, it } from "vitest";
 
+import { type RunInfo } from "../features/focus/runPlan";
 import {
   actionsLine,
+  addRow,
   blockLabel,
   choices,
   confirmText,
   defaultChoice,
   enterStarts,
+  moveRow,
   OTHER,
   PLAIN,
+  rowMeta,
+  RUN,
+  runArea,
+  runName,
   runningBlock,
+  runRows,
   type SetupInfo,
   type SheetBlock,
   shortName,
   startProblem,
   targetOf,
+  tickedIds,
   visibleChecklist,
 } from "./sheet";
 
@@ -146,6 +155,74 @@ describe("what the session is for (spec §1 rule 7)", () => {
     expect(startProblem(OTHER, "  ")).toMatch(/what this session is for/);
     expect(startProblem(OTHER, "Read")).toBeUndefined();
     expect(startProblem("area:quran", "")).toBeUndefined();
+  });
+});
+
+describe("a run from Up next (T-087)", () => {
+  const task = (id: string, estimate_min: number | null, area: string | null = "Job A") => ({
+    id,
+    title: id,
+    area_id: area === null ? null : area.toLowerCase().replace(/ /g, ""),
+    area,
+    estimate_min,
+  });
+  const run: RunInfo = {
+    minutes: 30,
+    ends_at: NOW + 30 * MIN,
+    anchor: null,
+    tasks: [task("Kifiya", 10), task("Login bug", null), task("Invoice", 15), task("Read", 5)],
+  };
+
+  it("is the default when opened with no block and Up next has tasks", () => {
+    expect(defaultChoice(info(), NOW, true)).toBe(RUN);
+    expect(defaultChoice(info({ block_id: "code" }), NOW, true)).toBe("block:code");
+    expect(choices(info(), NOW, true)[0]).toEqual({
+      value: RUN,
+      label: "A run from Up next",
+      group: "",
+    });
+    expect(choices(info(), NOW).some((choice) => choice.value === RUN)).toBe(false);
+  });
+
+  it("applies a kit only when every ticked task shares one area", () => {
+    const row = (area: string | null, ticked = true) => ({ task: task("t", 10, area), ticked });
+    expect(runArea([row("Job A"), row("Job A")])).toBe("joba");
+    expect(runArea([row("Job A"), row("Job B")])).toBeUndefined();
+    expect(runArea([row("Job A"), row("Job B", false)])).toBe("joba");
+    expect(runArea([row("Job A"), row(null)])).toBeUndefined();
+    expect(runArea([row("Job A", false)])).toBeUndefined();
+    expect(runArea([])).toBeUndefined();
+  });
+
+  it("ticks the tasks that fill the run; unticked rows stay; + Add takes the next", () => {
+    const rows = runRows(run);
+    expect(tickedIds(rows)).toEqual(["Kifiya", "Login bug"]);
+    expect(runName(rows)).toBe("Kifiya +1");
+    const unticked = rows.map((row, index) => ({ ...row, ticked: index !== 0 }));
+    expect(tickedIds(unticked)).toEqual(["Login bug"]);
+    expect(runName(unticked)).toBe("Login bug");
+    const added = addRow(unticked, run);
+    expect(added.map((row) => [row.task.id, row.ticked])).toEqual([
+      ["Kifiya", false],
+      ["Login bug", true],
+      ["Invoice", true],
+    ]);
+    const all = addRow(addRow(added, run), run);
+    expect(all).toHaveLength(4);
+    expect(runName(all.map((row) => ({ ...row, ticked: false })))).toBe("Pick a task");
+  });
+
+  it("shows each row's area and time guess", () => {
+    expect(rowMeta(task("a", 45))).toBe("Job A · ~45 min");
+    expect(rowMeta(task("a", null, null))).toBe("~30 min?");
+  });
+
+  it("moves between rows with Up and Down", () => {
+    expect(moveRow(0, "ArrowDown", 3)).toBe(1);
+    expect(moveRow(2, "ArrowDown", 3)).toBe(2);
+    expect(moveRow(0, "ArrowUp", 3)).toBe(0);
+    expect(moveRow(1, " ", 3)).toBe(1);
+    expect(moveRow(0, "ArrowDown", 0)).toBe(-1);
   });
 });
 

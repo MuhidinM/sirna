@@ -3,6 +3,7 @@
  * top 3, with one pinned cheat sheet if you chose one. Pure: main.ts feeds
  * it rows and draws what it returns.
  */
+import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
 import { type BlockRow, firstStep, nowAndNext } from "../features/plan/now";
 
 export interface WidgetFocus {
@@ -11,6 +12,20 @@ export interface WidgetFocus {
   remaining_ms: number;
   planned_min: number;
   paused: boolean;
+  /** The run's lanes (T-085); empty for a session with no task. */
+  lanes?: LaneStatus[];
+}
+
+/** A lane row: ▶/⏸ toggle, ✓ done, untick; "AI done?" once paused 20 min. */
+export interface WidgetLane {
+  id: string;
+  title: string;
+  area: string | null;
+  running: boolean;
+  done: boolean;
+  wall: string;
+  /** "Paused 22 min. AI done?", shown with ▶ Resume. */
+  note: string | null;
 }
 
 export interface WidgetView {
@@ -18,6 +33,8 @@ export interface WidgetView {
   now: string;
   timer: { label: string; clock: string; fraction: number; paused: boolean } | null;
   top: { title: string; done: boolean }[];
+  /** While a run's focus part is on, its lanes stand in for the Top 3. */
+  lanes: WidgetLane[] | null;
   note: { title: string; lines: string[] } | null;
 }
 
@@ -90,10 +107,24 @@ export function widgetView(input: {
       }
     : null;
 
+  const lanes =
+    focus?.kind === "focus" && focus.lanes && focus.lanes.length > 0
+      ? focus.lanes.map((lane) => ({
+          id: lane.id,
+          title: lane.title,
+          area: lane.area,
+          running: lane.running,
+          done: lane.done,
+          wall: wallText(lane),
+          note: pausedNote(lane),
+        }))
+      : null;
+
   return {
     now: line,
     timer,
     top: input.top.slice(0, 3).map((task) => ({ title: task.title, done: task.status === "done" })),
+    lanes,
     note,
   };
 }

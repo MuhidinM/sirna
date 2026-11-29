@@ -1,6 +1,7 @@
 // The desktop mini widget (plan §3.16). Plain TypeScript, like the capture
-// box, to keep the one webview it costs small. Read-only: it shows today's
-// plan and the timer, and Open brings up the main window.
+// box, to keep the one webview it costs small. It shows today's plan and the
+// timer, and Open brings up the main window. While a run is on, its lanes
+// stand in for the Top 3 with ▶/⏸, ✓, untick and + Add (T-085).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -9,10 +10,11 @@ import "../theme/tokens.css";
 import "./widget.css";
 import { systemClock } from "../kernel/clock";
 import { query } from "../kernel/db";
+import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
 import { type BlockRow, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { todayParams, todayTopSql } from "../features/tasks/today";
 import { applyTheme, cachedTheme } from "../theme/theme";
-import { NOTE_SQL, timerSummary, type WidgetFocus, widgetView } from "./view";
+import { NOTE_SQL, timerSummary, type WidgetFocus, type WidgetLane, widgetView } from "./view";
 
 // In a plain browser during development, stand in for Tauri before this page
 // calls it (src/dev/tauriPreview.ts). Removed from production builds.
@@ -28,6 +30,9 @@ const ring = document.getElementById("widget-ring") as SVGCircleElement | null;
 const clockText = $("widget-clock");
 const label = $("widget-label");
 const top = $<HTMLOListElement>("widget-top");
+const lanesBox = $("widget-lanes");
+const laneList = $<HTMLOListElement>("widget-lane-list");
+const add = $<HTMLButtonElement>("widget-add");
 const note = $("widget-note");
 const noteTitle = $("widget-note-title");
 const noteLines = $<HTMLUListElement>("widget-note-lines");
@@ -76,9 +81,12 @@ function draw(): void {
 /** Lists are rebuilt only when they change, so a screen reader keeps its place. */
 let lastLists = "";
 function drawLists(view: ReturnType<typeof widgetView>): void {
-  const key = JSON.stringify([view.top, view.note]);
+  const key = JSON.stringify([view.top, view.lanes, view.note]);
   if (key === lastLists) return;
   lastLists = key;
+  if (lanesBox) lanesBox.hidden = view.lanes === null;
+  if (top) top.hidden = view.lanes !== null;
+  if (view.lanes) laneList?.replaceChildren(...view.lanes.map(laneRow));
   if (top) {
     top.replaceChildren(
       ...(view.top.length
@@ -112,6 +120,88 @@ function drawLists(view: ReturnType<typeof widgetView>): void {
     );
   }
 }
+
+const button = (text: string, action: string, id: string, label: string) => {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = text;
+  element.dataset.action = action;
+  element.dataset.id = id;
+  element.title = label;
+  element.setAttribute("aria-label", label);
+  return element;
+};
+
+/** One lane: ▶/⏸, title and area, wall minutes, ✓ and ✕; the reminder under it. */
+function laneRow(lane: WidgetLane): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = ["widget-lane", lane.running ? "running" : "", lane.done ? "done" : ""]
+    .filter(Boolean)
+    .join(" ");
+  const title = document.createElement("span");
+  title.className = "widget-lane-title";
+  title.textContent = lane.title;
+  if (lane.area) {
+    const area = document.createElement("small");
+    area.textContent = lane.area;
+    title.append(area);
+  }
+  const wall = Object.assign(document.createElement("span"), {
+    className: "widget-lane-wall",
+    textContent: lane.wall,
+  });
+  if (lane.done) {
+    const mark = Object.assign(document.createElement("span"), { textContent: "✓" });
+    mark.setAttribute("aria-label", "done");
+    item.append(mark, title, wall);
+    return item;
+  }
+  const toggle = lane.running
+    ? button("⏸", "pause", lane.id, `Pause ${lane.title}`)
+    : button("▶", "start", lane.id, `Start ${lane.title}`);
+  toggle.className = "widget-lane-toggle";
+  toggle.dataset.running = String(lane.running);
+  item.append(
+    toggle,
+    title,
+    wall,
+    button("✓", "done", lane.id, `Done: ${lane.title}`),
+    button("✕", "remove", lane.id, `Take ${lane.title} out of the run`),
+  );
+  if (lane.note) {
+    const note = Object.assign(document.createElement("p"), {
+      className: "widget-lane-note",
+      textContent: lane.note,
+    });
+    note.append(button("▶ Resume", "start", lane.id, `Resume ${lane.title}`));
+    item.append(note);
+  }
+  return item;
+}
+
+laneList?.addEventListener("click", (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
+  const id = target?.dataset.id;
+  if (!target || !id) return;
+  const action = target.dataset.action;
+  const sent =
+    action === "start" || action === "pause"
+      ? toggleLane({ id, running: action === "pause" })
+      : laneCommand(action === "done" ? "lane_done" : "lane_remove", id);
+  void sent.catch(() => undefined);
+});
+
+add?.addEventListener("click", () => {
+  add.disabled = true;
+  void addNextLane(focus?.lanes ?? [], systemClock.now())
+    .then((added) => {
+      add.textContent = added ? "+ Add" : "Nothing up next";
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      add.disabled = false;
+    });
+});
 
 async function loadData(): Promise<void> {
   const [date, dayStart] = todayParams(systemClock.now());

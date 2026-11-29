@@ -1260,16 +1260,93 @@ pub fn setup_info(
     })
 }
 
-/// Enter on the sheet: starts the session, then (off the UI thread) records
-/// the intent and applies the kit. Same answers as focus_start.
+/// A run from the sheet (T-087): its ticked tasks and its minutes.
+#[derive(serde::Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SheetRun {
+    pub task_ids: Vec<String>,
+    pub minutes: Option<i64>,
+}
+
+/// A task the run sheet offers.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct RunTask {
+    pub id: String,
+    pub title: String,
+    pub area_id: Option<String>,
+    pub area: Option<String>,
+    pub estimate_min: Option<i64>,
+}
+
+/// What the run sheet proposes (T-087): Up next in order (the sheet ticks
+/// the ones that fill the run, src/features/focus/runPlan.ts), the default
+/// run's length and the anchor that cuts it short.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct RunInfo {
+    pub minutes: i64,
+    pub ends_at: i64,
+    pub anchor: Option<crate::run_plan::Anchor>,
+    pub tasks: Vec<RunTask>,
+}
+
+pub fn run_info_at(conn: &rusqlite::Connection, now: i64) -> rusqlite::Result<RunInfo> {
+    use rusqlite::OptionalExtension;
+    let cap = crate::run_plan::capped(conn, now, crate::focus::RUN_MIN)?;
+    let mut names = conn.prepare("SELECT name FROM area_items WHERE id = ?1")?;
+    let mut tasks = Vec::new();
+    for task in crate::tasks::up_next(conn, now, crate::run_plan::OFFER_ROWS)? {
+        let area = match &task.area_id {
+            Some(id) => names.query_row([id], |row| row.get(0)).optional()?,
+            None => None,
+        };
+        tasks.push(RunTask {
+            id: task.id,
+            title: task.title,
+            area_id: task.area_id,
+            area,
+            estimate_min: task.estimate_min,
+        });
+    }
+    Ok(RunInfo {
+        minutes: cap.minutes,
+        ends_at: cap.ends_at,
+        anchor: cap.anchor,
+        tasks,
+    })
+}
+
+/// The run sheet's proposal.
+#[tauri::command]
+pub fn run_info(db: State<'_, Db>) -> Result<RunInfo, String> {
+    run_info_at(&db.write.lock(), clock::now_ms()).map_err(|error| error.to_string())
+}
+
+/// Enter on the sheet: starts the session (or the run of ticked tasks), then
+/// (off the UI thread) records the intent and applies the kit. Same answers
+/// as focus_start.
 #[tauri::command]
 pub fn setup_start(
     intent: Option<String>,
     force: Option<bool>,
     target: Option<SetupTarget>,
+    run: Option<SheetRun>,
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<String, String> {
+    if let Some(run) = run {
+        let effects =
+            crate::focus::start_run(&app, &run.task_ids, run.minutes, force.unwrap_or(false))?;
+        let result = start_result(&effects);
+        if result == "started" {
+            // A kit only when every task shares one area: a multi-area run
+            // opens no apps and minimises nothing.
+            let ids = run.task_ids.clone();
+            after_sheet_start(&app, &window, intent, move |conn| {
+                crate::focus::run_kit_area(conn, &ids)
+            });
+        }
+        return Ok(result);
+    }
     let other = target.as_ref().and_then(|target| target.other.as_ref());
     let name = target.as_ref().and_then(SetupTarget::other_name);
     if other.is_some() && name.is_none() {
@@ -1317,11 +1394,28 @@ pub fn setup_start(
     if added.is_some() {
         emit_changed(&app, vec!["day_blocks".into()]);
     }
+    after_sheet_start(&app, &window, intent, move |conn| {
+        crate::focus::context_for_target(conn, block.as_deref(), area.as_deref())
+            .map(|context| context.area_id)
+    });
+    Ok(result)
+}
+
+/// A start from the sheet went through: the sheet closes, then (off the UI
+/// thread) the intent is recorded and the kit of the area `area_of` names is
+/// applied.
+fn after_sheet_start(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    intent: Option<String>,
+    area_of: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<Option<String>> + Send + 'static,
+) {
     app.state::<crate::kit::PendingSetup>().0.lock().take();
     let _ = window.close();
     let intent = intent
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty());
+    let app = app.clone();
     std::thread::spawn(move || {
         if let Some(intent) = intent {
             crate::focus::set_intent(&app, &intent);
@@ -1329,8 +1423,8 @@ pub fn setup_start(
         let kit = {
             let db = app.state::<Db>();
             let conn = db.write.lock();
-            crate::focus::context_for_target(&conn, block.as_deref(), area.as_deref())
-                .map(|context| crate::kit::load(&conn, context.area_id.as_deref()))
+            area_of(&conn)
+                .map(|area| crate::kit::load(&conn, area.as_deref()))
                 .unwrap_or_default()
         };
         let minimized = crate::kit::apply(&kit);
@@ -1339,7 +1433,6 @@ pub fn setup_start(
             kit.open.len()
         );
     });
-    Ok(result)
 }
 
 /// Undoes one Notes save (plan §3.15: an overwrite can be undone). Only

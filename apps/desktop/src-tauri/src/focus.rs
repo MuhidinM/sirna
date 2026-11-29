@@ -68,6 +68,9 @@ pub struct Lane {
     pub done: bool,
     /// Lane time in spans already closed.
     pub closed_ms: i64,
+    /// When its latest span ended in a pause (None while running, done or
+    /// never started): the widget asks "AI done?" after a while (T-085).
+    pub paused_since: Option<i64>,
 }
 
 impl Lane {
@@ -197,6 +200,7 @@ impl Session {
             .map(|lane| Lane {
                 running_since: None,
                 closed_ms: if keep_time { lane.closed_ms } else { 0 },
+                paused_since: None,
                 ..lane.clone()
             })
             .collect()
@@ -366,6 +370,7 @@ impl Machine {
                     return vec![];
                 }
                 lane.running_since = Some(now);
+                lane.paused_since = None;
                 vec![Effect::SpanOpen {
                     session_id,
                     task_id,
@@ -379,6 +384,7 @@ impl Machine {
                 if !session.lanes[index].stop_running(now) {
                     return vec![];
                 }
+                session.lanes[index].paused_since = Some(now);
                 vec![Effect::SpanClose {
                     session_id,
                     task_id,
@@ -404,6 +410,7 @@ impl Machine {
                     });
                 }
                 lane.done = true;
+                lane.paused_since = None;
                 effects.push(Effect::TaskDone {
                     session_id,
                     task_id,
@@ -419,6 +426,7 @@ impl Machine {
                 lane.position = session.lanes.iter().map(|l| l.position).max().unwrap_or(0) + 1;
                 lane.running_since = None;
                 lane.closed_ms = 0;
+                lane.paused_since = None;
                 session.lanes.push(lane);
                 session.follow_first_lane(&title_before);
                 vec![Effect::Save(session.clone())]
@@ -696,6 +704,9 @@ pub struct LaneStatus {
     pub done: bool,
     /// Clock minutes the lane ran so far, shared or not.
     pub wall_min: i64,
+    /// Whole minutes since the lane was paused; None unless it is paused
+    /// (not running, not done, started before).
+    pub paused_min: Option<i64>,
 }
 
 fn lane_status(lanes: &[Lane], now: i64) -> Vec<LaneStatus> {
@@ -709,6 +720,10 @@ fn lane_status(lanes: &[Lane], now: i64) -> Vec<LaneStatus> {
             running: lane.running_since.is_some(),
             done: lane.done,
             wall_min: lane.wall_ms(now) / MINUTE_MS,
+            paused_min: lane
+                .paused_since
+                .filter(|_| !lane.done && lane.running_since.is_none())
+                .map(|since| (now - since).max(0) / MINUTE_MS),
         })
         .collect()
 }
@@ -1057,6 +1072,7 @@ pub fn lane_for(conn: &Connection, task_id: &str, position: i64) -> rusqlite::Re
                 running_since: None,
                 done: row.get(3)?,
                 closed_ms: 0,
+                paused_since: None,
             })
         },
     )
@@ -1104,6 +1120,27 @@ pub fn context_for_run(
         break_min,
         lanes,
     }))
+}
+
+/// The area whose focus kit a run applies (plan: a kit only for single-area
+/// runs): the one area every task shares; None when they span areas, any
+/// has no area, or none is left.
+pub fn run_kit_area(conn: &Connection, task_ids: &[String]) -> rusqlite::Result<Option<String>> {
+    let mut shared: Option<String> = None;
+    for task_id in task_ids {
+        let Some(lane) = lane_for(conn, task_id, 0)? else {
+            continue;
+        };
+        let Some(area) = lane.area_id else {
+            return Ok(None);
+        };
+        match &shared {
+            Some(seen) if seen != &area => return Ok(None),
+            Some(_) => {}
+            None => shared = Some(area),
+        }
+    }
+    Ok(shared)
 }
 
 /// A session tied to nothing: 25 minutes, a 5-minute break.
@@ -1349,7 +1386,10 @@ fn load_lanes(conn: &Connection, session_id: &str, live: bool) -> rusqlite::Resu
                 (SELECT MIN(p.start_at) FROM focus_lane_spans AS p
                  WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NULL),
                 (SELECT COALESCE(SUM(p.end_at - p.start_at), 0) FROM focus_lane_spans AS p
-                 WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NOT NULL)
+                 WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NOT NULL),
+                (SELECT CASE WHEN p.end_kind = 'pause' THEN p.end_at END FROM focus_lane_spans AS p
+                 WHERE p.session_id = r.session_id AND p.task_id = r.task_id
+                 ORDER BY p.end_at IS NULL DESC, p.start_at DESC LIMIT 1)
          FROM focus_run_tasks AS r
          JOIN task_items AS t ON t.id = r.task_id
          LEFT JOIN area_items AS a ON a.id = r.area_id
@@ -1367,6 +1407,7 @@ fn load_lanes(conn: &Connection, session_id: &str, live: bool) -> rusqlite::Resu
                 done: row.get(5)?,
                 running_since: if live { row.get(6)? } else { None },
                 closed_ms: row.get(7)?,
+                paused_since: if live { row.get(8)? } else { None },
             })
         })?
         .collect()
@@ -1713,7 +1754,8 @@ fn start_context(app: &AppHandle, context: Context, force: bool) -> Vec<Effect> 
     effects
 }
 
-/// Starts a run of tasks (T-084); the first task's lane starts at once.
+/// Starts a run of tasks (T-084); the first task's lane starts at once. The
+/// run ends before the next set-time anchor inside it (T-087).
 pub fn start_run(
     app: &AppHandle,
     task_ids: &[String],
@@ -1723,7 +1765,9 @@ pub fn start_run(
     let context = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
-        context_for_run(&conn, task_ids, minutes).map_err(|error| error.to_string())?
+        let capped = crate::run_plan::capped(&conn, clock::now_ms(), minutes.unwrap_or(RUN_MIN))
+            .map_err(|error| error.to_string())?;
+        context_for_run(&conn, task_ids, Some(capped.minutes)).map_err(|error| error.to_string())?
     };
     let context = context.ok_or_else(|| "Pick at least one task for the run.".to_string())?;
     Ok(start_context(app, context, force))
@@ -2413,6 +2457,25 @@ mod tests {
     }
 
     #[test]
+    fn a_run_gets_a_kit_only_when_its_tasks_share_one_area() {
+        let conn = run_db();
+        conn.execute_batch(
+            "INSERT INTO task_items (id, title, area_id, created_at, updated_at) VALUES
+               ('a2', 'Code review', 'joba', 0, 0),
+               ('n', 'No area', NULL, 0, 0);",
+        )
+        .expect("tasks");
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
+        let area = |list: &[&str]| run_kit_area(&conn, &ids(list)).expect("area");
+        assert_eq!(area(&["a"]), Some("joba".into()));
+        assert_eq!(area(&["a", "a2", "gone"]), Some("joba".into()));
+        assert_eq!(area(&["a", "b"]), None);
+        assert_eq!(area(&["a", "n"]), None);
+        assert_eq!(area(&["gone"]), None);
+        assert_eq!(area(&[]), None);
+    }
+
+    #[test]
     fn a_run_starts_with_its_first_lane_running_and_names_itself() {
         let conn = run_db();
         let mut m = Machine::default();
@@ -2448,6 +2511,33 @@ mod tests {
             context_for_run(&conn, &["nope".into()], None).expect("none"),
             None
         );
+    }
+
+    #[test]
+    fn a_paused_lane_counts_its_paused_minutes_across_a_restart() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a", "b"], 60);
+        step(
+            &conn,
+            &mut m,
+            Event::LanePause {
+                task_id: "a".into(),
+            },
+            T0 + minutes(4),
+        );
+        let paused = |m: &Machine, at: i64| -> Vec<Option<i64>> {
+            status(m, at).lanes.iter().map(|l| l.paused_min).collect()
+        };
+        // b never started: nothing to remind about.
+        assert_eq!(paused(&m, T0 + minutes(26)), [Some(22), None]);
+        // The timer restarts: the pause is read back from its span.
+        let restored = restore(&conn, T0 + minutes(26)).expect("restore");
+        assert_eq!(paused(&restored, T0 + minutes(26)), [Some(22), None]);
+        step(&conn, &mut m, lane("a"), T0 + minutes(27));
+        assert_eq!(paused(&m, T0 + minutes(28)), [None, None]);
+        let restored = restore(&conn, T0 + minutes(28)).expect("restore");
+        assert_eq!(paused(&restored, T0 + minutes(28)), [None, None]);
     }
 
     #[test]

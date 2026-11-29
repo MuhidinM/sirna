@@ -12,7 +12,8 @@
 -- Ties take turns by area, so each job gets a turn before any job gets a
 -- second (areas of kind 'work' are jobs and go first in a turn); then the
 -- area's planning rank; then oldest first.
--- Rust reads the first two columns by position: keep id, title first.
+-- Rust reads the columns by position: keep id, title, area_id first and
+-- estimate_min sixth.
 -- ?1 = logical date (YYYY-MM-DD), ?2 = start of that logical day (UTC epoch ms),
 -- ?3 = now (UTC epoch ms), ?4 = how many.
 -- Shared by the tray (Rust, include_str!) and Today (TypeScript, ?raw).

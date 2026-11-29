@@ -34,6 +34,7 @@ import {
   type Toast,
   type World,
 } from "./runtime";
+import { runInfo } from "./run";
 import { undoContext } from "./tx";
 
 const T0 = 1_794_387_600_000; // 2026-11-11 12:00 Addis
@@ -487,6 +488,9 @@ describe("runs with lanes", () => {
       ('a', 'Login bug', 'joba', 0, 0),
       ('b', 'Invoice export', 'jobb', 0, 0),
       ('c', 'Kifiya application', 'jobhunt', 0, 0);`);
+    // Noon is near Dhuhr: these runs are about lanes, not prayer anchors.
+    c.exec(`INSERT INTO core_settings (key, value_json, updated_at)
+      VALUES ('prayer.enabled', 'false', 0)`);
     let counter = 0;
     const emitted: unknown[] = [];
     const w: World = {
@@ -502,6 +506,45 @@ describe("runs with lanes", () => {
     c.all(
       "SELECT task_id, result, effort_min, wall_min, clean FROM focus_run_tasks ORDER BY position",
     );
+
+  it("counts a paused lane's minutes, after a restart too", () => {
+    const { c, w } = runWorld();
+    runStart(w, { taskIds: ["a", "b"], minutes: 60 }, T0);
+    laneCommand(w, "lane_pause", { taskId: "a" }, T0 + minutes(4));
+    const paused = (at: number, machine = w.machine) =>
+      status(machine, at).lanes.map((l) => l.paused_min);
+    expect(paused(T0 + minutes(26))).toEqual([22, null]);
+    expect(paused(T0 + minutes(26), restore(c, T0 + minutes(26)))).toEqual([22, null]);
+    laneCommand(w, "lane_start", { taskId: "a" }, T0 + minutes(27));
+    expect(paused(T0 + minutes(28))).toEqual([null, null]);
+  });
+
+  it("ends a run before a call inside it, and proposes Up next for the sheet", () => {
+    const { c, w } = runWorld();
+    c.exec(`UPDATE task_items SET estimate_min = 10 WHERE id = 'a'`);
+    c.run(
+      `INSERT INTO cal_occurrences (id, ical_uid, summary, start_at, end_at, local_date,
+                                    created_at, updated_at)
+       VALUES ('e1', 'u1', 'Call', ?, ?, '2026-11-11', 0, 0)`,
+      [T0 + minutes(20), T0 + minutes(50)],
+    );
+    const info = runInfo(c, T0);
+    expect(info.minutes).toBe(15);
+    expect(info.anchor).toEqual({ label: "Call", at: T0 + minutes(20) });
+    expect(info.tasks.map((t) => [t.id, t.area, t.estimate_min])).toEqual([
+      ["a", "Job A", 10],
+      ["b", "Job B", null],
+      ["c", "Job hunt", null],
+    ]);
+    const sheet = setupStart(
+      w,
+      { intent: "", run: { taskIds: ["a", "b"], minutes: 30 } },
+      null,
+      T0,
+    );
+    expect(sheet).toEqual({ result: "started", closed: true });
+    expect(status(w.machine, T0).planned_min).toBe(15);
+  });
 
   it("starts with the first lane running and works out effort and clean at the end", () => {
     const { c, w, emitted } = runWorld();

@@ -42,6 +42,7 @@ import {
 import { type Emitted, moveClock, now, setNow, type SharedState, Store } from "./store";
 import { applyOps, TABLES } from "./tx";
 import { previewPrayerTimes } from "./prayer";
+import { runInfo } from "./run";
 import { PRAYER_SETTINGS_SQL, readPrayerSettings } from "../features/prayer/prayer";
 
 type Args = Record<string, unknown>;
@@ -193,6 +194,10 @@ export async function install(): Promise<void> {
     focus_start: (a) => store.write((state, emit) => focusStart(world(state, emit), a, now())),
     focus_control: (a) => store.write((state, emit) => focusControl(world(state, emit), a, now())),
     run_start: (a) => store.write((state, emit) => runStart(world(state, emit), a, now())),
+    run_info: async () => {
+      await store.sync();
+      return runInfo(store.conn, now());
+    },
     ...Object.fromEntries(
       (["lane_start", "lane_pause", "lane_done", "lane_add", "lane_remove"] as const).map(
         (name) => [

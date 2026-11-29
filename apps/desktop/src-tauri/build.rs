@@ -86,6 +86,7 @@ fn main() {
         "notes_undo",
         "open_notes",
         "prayer_times",
+        "run_info",
         "run_start",
         "secret_set",
         "secret_status",

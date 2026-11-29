@@ -1,4 +1,5 @@
 /** Pure helpers for the focus set-up sheet, so they can be tested. */
+import { proposeRun, type RunInfo, type RunTask } from "../features/focus/runPlan";
 import { HOME_TIME_ZONE } from "../kernel/dates";
 
 export interface Kit {
@@ -43,7 +44,7 @@ export interface Target {
   other?: string;
 }
 
-/** One option in the "For" list. `value` is "block:<id>", "area:<id>", "plain" or "other". */
+/** One option in the "For" list. `value` is "run", "block:<id>", "area:<id>", "plain" or "other". */
 export interface Choice {
   value: string;
   label: string;
@@ -52,6 +53,8 @@ export interface Choice {
 
 export const OTHER = "other";
 export const PLAIN = "plain";
+/** A run of Up next tasks (T-087): the sheet's default when opened with no block. */
+export const RUN = "run";
 
 const clockTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -71,8 +74,8 @@ export function blockLabel(block: SheetBlock, nowMs: number): string {
  * (a plain session) and "Other…". The block the sheet was opened for stays
  * in the list even when it isn't today's.
  */
-export function choices(info: SetupInfo, nowMs: number): Choice[] {
-  const list: Choice[] = [];
+export function choices(info: SetupInfo, nowMs: number, run = false): Choice[] {
+  const list: Choice[] = run ? [{ value: RUN, label: "A run from Up next", group: "" }] : [];
   if (info.block_id && !info.blocks.some((block) => block.id === info.block_id)) {
     list.push({ value: `block:${info.block_id}`, label: info.title, group: "Today" });
   }
@@ -94,9 +97,13 @@ export function runningBlock(blocks: SheetBlock[], nowMs: number): SheetBlock | 
     .sort((a, b) => b.start_at - a.start_at)[0];
 }
 
-/** The default choice: the block asked for, else the block now, else "Just focus". */
-export function defaultChoice(info: SetupInfo, nowMs: number): string {
+/**
+ * The default choice: the block asked for, else a run when Up next has
+ * tasks, else the block now, else "Just focus".
+ */
+export function defaultChoice(info: SetupInfo, nowMs: number, run = false): string {
   if (info.block_id) return `block:${info.block_id}`;
+  if (run) return RUN;
   const now = runningBlock(info.blocks, nowMs);
   return now ? `block:${now.id}` : PLAIN;
 }
@@ -171,4 +178,60 @@ export function enterStarts(event: EnterKey): boolean {
     !event.shiftKey &&
     !event.metaKey
   );
+}
+
+/** A task row on the run sheet; unticked rows stay so they can be ticked again. */
+export interface RunRow {
+  task: RunTask;
+  ticked: boolean;
+}
+
+/** The rows a run opens with: Up next's proposal, all ticked (runPlan.proposeRun). */
+export function runRows(info: RunInfo): RunRow[] {
+  const ids = proposeRun(info.tasks, info.minutes);
+  return info.tasks.filter((task) => ids.includes(task.id)).map((task) => ({ task, ticked: true }));
+}
+
+/** + Add: the next Up next task not on the sheet joins, ticked. Unchanged when none is left. */
+export function addRow(rows: readonly RunRow[], info: RunInfo): RunRow[] {
+  const next = info.tasks.find((task) => !rows.some((row) => row.task.id === task.id));
+  return next ? [...rows, { task: next, ticked: true }] : [...rows];
+}
+
+/** The ticked tasks, in order: what Enter starts. */
+export const tickedIds = (rows: readonly RunRow[]) =>
+  rows.filter((row) => row.ticked).map((row) => row.task.id);
+
+/**
+ * The area whose focus kit a run applies (focus::run_kit_area): the one area
+ * every ticked task shares. Undefined when they span areas, one has no area,
+ * or none is ticked: then the run applies no kit.
+ */
+export function runArea(rows: readonly RunRow[]): string | undefined {
+  const areas = new Set(rows.filter((row) => row.ticked).map((row) => row.task.area_id));
+  const [only] = areas;
+  return areas.size === 1 && only ? only : undefined;
+}
+
+/** The run's name as the timer will show it: the first task, "+N" for the rest. */
+export function runName(rows: readonly RunRow[]): string {
+  const ticked = rows.filter((row) => row.ticked);
+  const head = ticked[0];
+  if (!head) return "Pick a task";
+  return ticked.length > 1 ? `${head.task.title} +${ticked.length - 1}` : head.task.title;
+}
+
+/** "Job A · ~45 min" under a row; a task with no estimate counts 30 min. */
+export function rowMeta(task: RunTask): string {
+  const time =
+    task.estimate_min && task.estimate_min > 0 ? `~${task.estimate_min} min` : "~30 min?";
+  return task.area ? `${task.area} · ${time}` : time;
+}
+
+/** Up/Down move between the rows (clamped); other keys leave the row as it is. */
+export function moveRow(index: number, key: string, count: number): number {
+  if (count === 0) return -1;
+  if (key === "ArrowDown") return Math.min(index + 1, count - 1);
+  if (key === "ArrowUp") return Math.max(index - 1, 0);
+  return index;
 }
