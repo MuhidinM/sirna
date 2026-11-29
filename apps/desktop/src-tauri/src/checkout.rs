@@ -630,10 +630,13 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
     let handle = app.clone();
     let id = session_id.to_string();
     let ask = !open.is_empty();
-    let result = notify::show_tagged(
+    let result = notify::show_styled(
         app,
         notify::Kind::Normal,
-        Some(CHECKOUT_TAG),
+        notify::Style {
+            tag: Some(CHECKOUT_TAG),
+            long: false,
+        },
         &text.title,
         &text.body,
         &text.buttons,
@@ -742,10 +745,13 @@ pub fn show_break_over(app: &AppHandle) {
     let titles: Vec<String> = tasks.into_iter().map(|(_, title)| title).collect();
     let text = break_over_toast(runs + 1, &titles);
     let handle = app.clone();
-    let result = notify::show_tagged(
+    let result = notify::show_styled(
         app,
         notify::Kind::Normal,
-        Some(NEXT_RUN_TAG),
+        notify::Style {
+            tag: Some(NEXT_RUN_TAG),
+            long: false,
+        },
         &text.title,
         &text.body,
         &text.buttons,

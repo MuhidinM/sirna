@@ -35,7 +35,7 @@ pub fn app_id(app: &AppHandle) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Normal,
-    /// Prayers, timed task reminders and calls, bills; pushes later.
+    /// Prayers, timed task reminders and calls, bills, pushes.
     Important,
 }
 
@@ -72,6 +72,15 @@ pub fn deliver(level: Option<u32>, allowed: Option<bool>, fullscreen: bool) -> D
 /// What a click runs: the clicked button's action, or None for the body.
 pub type OnAction = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
+/// How a toast behaves on screen: a tag makes a newer toast with the same tag
+/// replace the older one (the push ladder uses `push`); long keeps it up for
+/// 25 s instead of 7 (an urgent one stays until you act either way).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub tag: Option<&'static str>,
+    pub long: bool,
+}
+
 /// Shows a notice. `on_action` receives the clicked button's action, or None
 /// when the body was clicked. An important one may become Sirna's pop-up
 /// (popup.rs), whose buttons run the same `on_action`.
@@ -86,16 +95,15 @@ pub fn show<F>(
 where
     F: Fn(Option<String>) + Send + Sync + 'static,
 {
-    show_tagged(app, kind, None, title, body, buttons, on_action)
+    show_styled(app, kind, Style::default(), title, body, buttons, on_action)
 }
 
-/// Like [`show`], but a toast with a `tag` replaces any earlier one with the
-/// same tag (a newer check-out replaces an older one; Windows keeps one per
-/// tag). A pop-up has no tag.
-pub fn show_tagged<F>(
+/// `show` with a tag and a duration (see `Style`). A newer check-out or
+/// push replaces the older one with its tag; Windows keeps one per tag.
+pub fn show_styled<F>(
     app: &AppHandle,
     kind: Kind,
-    tag: Option<&str>,
+    style: Style,
     title: &str,
     body: &str,
     buttons: &[Button],
@@ -130,7 +138,7 @@ where
             return Ok(());
         }
     }
-    toast_tagged(app, kind, tag, title, body, &buttons, on_action)
+    toast_styled(app, kind, style, title, body, &buttons, on_action)
 }
 
 /// The Windows toast itself; important ones use the urgent scenario.
@@ -142,24 +150,27 @@ pub fn toast(
     buttons: &[(String, String)],
     on_action: OnAction,
 ) -> tauri_winrt_notification::Result<()> {
-    toast_tagged(app, kind, None, title, body, buttons, on_action)
+    toast_styled(app, kind, Style::default(), title, body, buttons, on_action)
 }
 
-fn toast_tagged(
+fn toast_styled(
     app: &AppHandle,
     kind: Kind,
-    tag: Option<&str>,
+    style: Style,
     title: &str,
     body: &str,
     buttons: &[(String, String)],
     on_action: OnAction,
 ) -> tauri_winrt_notification::Result<()> {
     let mut toast = Toast::new(&app_id(app)).title(title).text1(body);
-    if let Some(tag) = tag {
-        toast = toast.tag(tag);
-    }
     if kind == Kind::Important {
         toast = toast.scenario(Scenario::Urgent);
+    }
+    if let Some(tag) = style.tag {
+        toast = toast.tag(tag);
+    }
+    if style.long {
+        toast = toast.duration(tauri_winrt_notification::Duration::Long);
     }
     for (label, action) in buttons {
         toast = toast.add_button(label, action);
