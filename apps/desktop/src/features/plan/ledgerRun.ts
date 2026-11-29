@@ -383,6 +383,15 @@ export function followLedger(
   });
 }
 
+/**
+ * Each day's capacity as the packer fills it (mode, pace, anchors, today's
+ * reserve), so the week view's bar measures what the packer measured.
+ */
+export async function weekCapacities(query: Query, nowMs: number): Promise<Map<string, number>> {
+  const { days } = await loadPackInput(query, nowMs);
+  return new Map(days.map((day) => [day.date, day.capacityMin]));
+}
+
 /** A run without writing it, for the browser preview's console. */
 export async function ledgerDebug(
   query: Query,

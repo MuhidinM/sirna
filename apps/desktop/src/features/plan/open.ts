@@ -1,10 +1,11 @@
 /**
- * The switch to open days (T-098, ADR 0013): one undoable action that stops
- * Sirna planning job blocks and focus slots. Open days are the only mode
- * (T-105): the app runs the switch once on startup for anyone set up before
- * it (`ensureOpen`), and setup runs it for new people. A day holds only what
- * is at a set time (routine blocks, calendar events, timed tasks); work comes
- * from Up next and the week ledger. Nothing before `plan.open_since` changes,
+ * The switch to open days (T-098, ADR 0013): one action that stops Sirna
+ * planning job blocks and focus slots. Open days are the only mode (T-105):
+ * the app runs the switch once on startup for anyone set up before it
+ * (`ensureOpen`), and setup runs it for new people. It is final: there is no
+ * mode to go back to, and an undo would only be switched again next start.
+ * A day holds only what is at a set time (routine blocks, calendar events,
+ * timed tasks); work comes from Up next and the week ledger. Nothing before `plan.open_since` changes,
  * so past pay per hour and streaks stay as they were.
  */
 import { type Op, type Row, type SqlValue } from "../../kernel/db";
@@ -47,7 +48,7 @@ export function needsSwitch(rows: readonly { key: string; value_json: string | n
 
 /** Job hours and focus slots in the routine: the switch turns them off. */
 export const OPEN_ROUTINE_SQL = `
-  SELECT id, weekday, start_min, duration_min, kind, area_id, title, active FROM routine_blocks
+  SELECT id, kind, area_id FROM routine_blocks
   WHERE deleted_at IS NULL
     AND (kind = 'area'
       OR (kind = 'fixed' AND area_id IN (SELECT id FROM area_items WHERE kind = 'work')))
@@ -59,8 +60,7 @@ export const OPEN_ROUTINE_SQL = `
  * own block, and on today not started yet (?2 = now).
  */
 export const OPEN_DAY_BLOCKS_SQL = `
-  SELECT b.id, b.logical_date, b.start_at, b.end_at, b.kind, b.area_id, b.task_id, b.project_id,
-         b.title, b.source, b.status, b.light_day
+  SELECT b.id
   FROM day_blocks b
   WHERE b.deleted_at IS NULL AND b.logical_date >= ?1
     AND b.source IN ('template', 'generator') AND b.user_edited_at IS NULL
@@ -81,46 +81,20 @@ export const FORWARD_AREAS_SQL = `SELECT id, forward FROM area_items
 
 export interface RoutineRow extends Row {
   id: string;
-  weekday: number;
-  start_min: number;
-  duration_min: number;
   kind: string;
   area_id: string | null;
-  title: string;
-  active: number;
-}
-
-export interface DayBlockRow extends Row {
-  id: string;
-  logical_date: string;
-  start_at: number;
-  end_at: number;
-  kind: string;
-  area_id: string | null;
-  task_id: string | null;
-  project_id: string | null;
-  title: string;
-  source: string;
-  status: string;
-  light_day: number;
 }
 
 export interface OpenRows {
   today: string;
   routine: RoutineRow[];
-  blocks: DayBlockRow[];
+  blocks: { id: string }[];
   /** Null when area_items has no `forward` column (a database before 0036). */
   forward: { id: string; forward: number | null }[] | null;
 }
 
-export interface OpenSwitch {
-  ops: Op[];
-  /** Puts back exactly what `ops` changed; run as the system (see `undoOpen`). */
-  undo: Op[];
-}
-
-/** The switch's writes and their undo. Pure. */
-export function openOps(rows: OpenRows): OpenSwitch {
+/** The switch's writes. Pure. Deletes are soft, so the rows stay as history. */
+export function openOps(rows: OpenRows): Op[] {
   const ops: Op[] = [
     {
       op: "upsert",
@@ -129,57 +103,17 @@ export function openOps(rows: OpenRows): OpenSwitch {
       values: { value_json: JSON.stringify(rows.today) },
     },
   ];
-  const undo: Op[] = [];
   for (const block of rows.routine) {
     ops.push({ op: "delete", table: "routine_blocks", id: block.id });
-    undo.push({
-      op: "upsert",
-      table: "routine_blocks",
-      id: block.id,
-      values: {
-        weekday: block.weekday,
-        start_min: block.start_min,
-        duration_min: block.duration_min,
-        kind: block.kind,
-        area_id: block.area_id,
-        title: block.title,
-        active: block.active,
-      },
-    });
   }
   for (const block of rows.blocks) {
     ops.push({ op: "delete", table: "day_blocks", id: block.id });
-    undo.push({
-      op: "upsert",
-      table: "day_blocks",
-      id: block.id,
-      values: {
-        logical_date: block.logical_date,
-        start_at: block.start_at,
-        end_at: block.end_at,
-        kind: block.kind,
-        area_id: block.area_id,
-        task_id: block.task_id,
-        project_id: block.project_id,
-        title: block.title,
-        source: block.source,
-        status: block.status,
-        light_day: block.light_day,
-      },
-    });
   }
   for (const area of rows.forward ?? []) {
     if (area.forward === 1) continue;
     ops.push({ op: "update", table: "area_items", id: area.id, values: { forward: 1 } });
-    undo.push({
-      op: "update",
-      table: "area_items",
-      id: area.id,
-      values: { forward: area.forward ?? 0 },
-    });
   }
-  undo.push({ op: "delete", table: "core_settings", id: OPEN_SINCE_KEY });
-  return { ops, undo };
+  return ops;
 }
 
 /** Reads what the switch changes, as of `nowMs`. */
@@ -187,7 +121,7 @@ export async function loadOpenRows(query: Query, nowMs: number): Promise<OpenRow
   const today = logicalDate(nowMs);
   const [routine, blocks, column] = await Promise.all([
     query<RoutineRow>(OPEN_ROUTINE_SQL),
-    query<DayBlockRow>(OPEN_DAY_BLOCKS_SQL, [today, nowMs]),
+    query<{ id: string }>(OPEN_DAY_BLOCKS_SQL, [today, nowMs]),
     query<{ n: number }>(FORWARD_COLUMN_SQL).catch(() => []),
   ]);
   const forward =
@@ -205,53 +139,21 @@ export interface OpenDeps {
 export const OPEN_CONTEXT = "plan:open";
 
 /**
- * Runs the switch once (as you, `plan:open`). Returns its undo, or null when
- * days were open already.
+ * Runs the switch once (as you, `plan:open`). False when days were open
+ * already.
  */
-export async function switchToOpen(deps: OpenDeps, nowMs: number): Promise<Op[] | null> {
-  if ((await loadOpenSince(deps.query)) !== null) return null;
-  const { ops, undo } = openOps(await loadOpenRows(deps.query, nowMs));
-  await deps.transact("user", ops, OPEN_CONTEXT);
-  return undo;
-}
-
-/**
- * The undo as it can run now: a day block already back, or one whose place
- * (same day, start and name) a live block has taken since, stays as it is.
- * Run as the system, so the blocks it puts back stay untouched planner blocks.
- */
-export async function undoOpenOps(query: Query, undo: Op[]): Promise<Op[]> {
-  const ids = undo.filter((op) => op.table === "day_blocks").map((op) => op.id);
-  if (ids.length === 0) return undo;
-  const live = await query<{ id: string; logical_date: string; start_at: number; title: string }>(
-    `SELECT id, logical_date, start_at, title FROM day_blocks WHERE deleted_at IS NULL
-       AND logical_date IN (SELECT DISTINCT logical_date FROM day_blocks
-                            WHERE id IN (${ids.map(() => "?").join(", ")}))`,
-    ids,
-  );
-  return undo.filter((op) => {
-    if (op.table !== "day_blocks" || op.op !== "upsert") return true;
-    const values = op.values as { logical_date: string; start_at: number; title: string };
-    return !live.some(
-      (row) =>
-        row.id === op.id ||
-        (row.logical_date === values.logical_date &&
-          row.start_at === values.start_at &&
-          row.title === values.title),
-    );
-  });
+export async function switchToOpen(deps: OpenDeps, nowMs: number): Promise<boolean> {
+  if ((await loadOpenSince(deps.query)) !== null) return false;
+  await deps.transact("user", openOps(await loadOpenRows(deps.query, nowMs)), OPEN_CONTEXT);
+  return true;
 }
 
 /**
  * On startup (T-105): someone set up before open days gets the switch once,
- * with no card to answer. Returns its undo, or null when nothing was due.
+ * with no card to answer. False when nothing was due.
  */
-export async function ensureOpen(deps: OpenDeps, nowMs: number): Promise<Op[] | null> {
+export async function ensureOpen(deps: OpenDeps, nowMs: number): Promise<boolean> {
   const rows = await deps.query<{ key: string; value_json: string | null }>(OPEN_STATE_SQL);
-  if (!needsSwitch(rows)) return null;
+  if (!needsSwitch(rows)) return false;
   return switchToOpen(deps, nowMs);
-}
-
-export async function undoOpen(deps: OpenDeps, undo: Op[]): Promise<void> {
-  await deps.transact("system", await undoOpenOps(deps.query, undo), `${OPEN_CONTEXT}:undo`);
 }

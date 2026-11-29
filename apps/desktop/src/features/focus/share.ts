@@ -12,11 +12,6 @@ import { query } from "../../kernel/db";
  */
 export const SESSION_DAY_SQL = "date(s.started_at / 1000, 'unixepoch')";
 
-/** Shared focus minutes per task, every ended session so far. */
-export const TASK_SHARE_SQL = `
-  SELECT task_id, SUM(minutes) AS minutes FROM v_focus_share
-  WHERE task_id IS NOT NULL GROUP BY task_id`;
-
 /**
  * Pay per focused hour, for the switch to open days (#200): each job's shared
  * focus minutes between the logical dates ?1 and ?2, sessions started before

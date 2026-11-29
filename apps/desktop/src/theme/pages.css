@@ -120,10 +120,6 @@
   }
 }
 
-.today-plan h2 {
-  margin-top: 0;
-}
-
 /* Open days (T-099): the next run, Up next, set times, bars, done today. */
 .today-open .today-side > section:first-child > h2,
 .today-open .today-tasks > section:first-child > h2 {

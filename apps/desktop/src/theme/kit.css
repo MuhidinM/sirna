@@ -732,39 +732,6 @@ button.month-day:hover {
   z-index: 1;
 }
 
-.event-at {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.event-due {
-  opacity: 0.85;
-  font-weight: 500;
-}
-
-.event-more {
-  align-self: flex-start;
-  margin-top: 6px;
-  padding: 2px 10px;
-  border: 0;
-  border-radius: var(--pill);
-  background: rgb(255 255 255 / 35%);
-  color: inherit;
-  font-size: var(--text-xs);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.event-more:hover {
-  background: rgb(255 255 255 / 55%);
-}
-
-.day-lanes .event.short .event-more {
-  align-self: center;
-  margin: 0 0 0 auto;
-  flex: none;
-}
-
 /* A one-line card has no room for the bar under its title: it runs along the
    card's bottom edge instead, so progress always shows. */
 .day-lanes .event.short .event-progress {

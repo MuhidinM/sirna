@@ -1,7 +1,10 @@
+import { useEffect, useState } from "react";
+
+import { systemClock } from "../kernel/clock";
 import { showDate } from "../kernel/dates";
+import { query } from "../kernel/db";
 import { shiftDate } from "../features/plan/carry";
-import { dayCapacity } from "../features/plan/ledger";
-import { GOOD_HOURS_SQL } from "../features/plan/ledgerRun";
+import { weekCapacities } from "../features/plan/ledgerRun";
 import { formatMinutes } from "../features/plan/now";
 import {
   loadText,
@@ -18,20 +21,10 @@ const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "
 /** A column shows this many chips, then "+N more". */
 export const COLUMN_CHIPS = 6;
 
-/** A good day's hours (`day.good_hours`), or the default. */
-function goodHours(valueJson: string | null | undefined): number | undefined {
-  try {
-    const value: unknown = valueJson ? JSON.parse(valueJson) : undefined;
-    return typeof value === "number" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * This week (T-105; replaces Next 7 days, the block forecast of T-069): the
  * days the week packer filled, each with its tasks as chips (ink first) and
- * a load bar against a good day. A column opens that day in Plan → Day.
+ * a load bar against what the packer could put on that day. A column opens that day in Plan → Day.
  */
 export function WeekLedger({
   today,
@@ -44,10 +37,20 @@ export function WeekLedger({
     WEEK_LEDGER_SQL,
     [today, shiftDate(today, WEEK_VIEW_DAYS - 1)],
   );
-  const hours = useLiveQuery<{ value_json: string | null }>(GOOD_HOURS_SQL);
-  const good = goodHours(hours.rows[0]?.value_json);
-  const capacity = dayCapacity(good === undefined ? {} : { goodHours: good });
-  const days = weekView(rows.rows, today, capacity);
+  // Read again whenever the slots are (each data change), as the packer is.
+  const [capacities, setCapacities] = useState<ReadonlyMap<string, number>>(new Map());
+  useEffect(() => {
+    let live = true;
+    weekCapacities(query, systemClock.now())
+      .then((next) => {
+        if (live) setCapacities(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [rows.rows]);
+  const days = weekView(rows.rows, today, capacities);
   return (
     <section className="pw-section pw-preview" aria-labelledby="week-preview">
       <div className="pw-section-head">
@@ -69,7 +72,7 @@ export function WeekLedger({
           const more = day.chips.length - shown.length;
           const open = onOpenDay ? () => onOpenDay(day.date) : undefined;
           const name = `${showDate(day.date, today, { weekday: true })}${isToday ? ", today" : ""}`;
-          const load = loadText(day, capacity);
+          const load = loadText(day);
           return (
             <li key={day.date} className={isToday ? "pw-day today" : "pw-day"}>
               {open ? (
@@ -96,8 +99,8 @@ export function WeekLedger({
                 role="meter"
                 aria-label={`${name}: ${load}`}
                 aria-valuemin={0}
-                aria-valuemax={capacity}
-                aria-valuenow={Math.min(day.minutes, capacity)}
+                aria-valuemax={day.capacityMin ?? day.minutes}
+                aria-valuenow={Math.min(day.minutes, day.capacityMin ?? day.minutes)}
                 title={load}
               >
                 <span style={{ width: `${Math.min(100, day.load * 100)}%` }} />

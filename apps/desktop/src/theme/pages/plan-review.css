@@ -200,13 +200,6 @@
   color: var(--canvas-ink);
 }
 
-.rv-block-ticks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
 .rv-sorted {
   margin: 0 0 var(--space-2);
 }
@@ -402,40 +395,6 @@
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-}
-
-/* The Top 3 for tomorrow: numbers in cream circles. */
-.rv-top {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: top;
-}
-
-.rv-top > li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  font-weight: 500;
-  counter-increment: top;
-  overflow-wrap: anywhere;
-}
-
-.rv-top > li::before {
-  content: counter(top);
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--cream);
-  color: var(--cream-ink);
-  font-size: var(--text-xs);
-  font-weight: 700;
 }
 
 .rv-foot {

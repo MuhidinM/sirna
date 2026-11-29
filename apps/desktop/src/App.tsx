@@ -174,7 +174,8 @@ export function App() {
           return;
         }
         // Open days are the only mode (T-105): set up before them, you get
-        // the switch once here (undoable from the activity log, history kept).
+        // the switch once here. It is final; past days and old months keep
+        // their blocks.
         await ensureOpen({ query, transact }, systemClock.now()).catch((error: unknown) =>
           console.error("could not switch to open days", error),
         );

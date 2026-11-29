@@ -75,11 +75,12 @@ export interface CarryTask {
 }
 
 /**
- * The night carry moves a task you dated, or one at a time today; a task
- * Sirna dated (`planned_by` 'auto') is the week packer's to move (T-105).
+ * The night carry moves a task you dated, or one at a time `today`; a task
+ * Sirna dated (`planned_by` 'auto') is the week packer's to move (T-105),
+ * even with a deadline time on another day.
  */
-export function carries(task: Pick<CarryTask, "due_at" | "planned_by">): boolean {
-  return task.planned_by !== "auto" || task.due_at != null;
+export function carries(task: Pick<CarryTask, "due_at" | "planned_by">, today: string): boolean {
+  return task.planned_by !== "auto" || (task.due_at != null && logicalDate(task.due_at) === today);
 }
 
 /**
@@ -103,9 +104,25 @@ export function carryOps(
 ): Op[] {
   const roll = countRolls ? 1 : 0;
   const today = logicalDate(logicalDayStart(tomorrow) - 12 * 60 * 60 * 1000);
-  return tasks.filter(carries).map((task): Op => {
-    if (task.due_at != null && logicalDate(task.due_at) === today) {
-      const at = task.due_at + DAY_MS;
+  return tasks
+    .filter((task) => carries(task, today))
+    .map((task): Op => {
+      if (task.due_at != null && logicalDate(task.due_at) === today) {
+        const at = task.due_at + DAY_MS;
+        return {
+          op: "update",
+          table: "task_items",
+          id: task.id,
+          values: {
+            planned_date: tomorrow,
+            planned_by: "auto",
+            due_date: tomorrow,
+            due_at: at,
+            remind_at: at,
+            carries: task.carries + roll,
+          },
+        };
+      }
       return {
         op: "update",
         table: "task_items",
@@ -113,25 +130,11 @@ export function carryOps(
         values: {
           planned_date: tomorrow,
           planned_by: "auto",
-          due_date: tomorrow,
-          due_at: at,
-          remind_at: at,
+          remind_at: null,
           carries: task.carries + roll,
         },
       };
-    }
-    return {
-      op: "update",
-      table: "task_items",
-      id: task.id,
-      values: {
-        planned_date: tomorrow,
-        planned_by: "auto",
-        remind_at: null,
-        carries: task.carries + roll,
-      },
-    };
-  });
+    });
 }
 
 export interface SpendingLine {

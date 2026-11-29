@@ -160,7 +160,6 @@ export function openSetupOps(
   // Running setup again replaces the routine: set times only.
   for (const id of existingBlockIds) ops.push({ op: "delete", table: "routine_blocks", id });
   for (const block of defaultRoutine(answers)) {
-    if (block.kind === "area") continue;
     ops.push({
       op: "insert",
       table: "routine_blocks",

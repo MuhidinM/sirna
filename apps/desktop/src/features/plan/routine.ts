@@ -16,18 +16,10 @@ export interface JobAnswer {
   name: string;
   days: Weekday[];
   parts: TimeRange[];
-  /** @deprecated Saves before job parts had one range; read them with `jobParts`. */
+  /** @deprecated Saves before job parts had one range (job hours are not blocks now). */
   start?: string;
   /** @deprecated See `start`. */
   end?: string;
-}
-
-/** A job as it may be saved: answers from before job parts have no `parts`. */
-export type SavedJob = Omit<JobAnswer, "parts"> & { parts?: TimeRange[] };
-
-/** The job's parts; an old save's single start and end is one part. */
-export function jobParts(job: SavedJob): TimeRange[] {
-  return job.parts ?? [{ start: job.start ?? "", end: job.end ?? "" }];
 }
 
 export interface SetupAnswers {
@@ -41,7 +33,7 @@ export interface SetupAnswers {
   gymTime: string; // "17:30"
   /** 10-minute "Check email" reminders on workdays; empty for none. */
   emailChecks: string[]; // ["10:00", "15:00"]
-  /** A 1-hour lunch on workdays, kept free of focus blocks; none when missing or "". */
+  /** A 1-hour lunch on workdays; none when missing or "". */
   lunch?: string; // "12:00"
 }
 
@@ -95,32 +87,14 @@ export function toHhmm(minutes: number): string {
 
 const ALL_DAYS: Weekday[] = [1, 2, 3, 4, 5, 6, 7];
 
-/** Free gaps of a day, given the blocks already placed and the waking window. */
-function gaps(blocks: BlockDraft[], from: number, to: number): [number, number][] {
-  const busy = blocks
-    .map((block) => [block.startMin, block.startMin + block.durationMin] as [number, number])
-    .sort((a, b) => a[0] - b[0]);
-  const free: [number, number][] = [];
-  let cursor = from;
-  for (const [start, end] of busy) {
-    if (start > cursor) free.push([cursor, Math.min(start, to)]);
-    cursor = Math.max(cursor, end);
-    if (cursor >= to) break;
-  }
-  if (cursor < to) free.push([cursor, to]);
-  return free.filter(([start, end]) => end - start > 0);
-}
-
 /**
- * The starting routine: jobs as fixed blocks, Quran after waking, gym on its
- * days, two email checks on workdays, the night review, a rest day, and
- * "area" blocks for the generator to fill. Nothing overlaps except
- * 10-minute email checks set inside another block (work hours by default);
- * the day ends at the hard stop.
+ * The starting routine, set times only (open days, ADR 0013): Quran after
+ * waking, lunch and email checks on workdays, gym on its days, the night
+ * review, and a rest day. Jobs give the workdays; their hours are not
+ * blocks, and Sirna plans no focus slots.
  */
 export function defaultRoutine(answers: SetupAnswers): BlockDraft[] {
   const wake = toMinutes(answers.wake);
-  const stop = toMinutes(answers.hardStop);
   const review = toMinutes(answers.review);
   const active = new Set(answers.activeAreas);
   const blocks: BlockDraft[] = [];
@@ -134,24 +108,6 @@ export function defaultRoutine(answers: SetupAnswers): BlockDraft[] {
     if (active.has("quran"))
       add({ startMin: wake, durationMin: 20, kind: "routine", areaId: "quran", title: "Quran" });
 
-    for (const job of answers.jobs) {
-      if (!active.has(job.areaId) || !job.days.includes(day)) continue;
-      // One fixed block per part, all with the job's name (setup checks the parts).
-      for (const part of jobParts(job)) {
-        const start = toMinutes(part.start);
-        const end = toMinutes(part.end);
-        if (end > start)
-          add({
-            startMin: start,
-            durationMin: end - start,
-            kind: "fixed",
-            areaId: job.areaId,
-            title: job.name,
-          });
-      }
-    }
-
-    // Lunch keeps the gap between job parts out of the focus-block filler.
     if (isWorkday && answers.lunch)
       add({
         startMin: toMinutes(answers.lunch),
@@ -199,46 +155,6 @@ export function defaultRoutine(answers: SetupAnswers): BlockDraft[] {
         areaId: null,
         title: "Rest day",
       });
-    } else {
-      // Area blocks in free gaps: a 15-minute buffer on both sides, 45–90
-      // minutes long, at most 2 on a workday and 3 on a free day (plan §3.7).
-      const from = wake + 30;
-      const limit = Math.min(review, stop);
-      const maxBlocks = isWorkday ? 2 : 3;
-      let placed = 0;
-      // A short routine (an email check) inside a longer block doesn't split
-      // gaps; one at a free time does, so no focus block lands on it. Touching
-      // a longer block counts as inside only where that block's edge gets the
-      // 15-minute buffer (a check at 10:00 after a part ending at 10:00); at
-      // the window's edges there is no buffer, so the check splits the gap.
-      const inside = (block: BlockDraft) => {
-        const end = block.startMin + block.durationMin;
-        return today.some((other) => {
-          const otherEnd = other.startMin + other.durationMin;
-          if (other === block || other.durationMin <= block.durationMin) return false;
-          if (other.startMin <= block.startMin && end <= otherEnd) return true;
-          if (otherEnd === block.startMin) return otherEnd > from;
-          if (end === other.startMin) return other.startMin < limit;
-          return false;
-        });
-      };
-      const anchors = today.filter((block) => block.durationMin > 15 || !inside(block));
-      for (const [start, end] of gaps(anchors, from, limit)) {
-        let cursor = start === from ? start : start + 15;
-        const lastEnd = end === limit ? end : end - 15;
-        while (placed < maxBlocks && lastEnd - cursor >= 45) {
-          const duration = Math.min(90, lastEnd - cursor);
-          add({
-            startMin: cursor,
-            durationMin: duration,
-            kind: "area",
-            areaId: null,
-            title: "Focus block",
-          });
-          placed++;
-          cursor += duration + 15;
-        }
-      }
     }
 
     blocks.push(...today.sort((a, b) => a.startMin - b.startMin));

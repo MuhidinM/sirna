@@ -7,7 +7,6 @@ import { type Op, type Row, type SqlValue } from "../../kernel/db";
 import { logicalDate } from "../../kernel/dates";
 import { localToEpoch } from "../../capture/when";
 import { AWAY_SQL, awayUntil } from "./away";
-import { TASK_SHARE_SQL } from "../focus/share";
 import { isoWeekday, shiftDate, weekStart } from "./carry";
 import {
   type DayPlan,
@@ -34,26 +33,12 @@ export const TEMPLATE_SQL = `
   WHERE weekday = ? AND active = 1 AND deleted_at IS NULL ORDER BY start_min`;
 
 /**
- * Open tasks on a day (?1), with what is left of their estimate after focus
- * time on them: a run charges each of its tasks its fair share
- * (v_focus_share, T-084), a session from before runs its own task in full.
- * The day's set times use the timed ones; a heal uses the rest to know a
- * task is still open.
+ * Open tasks on a day (?1). The day's set times use the timed ones; a heal
+ * uses the rest to know a task is still open (`OpenTaskRow`, `taskOnDay`).
  */
 export const OPEN_TASKS_SQL = `
-  SELECT t.id, t.title, t.area_id, t.project_id, t.created_at, t.due_at, t.planned_window, t.planned_date,
-         t.estimate_min, t.parent_id, t.step_no,
-         -- A later step of a split task: planned after the steps before it.
-         EXISTS (SELECT 1 FROM task_items AS before_step
-                 WHERE before_step.parent_id = t.parent_id AND before_step.step_no < t.step_no
-                   AND before_step.status = 'todo' AND before_step.deleted_at IS NULL) AS waits,
-         -- A deadline an old carry may have written isn't urgent until confirmed.
-         CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date,
-         CASE WHEN t.estimate_min IS NULL THEN NULL
-              ELSE MAX(0, t.estimate_min - CAST(COALESCE(spent.minutes, 0) AS INTEGER)) END
-           AS remaining_min
+  SELECT t.id, t.title, t.area_id, t.due_at, t.planned_date, t.estimate_min
   FROM task_items t
-  LEFT JOIN (${TASK_SHARE_SQL}) AS spent ON spent.task_id = t.id
   WHERE t.deleted_at IS NULL AND t.status = 'todo'
     -- A task moved to a later day waits for that day (T-050).
     AND (t.planned_date IS NULL OR t.planned_date <= ?)

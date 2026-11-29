@@ -16,8 +16,6 @@ import {
   openOps,
   readOpenSince,
   switchToOpen,
-  undoOpen,
-  undoOpenOps,
 } from "./open";
 import { DEFAULT_ANSWERS } from "./routine";
 import { setupOps } from "../../test/blockSetup";
@@ -130,23 +128,6 @@ function block(
   );
 }
 
-/** Every routine and day block as stored, but the update stamp. */
-function snapshot(db: DatabaseSync) {
-  return {
-    routine: db
-      .prepare(
-        "SELECT id, weekday, start_min, duration_min, kind, area_id, title, active, deleted_at FROM routine_blocks ORDER BY id",
-      )
-      .all(),
-    days: db
-      .prepare(
-        "SELECT id, logical_date, start_at, end_at, kind, area_id, task_id, project_id, title, source, status, light_day, user_edited_at, deleted_at FROM day_blocks ORDER BY id",
-      )
-      .all(),
-    settings: db.prepare("SELECT key, value_json FROM core_settings ORDER BY key").all(),
-  };
-}
-
 function seedDays(db: DatabaseSync) {
   // Yesterday: before the switch, never touched.
   block(db, "past", "2026-11-29", "13:00", "14:00");
@@ -184,7 +165,7 @@ describe("the switch to open days (T-098)", () => {
     const rows = await loadOpenRows(query, NOW);
     const kinds = new Set(rows.routine.map((r) => `${r.kind}:${r.area_id ?? ""}`));
     expect([...kinds].sort()).toEqual(["area:", "fixed:joba", "fixed:jobb"]);
-    const { ops } = openOps(rows);
+    const ops = openOps(rows);
     apply(db, "user", ops);
     const left = db
       .prepare(
@@ -213,24 +194,24 @@ describe("the switch to open days (T-098)", () => {
   it("removes untouched job blocks and slots from now on, nothing before or touched", async () => {
     const { db, query } = harness();
     seedDays(db);
-    const { ops } = openOps(await loadOpenRows(query, NOW));
+    const ops = openOps(await loadOpenRows(query, NOW));
     const removed = ops.filter((op) => op.table === "day_blocks").map((op) => op.id);
     expect(removed.sort()).toEqual(["job", "jobLater", "later"]);
   });
 
-  it("puts everything back exactly on undo", async () => {
+  it("soft-deletes what it turns off, so the rows stay as history", async () => {
     const { db, deps, contexts } = harness();
     seedDays(db);
-    const before = snapshot(db);
-    const undo = await switchToOpen(deps, NOW);
-    expect(undo).not.toBeNull();
-    expect(snapshot(db)).not.toEqual(before);
-    await undoOpen(deps, undo ?? []);
-    expect(snapshot(db)).toEqual(before);
-    expect(contexts).toEqual([OPEN_CONTEXT, `${OPEN_CONTEXT}:undo`]);
+    expect(await switchToOpen(deps, NOW)).toBe(true);
+    const gone = db
+      .prepare("SELECT id FROM day_blocks WHERE deleted_at IS NOT NULL ORDER BY id")
+      .all()
+      .map((row) => row.id);
+    expect(gone).toEqual(["job", "jobLater", "later"]);
+    expect(contexts).toEqual([OPEN_CONTEXT]);
   });
 
-  it("keeps today's started slot through the heal after it, and undo restores all", async () => {
+  it("keeps today's started slot through the heal after it", async () => {
     const { db, query, transact, deps } = harness();
     seedDays(db);
     db.prepare(
@@ -240,25 +221,22 @@ describe("the switch to open days (T-098)", () => {
     db.prepare(
       "UPDATE day_blocks SET task_id = 'fix', title = 'Coding: Fix login' WHERE id = 'started'",
     ).run();
-    const before = snapshot(db);
     const write = (ops: Op[]) => transact("system", ops, "day-plan");
     let n = 0;
     const newId = () => `h${++n}`;
-    const undo = (await switchToOpen(deps, NOW)) ?? [];
+    await switchToOpen(deps, NOW);
     // Today's card plans the day again right after the switch.
     await ensureDayPlan(query, write, NOW, newId);
     const started = db.prepare("SELECT deleted_at FROM day_blocks WHERE id = 'started'").get() as {
       deleted_at: number | null;
     };
     expect(started.deleted_at).toBeNull();
-    await undoOpen(deps, undo);
-    expect(snapshot(db)).toEqual(before);
   });
 
   it("runs once: a second switch does nothing", async () => {
     const { deps, contexts } = harness();
-    expect(await switchToOpen(deps, NOW)).not.toBeNull();
-    expect(await switchToOpen(deps, NOW + 60_000)).toBeNull();
+    expect(await switchToOpen(deps, NOW)).toBe(true);
+    expect(await switchToOpen(deps, NOW + 60_000)).toBe(false);
     expect(contexts).toEqual([OPEN_CONTEXT]);
   });
 
@@ -268,30 +246,10 @@ describe("the switch to open days (T-098)", () => {
       sql === FORWARD_COLUMN_SQL ? Promise.resolve([{ n: 0 }] as never) : query(sql, params);
     expect((await loadOpenRows(noColumn, NOW)).forward).toBeNull();
     db.prepare("UPDATE area_items SET forward = 0 WHERE id = 'jobhunt'").run();
-    const { ops, undo } = openOps(await loadOpenRows(query, NOW));
+    const ops = openOps(await loadOpenRows(query, NOW));
     expect(ops.filter((op) => op.table === "area_items")).toEqual([
       { op: "update", table: "area_items", id: "jobhunt", values: { forward: 1 } },
     ]);
-    expect(undo).toContainEqual({
-      op: "update",
-      table: "area_items",
-      id: "jobhunt",
-      values: { forward: 0 },
-    });
-  });
-
-  it("doesn't bring a block back onto a place a live block has taken since", async () => {
-    const { db, query, deps } = harness();
-    seedDays(db);
-    const undo = (await switchToOpen(deps, NOW)) ?? [];
-    block(db, "new", "2026-12-01", "08:00", "12:00", {
-      kind: "fixed",
-      area: "joba",
-      title: "Job A",
-    });
-    const kept = await undoOpenOps(query, undo);
-    expect(kept.some((op) => op.id === "job")).toBe(false);
-    expect(kept.some((op) => op.id === "later")).toBe(true);
   });
 
   it("plans an open day with set times only, and leaves a day before the switch as it was", async () => {
@@ -386,8 +344,8 @@ describe("setup on one screen, saved (T-098)", () => {
         newId,
       ),
     );
-    expect(await switchToOpen({ query, transact }, NOW)).not.toBeNull();
-    expect(await switchToOpen({ query, transact }, NOW)).toBeNull();
+    expect(await switchToOpen({ query, transact }, NOW)).toBe(true);
+    expect(await switchToOpen({ query, transact }, NOW)).toBe(false);
     await ensureDayPlan(query, (ops) => transact("system", ops), NOW, newId, "2026-12-01");
     const kinds = db
       .prepare(
@@ -458,14 +416,13 @@ describe("the switch on startup (T-105)", () => {
     const { db, deps, contexts } = harness();
     // Not set up yet: nothing happens.
     db.prepare("DELETE FROM core_settings WHERE key = 'setup.done'").run();
-    expect(await ensureOpen(deps, NOW)).toBeNull();
+    expect(await ensureOpen(deps, NOW)).toBe(false);
     db.prepare(
       "INSERT INTO core_settings (key, value_json, updated_at) VALUES ('setup.done', 'true', 0)",
     ).run();
-    const undo = await ensureOpen(deps, NOW);
-    expect(undo).not.toBeNull();
+    expect(await ensureOpen(deps, NOW)).toBe(true);
     expect(contexts.filter((c) => c === OPEN_CONTEXT)).toHaveLength(1);
-    expect(await ensureOpen(deps, NOW)).toBeNull();
+    expect(await ensureOpen(deps, NOW)).toBe(false);
     expect(contexts.filter((c) => c === OPEN_CONTEXT)).toHaveLength(1);
     expect(
       readOpenSince(

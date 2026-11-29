@@ -127,17 +127,22 @@ describe("carries", () => {
 
   it("leaves a task the week packer owns to it, but still moves one at a time today (T-105)", () => {
     const today9 = Date.parse("2026-11-11T09:00:00+03:00");
+    // A deadline time later in the week: the packer's, not the carry's.
+    const friday5 = Date.parse("2026-11-13T17:00:00+03:00");
     const ops = carryOps(
       [
         { id: "mine", carries: 0, planned_by: "user" },
         { id: "packed", carries: 0, planned_by: "auto" },
         { id: "call", carries: 0, planned_by: "auto", due_at: today9 },
+        { id: "friday", carries: 0, planned_by: "auto", due_at: friday5 },
       ],
       "2026-11-12",
     );
     expect(ops.map((op) => op.id)).toEqual(["mine", "call"]);
-    expect(carries({ planned_by: "auto", due_at: null })).toBe(false);
-    expect(carries({ planned_by: null })).toBe(true);
+    expect(carries({ planned_by: "auto", due_at: null }, "2026-11-11")).toBe(false);
+    expect(carries({ planned_by: "auto", due_at: friday5 }, "2026-11-11")).toBe(false);
+    expect(carries({ planned_by: "auto", due_at: today9 }, "2026-11-11")).toBe(true);
+    expect(carries({ planned_by: null }, "2026-11-11")).toBe(true);
   });
 });
 

@@ -23,7 +23,6 @@ import { dayOff, type DayStatusRow, dayStatusSql, readDayStatus } from "../featu
 import { shiftDate } from "../features/plan/carry";
 import { type BlockRow, blockProgress, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import {
-  carries,
   type CarryTask,
   carryOps,
   CHIPS_SQL,
@@ -270,16 +269,12 @@ export function Review({ onClose }: { onClose: () => void }) {
  */
 function ShortCarry({ today, tomorrow }: { today: string; tomorrow: string }) {
   const due = useLiveQuery<CarryTask & Row>(OPEN_DUE_SQL, [today]);
-  const open = { rows: due.rows.filter(carries) };
-  if (open.rows.length === 0) return null;
-  const count = open.rows.length;
+  const ops = carryOps(due.rows, tomorrow, { countRolls: false });
+  if (ops.length === 0) return null;
+  const count = ops.length;
   return (
     <p className="rv-short-carry">
-      <Button
-        onClick={() =>
-          void transact("user", carryOps(open.rows, tomorrow, { countRolls: false }), "review")
-        }
-      >
+      <Button onClick={() => void transact("user", ops, "review")}>
         Move {count} open {count === 1 ? "task" : "tasks"} to tomorrow
       </Button>
     </p>

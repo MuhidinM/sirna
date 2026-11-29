@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { generateDay, type PlanInput, type TaskInput } from "./generate";
-import { DEFAULT_ANSWERS, defaultRoutine, type Weekday } from "./routine";
+import { DEFAULT_ANSWERS, type Weekday } from "./routine";
+import { blockRoutine } from "../../test/blockSetup";
 
 /** The old wizard's week: job hours and focus slots beside the set times. */
-const week = defaultRoutine(DEFAULT_ANSWERS);
+const week = blockRoutine(DEFAULT_ANSWERS);
 const templateFor = (weekday: Weekday) =>
   week.filter((block) => block.weekday === weekday).map(({ weekday: _w, ...block }) => block);
 

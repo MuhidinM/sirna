@@ -11,6 +11,7 @@ import {
   ensureLedger,
   loadPackInput,
   runLedger,
+  weekCapacities,
   workWeekdays,
   type WriteLedger,
 } from "./ledgerRun";
@@ -192,6 +193,11 @@ describe("loadPackInput", () => {
       },
     ]);
     expect((await loadPackInput(query, Date.now())).days[0]?.capacityMin).toBe(144);
+    // The week view measures each day against the same numbers (T-105).
+    const capacities = await weekCapacities(query, Date.now());
+    expect(capacities.get("2026-12-02")).toBe(0);
+    expect(capacities.get("2026-12-03")).toBe(72);
+    expect(capacities.get("2026-12-01")).toBe(144);
   });
 });
 

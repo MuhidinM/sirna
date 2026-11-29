@@ -20,7 +20,11 @@ describe("this week from the ledger (T-105)", () => {
     const days = weekView(
       [row(TODAY, "cv", 60, 1), row(TODAY, "bug", 90), row("2026-12-02", "gym plan", 30)],
       TODAY,
-      120,
+      new Map([
+        [TODAY, 120],
+        ["2026-12-01", 240],
+        ["2026-12-02", 120],
+      ]),
     );
     expect(days.map((day) => day.date)).toEqual([
       "2026-11-30",
@@ -31,21 +35,26 @@ describe("this week from the ledger (T-105)", () => {
       "2026-12-05",
       "2026-12-06",
     ]);
-    expect(days[0]).toMatchObject({ minutes: 150, load: 1.25 });
+    expect(days[0]).toMatchObject({ minutes: 150, capacityMin: 120, load: 1.25 });
     expect(days[0]?.chips.map((chip) => [chip.title, chip.ink])).toEqual([
       ["cv", true],
       ["bug", false],
     ]);
-    expect(days[1]).toMatchObject({ chips: [], minutes: 0, load: 0 });
+    expect(days[1]).toMatchObject({ chips: [], minutes: 0, capacityMin: 240, load: 0 });
     expect(days[2]?.load).toBe(0.25);
+    // Each day against its own capacity, not one good day for all.
+    expect(days[3]?.capacityMin).toBeNull();
     // No capacity (a day off): no bar to fill.
-    expect(weekView([row(TODAY, "cv", 60)], TODAY, 0)[0]?.load).toBe(0);
+    expect(weekView([row(TODAY, "cv", 60)], TODAY, new Map([[TODAY, 0]]))[0]?.load).toBe(0);
+    // Not loaded yet: no bar either.
+    expect(weekView([row(TODAY, "cv", 60)], TODAY, new Map())[0]?.load).toBe(0);
   });
 
   it("says the load in words", () => {
-    expect(loadText({ minutes: 0 }, 144)).toBe("Nothing packed");
-    expect(loadText({ minutes: 150 }, 144)).toBe("2 h 30 of 2 h 24");
-    expect(loadText({ minutes: 45 }, 120)).toBe("45 min of 2 h");
+    expect(loadText({ minutes: 0, capacityMin: 144 })).toBe("Nothing packed");
+    expect(loadText({ minutes: 150, capacityMin: 144 })).toBe("2 h 30 of 2 h 24");
+    expect(loadText({ minutes: 45, capacityMin: 120 })).toBe("45 min of 2 h");
+    expect(loadText({ minutes: 45, capacityMin: null })).toBe("45 min");
   });
 
   it("reads open tasks' slots in range, ink first, on the real schema", () => {

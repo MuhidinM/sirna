@@ -1,8 +1,8 @@
 /**
  * This week from the ledger (T-105; replaces the block forecast of T-069):
  * each of the next 7 days with the open tasks the week packer gave it, as
- * chips (ink first), and a load bar against a good day's capacity. Pure, plus
- * the SQL it reads.
+ * chips (ink first), and a load bar against the capacity the packer filled it
+ * to (`weekCapacities`). Pure, plus the SQL it reads.
  */
 import { shiftDate } from "./carry";
 
@@ -45,15 +45,17 @@ export interface WeekViewDay {
   chips: WeekChip[];
   /** Minutes the ledger put on the day. */
   minutes: number;
-  /** minutes / capacity, 0 with no capacity; above 1 is over. */
+  /** What the packer could put on the day; null until it is known. */
+  capacityMin: number | null;
+  /** minutes / capacity, 0 with no or unknown capacity; above 1 is over. */
   load: number;
 }
 
-/** The days from `today` on, each with its chips and load. */
+/** The days from `today` on, each with its chips and its load against `capacities`. */
 export function weekView(
   rows: readonly WeekLedgerRow[],
   today: string,
-  capacityMin: number,
+  capacities: ReadonlyMap<string, number>,
   days = WEEK_VIEW_DAYS,
 ): WeekViewDay[] {
   return Array.from({ length: days }, (_, index) => {
@@ -68,14 +70,20 @@ export function weekView(
         color: row.color,
       }));
     const minutes = chips.reduce((sum, chip) => sum + chip.minutes, 0);
-    return { date, chips, minutes, load: capacityMin > 0 ? minutes / capacityMin : 0 };
+    const capacityMin = capacities.get(date) ?? null;
+    const load = capacityMin != null && capacityMin > 0 ? minutes / capacityMin : 0;
+    return { date, chips, minutes, capacityMin, load };
   });
 }
 
-/** "2 h 30 of 2 h 24": the bar's words; "Nothing packed" on an empty day. */
-export function loadText(day: Pick<WeekViewDay, "minutes">, capacityMin: number): string {
+/**
+ * "2 h 30 of 2 h 24": the bar's words; "Nothing packed" on an empty day, and
+ * the minutes alone while the capacity is unknown.
+ */
+export function loadText(day: Pick<WeekViewDay, "minutes" | "capacityMin">): string {
   if (day.minutes === 0) return "Nothing packed";
-  return `${hours(day.minutes)} of ${hours(capacityMin)}`;
+  if (day.capacityMin == null) return hours(day.minutes);
+  return `${hours(day.minutes)} of ${hours(day.capacityMin)}`;
 }
 
 function hours(minutes: number): string {
