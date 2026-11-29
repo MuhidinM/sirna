@@ -8,6 +8,14 @@
   gap: 14px;
 }
 
+/* A wide panel shows two goals a row. */
+@container (min-width: 1000px) {
+  .savings .goals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
 .savings .goals .goal {
   display: block;
   padding: 0;

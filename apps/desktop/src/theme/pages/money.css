@@ -10,6 +10,49 @@
 
 /* --- Side: safe to spend (the yellow card) ------------------------------------------------ */
 
+/* The loud tile (docs/design.md → Now card). Its rules lived in kit.css with
+   Today's Now card and went with it in #207, leaving this card plain and the
+   coins positioned against the window. */
+.now-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.now-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.now-card-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-4);
+  /* Clear of the coins in the corner. */
+  padding-right: 88px;
+}
+
+.now-card .btn:not(.btn-orange) {
+  background: transparent;
+  color: var(--on-yellow-soft);
+}
+
+.now-card .btn:not(.btn-orange):hover {
+  background: var(--yellow-hover);
+}
+
 .money-safe {
   min-height: 210px;
 }
@@ -56,6 +99,21 @@
   opacity: 0.85;
 }
 
+/* The rate line and its warning on the loud tile: its own ink, not the
+   page's grey or yellow. */
+.money-safe .money-rate-note {
+  position: relative;
+  z-index: 1;
+  max-width: 66%;
+  color: inherit;
+  opacity: 0.75;
+}
+
+.money-safe .warn-text.money-rate-note {
+  opacity: 1;
+  font-weight: 600;
+}
+
 .money-safe-sum {
   position: relative;
   z-index: 1;
@@ -84,25 +142,26 @@
 
 .money-art {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 92px;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  width: 76px;
   transform: rotate(-4deg);
   pointer-events: none;
 }
 
-/* Nothing safe: the card turns pink, the colour of what needs you. */
+/* Nothing safe: the card turns pink, the colour of what needs you. Dark ink
+   in both themes (Forest's white canvas colour is unreadable on pink). */
 .money-safe.short {
   background: var(--pink);
-  color: var(--canvas);
+  color: var(--on-loud);
 }
 
 .money-safe.short .btn:not(.btn-orange) {
-  color: var(--canvas);
+  color: var(--on-loud);
 }
 
 .money-safe.short .btn:not(.btn-orange):hover {
-  background: color-mix(in srgb, var(--canvas) 18%, transparent);
+  background: color-mix(in srgb, var(--on-loud) 12%, transparent);
 }
 
 /* --- Side: accounts, emergency fund, afford ---------------------------------------------- */
@@ -419,16 +478,24 @@
 
 /* --- Cards on the canvas ------------------------------------------------------------------ */
 
+/* Cards wrap and each row's cards share its width, so a row is never two
+   cards and an empty half (a grid's auto-fit kept empty columns whenever a
+   full-width card was in it). */
 .money-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 14px;
-  align-items: start;
+  align-items: flex-start;
   margin-bottom: 14px;
 }
 
+.money-grid > * {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
 .money-grid > .money-full {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 
 .money-canvas .card {
@@ -927,6 +994,25 @@
 .money-row:last-child {
   border-bottom: 0;
   padding-bottom: 0;
+}
+
+/* Long lists in a full-width card (accounts, all regulars) run in two
+   columns on a wide canvas. */
+@container (min-width: 1100px) {
+  .money-rows.two-up {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-7);
+  }
+
+  .money-rows.two-up > .money-row:nth-child(2) {
+    padding-top: 0;
+  }
+
+  .money-rows.two-up > .money-row:nth-child(odd):nth-last-child(2) {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
 }
 
 .money-row:first-child {

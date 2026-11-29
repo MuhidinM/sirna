@@ -2727,7 +2727,7 @@ function RegularsView({ today }: { today: string }) {
       {regulars.length > 0 && (
         <section className="card" aria-labelledby="regular-all">
           <h2 id="regular-all">All regulars</h2>
-          <ul className="money-rows">
+          <ul className="money-rows two-up">
             {regulars.map((row) => (
               <li key={row.id} className="money-row">
                 <span>
@@ -3174,7 +3174,7 @@ function AccountsView({ today }: { today: string }) {
         {accounts.rows.length === 0 && !accounts.loading && (
           <p className="empty">No accounts yet. Add one under Add an account.</p>
         )}
-        <ul className="money-rows">
+        <ul className="money-rows two-up">
           {accounts.rows.map((account) => (
             <AccountItem
               key={account.id}
