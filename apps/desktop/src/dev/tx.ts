@@ -64,6 +64,9 @@ export const TABLES: readonly TableSpec[] = [
       "left_min",
       "left_at",
       "finish_by",
+      "forward_kind",
+      "lead",
+      "evergreen",
     ],
     { edited: true },
   ),
@@ -177,6 +180,7 @@ export const TABLES: readonly TableSpec[] = [
     "break_min",
     "active",
     "report_daily",
+    "forward",
   ]),
   spec_("routine_blocks", [
     "weekday",
@@ -214,6 +218,7 @@ export const TABLES: readonly TableSpec[] = [
     soft: false,
   }),
   spec_("day_marks", ["mode", "reason", "stopped_at", "resumed_at"], { id: "logical_date" }),
+  spec_("forward_goals", ["kind", "unit", "weekly_target"]),
   spec_("core_settings", ["value_json"], { id: "key", created: false, soft: false }),
 ];
 
