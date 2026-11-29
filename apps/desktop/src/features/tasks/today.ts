@@ -1,6 +1,7 @@
 /** Queries behind the Today screen (plan §3.4). Pure SQL text + small helpers. */
 import { HOME_UTC_OFFSET_MIN, LOGICAL_DAY_START_HOUR, logicalDate } from "../../kernel/dates";
 import { rowCurrencySql } from "../money/currency";
+import { realFlowSql } from "../money/flow";
 import todayTopSql from "./queries/today_top.sql?raw";
 
 export { todayTopSql };
@@ -54,7 +55,7 @@ export const SPENT_TODAY_SQL = `
   SELECT ${rowCurrencySql("m")} AS currency, -SUM(m.amount_minor) AS spent
   FROM money_txns m
   LEFT JOIN money_accounts acc ON acc.id = m.account
-  WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL AND m.amount_minor < 0 AND m.local_date = ?1
+  WHERE m.deleted_at IS NULL AND ${realFlowSql("m")} AND m.amount_minor < 0 AND m.local_date = ?1
   GROUP BY 1`;
 
 /** The last capture that can still be undone. */

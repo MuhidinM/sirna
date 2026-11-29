@@ -41,13 +41,17 @@ export interface GoalRow {
  * Entries that are real saving (money put aside or taken out), not a
  * re-label of money already in a savings account (a claim through "Give it
  * to…") or a correction after a Check (F31, F37). Month and week sums use it.
+ * Money that left a savings account no goal held (UNHELD) still left it: a
+ * move out and straight back nets to nothing put aside, not the move back.
  */
-export const SAVING_FLOW = `(origin IS NULL OR origin NOT IN ('claim', 'reconcile', 'unheld'))`;
+export const SAVING_FLOW = `(origin IS NULL OR origin NOT IN ('claim', 'reconcile'))`;
+/** A goal's own pace: unheld money was never the goal's, so it stays out. */
 const FLOW_E = `(e.origin IS NULL OR e.origin NOT IN ('claim', 'reconcile', 'unheld'))`;
 /**
  * Money that left a savings account when no goal held it there (F32, F33):
  * an entry with no goal, so the repair sync sees the transfer as done, that
- * counts nowhere. The account's balance already shows the money gone.
+ * counts against no goal; the week and month saving count it as taken out
+ * (SAVING_FLOW). The account's balance already shows the money gone.
  */
 export const UNHELD = "unheld";
 const NOT_UNHELD = `(origin IS NULL OR origin <> 'unheld')`;

@@ -121,9 +121,11 @@ describe("your accounts (T-058)", () => {
       description: "Unrecorded spending",
       account_name: "CBO",
     });
-    // It counts as spending in the month.
+    // It shows in the ledger but is no spending: the money went some day
+    // before, nobody spent it today (flow.ts).
+    expect(gap).toMatchObject({ origin: "reconcile" });
     expect(monthSummary({ txns: gap ? [gap] : [], saved: 0, history: [], today: TODAY }).out).toBe(
-      60_000,
+      0,
     );
     // A match books nothing but notes the check.
     expect(reconcileOps(account(db, "cbo"), 940_000, TODAY, 0, nowMs, "none")).toEqual([

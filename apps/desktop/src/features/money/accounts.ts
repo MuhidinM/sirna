@@ -7,6 +7,7 @@
 import { type Op } from "../../kernel/db";
 import { formatAmount, type Santim } from "../../kernel/money";
 import { type Conversion, convert, exchangeAt, type Rates } from "./currency";
+import { ADJUSTMENT } from "./flow";
 
 export interface AccountRow {
   id: string;
@@ -156,7 +157,7 @@ export function reconcileOps(
         currency: currencyOf(account),
         description: gap < 0 ? "Unrecorded spending" : "Unrecorded income",
         category_id: null,
-        origin: "reconcile",
+        origin: ADJUSTMENT,
       },
     },
   ];

@@ -6,6 +6,7 @@
 import { type Op } from "../../kernel/db";
 import { formatAmount, type Santim } from "../../kernel/money";
 import { monthOf, previousMonthStart } from "./money";
+import { realFlowSql } from "./flow";
 import { paysBill, type RegularRow, regularOps } from "./regulars";
 
 /** Spending from ?1 on, grouped by description and amount (transfers, loans and bills left out). */
@@ -15,7 +16,7 @@ export const SUGGEST_SQL = `
          count(DISTINCT substr(local_date, 1, 7)) AS months, count(*) AS times,
          max(local_date) AS last_date, group_concat(local_date) AS dates
   FROM money_txns
-  WHERE deleted_at IS NULL AND transfer_id IS NULL AND regular_id IS NULL
+  WHERE deleted_at IS NULL AND ${realFlowSql()} AND regular_id IS NULL
     AND amount_minor < 0 AND local_date >= ?1
   GROUP BY key, amount_minor`;
 
