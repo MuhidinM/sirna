@@ -1,0 +1,5 @@
+{"ref":"s1","story":"At my last job the payments page was slow and customers complained. I was asked to fix it before the launch. I profiled it and cached the exchange rates call. It loaded in 2 seconds instead of 9."}
+{"ref":"s2","story":"two people on my team kept arguing about code style in reviews, it slowed everything down. i set up a formatter and a short style doc and we agreed on it in one meeting. reviews got calmer and faster after that."}
+{"ref":"s3","story":"final year project, our group lost a member a month before the deadline. I took over his part, the API, and split my evenings for it. we submitted on time and got an A."}
+{"ref":"s4","story":"I freelanced for a shop that kept losing orders from their WhatsApp. I built a small order form with a Google Sheet behind it and showed the owner how to use it. They stopped losing orders and still use it."}
+{"ref":"s5","story":"I broke the login on production once by deploying on a Friday evening. I rolled it back within 20 minutes, told my lead what happened and wrote a checklist. Since then we deploy before Thursday noon."}

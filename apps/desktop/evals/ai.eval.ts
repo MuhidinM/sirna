@@ -25,7 +25,7 @@ import { commandFacts } from "../src/capture/smart";
 import { timingFacts } from "../src/features/ai/facts";
 import { geminiBody } from "../src/features/ai/providers";
 import { type AiTask, type LlmProvider, plain, runTask } from "../src/features/ai/task";
-import { CAPTURE, COMMAND, TIMING } from "../src/features/ai/touchpoints";
+import { CAPTURE, COMMAND, STAR, TIMING } from "../src/features/ai/touchpoints";
 
 const KEY = process.env.GEMINI_API_KEY ?? "";
 const MODEL = process.env.GEMINI_MODEL ?? "";
@@ -73,6 +73,8 @@ interface Score {
   capture: { pass: number; total: number };
   /** Smart capture lines whose intents came back as expected, in order (T-090). */
   command?: { pass: number; total: number };
+  /** STAR drafts that parse, fit 2 sentences a part and invent no number (T-104). */
+  star?: { pass: number; total: number };
 }
 
 describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
@@ -149,6 +151,16 @@ describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
       }
       score.command = command;
 
+      // STAR drafts: each rough story must come back checked and grounded.
+      const star = { pass: 0, total: 0 };
+      for (const c of readJsonl<{ ref: string; story: string }>("star.jsonl")) {
+        star.total += 1;
+        const result = await fresh(STAR, { story: c.story });
+        if (result.ok) star.pass += 1;
+        else console.warn(`star ${c.ref}:`, result.code);
+      }
+      score.star = star;
+
       const file = new URL("./baseline.json", import.meta.url);
       writeFileSync(
         new URL("./last-run.json", import.meta.url),
@@ -170,6 +182,8 @@ describe.skipIf(!KEY || !MODEL)("AI evals (live)", () => {
         expect(command.pass, "command passes dropped").toBeGreaterThanOrEqual(
           baseline.command.pass,
         );
+      if (baseline.star)
+        expect(star.pass, "STAR passes dropped").toBeGreaterThanOrEqual(baseline.star.pass);
     },
     20 * 60 * 1000,
   );
