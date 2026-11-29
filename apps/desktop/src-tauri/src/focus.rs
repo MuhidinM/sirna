@@ -942,7 +942,7 @@ pub fn finish_run(conn: &Connection, session_id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE focus_run_tasks SET result = NULL
          WHERE session_id = ?1 AND result = 'done'
-           AND task_id NOT IN (SELECT id FROM task_items WHERE status = 'done')",
+           AND task_id NOT IN (SELECT task_id FROM v_run_done WHERE session_id = ?1)",
         [session_id],
     )?;
     let tasks: Vec<(String, Option<String>)> = conn
@@ -1481,7 +1481,8 @@ pub fn restore(conn: &Connection, now: i64) -> rusqlite::Result<Machine> {
 fn load_lanes(conn: &Connection, session_id: &str, live: bool) -> rusqlite::Result<Vec<Lane>> {
     let mut statement = conn.prepare(
         "SELECT r.task_id, t.title, r.area_id, a.name, r.position,
-                t.status = 'done',
+                EXISTS (SELECT 1 FROM v_run_done AS d
+                        WHERE d.session_id = r.session_id AND d.task_id = r.task_id),
                 (SELECT MIN(p.start_at) FROM focus_lane_spans AS p
                  WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NULL),
                 (SELECT COALESCE(SUM(p.end_at - p.start_at), 0) FROM focus_lane_spans AS p
@@ -1518,12 +1519,18 @@ pub fn refresh_done(conn: &Connection, machine: &mut Machine) -> rusqlite::Resul
     let Some(session) = machine.current.as_mut() else {
         return Ok(());
     };
+    // The run the lanes belong to: a break's are its run's (as load_lanes reads them).
+    let run = match (session.kind, session.id.strip_suffix("-break")) {
+        (Kind::Focus, _) | (_, None) => session.id.clone(),
+        (_, Some(before)) => before.to_string(),
+    };
     let mut open = Vec::new();
     for lane in session.lanes.iter().filter(|lane| lane.done) {
         let done: Option<bool> = conn
             .query_row(
-                "SELECT status = 'done' FROM task_items WHERE id = ?1",
-                [&lane.task_id],
+                "SELECT EXISTS (SELECT 1 FROM v_run_done WHERE session_id = ?2 AND task_id = ?1)
+                 FROM task_items WHERE id = ?1",
+                params![lane.task_id, run],
                 |row| row.get(0),
             )
             .optional()?;
@@ -2894,6 +2901,52 @@ mod tests {
         // After a restart the lane is open too.
         let restored = restore(&conn, T0 + minutes(31)).expect("restore");
         assert!(!status(&restored, T0 + minutes(31)).lanes[1].done);
+    }
+
+    #[test]
+    fn a_ticked_evergreen_lane_stays_done_and_leaves_nothing_to_check_out() {
+        let conn = run_db();
+        // "Find 3 leads" goes straight back to to do when ticked (migration 0035).
+        conn.execute("UPDATE task_items SET evergreen = 1 WHERE id = 'a'", [])
+            .expect("evergreen");
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a"], 30);
+        let done = Event::LaneDone {
+            task_id: "a".into(),
+        };
+        step(&conn, &mut m, done, T0 + minutes(10));
+        let status_of_a: String = conn
+            .query_row("SELECT status FROM task_items WHERE id = 'a'", [], |r| {
+                r.get(0)
+            })
+            .expect("a");
+        assert_eq!(status_of_a, "todo");
+        refresh_done(&conn, &mut m).expect("refresh");
+        assert!(
+            status(&m, T0 + minutes(11)).lanes[0].done,
+            "the tick sticks"
+        );
+        // After a restart too.
+        let restored = restore(&conn, T0 + minutes(11)).expect("restore");
+        assert!(status(&restored, T0 + minutes(11)).lanes[0].done);
+        step(&conn, &mut m, Event::Tick, T0 + minutes(30));
+        assert_eq!(run_rows(&conn)[0].1.as_deref(), Some("done"));
+        assert_eq!(crate::checkout::pending(&conn).expect("pending"), None);
+        // On the break, the lane is still done.
+        refresh_done(&conn, &mut m).expect("refresh");
+        assert!(status(&m, T0 + minutes(31)).lanes[0].done);
+        // The next run with it: open again until ticked in that run.
+        let mut next = Machine::default();
+        let context = context_for_run(&conn, &["a".to_string()], Some(30))
+            .expect("context")
+            .expect("lanes");
+        let start = Event::Start {
+            context,
+            force: true,
+            id: "r2".into(),
+        };
+        step(&conn, &mut next, start, T0 + minutes(60));
+        assert!(!status(&next, T0 + minutes(60)).lanes[0].done);
     }
 
     #[test]

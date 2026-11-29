@@ -45,7 +45,9 @@ pub fn open_tasks(conn: &Connection, session_id: &str) -> rusqlite::Result<Vec<(
     conn.prepare(
         "SELECT r.task_id, t.title FROM focus_run_tasks AS r
          JOIN task_items AS t ON t.id = r.task_id
-         WHERE r.session_id = ?1 AND t.status != 'done' AND t.deleted_at IS NULL
+         WHERE r.session_id = ?1 AND t.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                           WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
          ORDER BY r.position",
     )?
     .query_map([session_id], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -58,7 +60,9 @@ fn pending_all(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         "SELECT s.id FROM focus_sessions AS s
          WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL AND s.checked_out_at IS NULL
            AND EXISTS (SELECT 1 FROM focus_run_tasks AS r JOIN task_items AS t ON t.id = r.task_id
-                       WHERE r.session_id = s.id AND t.status != 'done' AND t.deleted_at IS NULL)
+                       WHERE r.session_id = s.id AND t.deleted_at IS NULL
+                         AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                                         WHERE d.session_id = r.session_id AND d.task_id = r.task_id))
          ORDER BY s.ended_at DESC, s.id DESC",
     )?
     .query_map([], |row| row.get(0))?
@@ -80,7 +84,7 @@ fn expire_except(conn: &Connection, keep: Option<&str>, at: i64) -> rusqlite::Re
         conn.execute(
             "UPDATE focus_run_tasks SET result = 'unknown'
              WHERE session_id = ?1 AND result IS NULL
-               AND task_id IN (SELECT id FROM task_items WHERE status != 'done')",
+               AND task_id NOT IN (SELECT task_id FROM v_run_done WHERE session_id = ?1)",
             [&id],
         )?;
         conn.execute(
@@ -121,7 +125,7 @@ pub fn continued(conn: &Connection, session_id: &str, at: i64) -> rusqlite::Resu
     conn.execute(
         "UPDATE focus_run_tasks SET result = 'open'
          WHERE session_id = ?1 AND result IS NULL
-           AND task_id IN (SELECT id FROM task_items WHERE status != 'done')",
+           AND task_id NOT IN (SELECT task_id FROM v_run_done WHERE session_id = ?1)",
         [session_id],
     )?;
     conn.execute(
@@ -275,7 +279,7 @@ pub fn undo(conn: &Connection, session_id: &str, now: i64) -> Result<(), TxError
     txn.execute(
         "UPDATE focus_run_tasks SET result = NULL, next_step = NULL
          WHERE session_id = ?1 AND (result IN ('open', 'same')
-           OR (result = 'done' AND task_id NOT IN (SELECT id FROM task_items WHERE status = 'done')))",
+           OR (result = 'done' AND task_id NOT IN (SELECT task_id FROM v_run_done WHERE session_id = ?1)))",
         [session_id],
     )
     .map_err(sql_error)?;
@@ -389,7 +393,9 @@ pub fn info(conn: &Connection, session_id: &str) -> rusqlite::Result<Option<Info
          FROM focus_run_tasks AS r
          JOIN task_items AS t ON t.id = r.task_id
          LEFT JOIN area_items AS a ON a.id = t.area_id
-         WHERE r.session_id = ?1 AND t.status != 'done' AND t.deleted_at IS NULL
+         WHERE r.session_id = ?1 AND t.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                           WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
          ORDER BY r.position",
     )?;
     let tasks = statement

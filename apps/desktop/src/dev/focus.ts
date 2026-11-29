@@ -248,10 +248,22 @@ function followFirstLane(session: Session, titleBefore: string) {
 
 /** focus::refresh_done: lanes whose task was reopened since (an undone done) are open again. */
 export function refreshDone(conn: Conn, machine: Machine) {
-  for (const lane of machine.current?.lanes ?? []) {
+  const current = machine.current;
+  if (!current) return;
+  // A break's lanes are its run's (as loadLanes reads them).
+  const run =
+    current.kind !== "focus" && current.id.endsWith("-break")
+      ? current.id.slice(0, -"-break".length)
+      : current.id;
+  for (const lane of current.lanes) {
     if (!lane.done) continue;
-    const row = first(conn, "SELECT status FROM task_items WHERE id = ?", [lane.task_id]);
-    if (row && row.status !== "done") lane.done = false;
+    const row = first(
+      conn,
+      `SELECT EXISTS (SELECT 1 FROM v_run_done WHERE session_id = ? AND task_id = t.id) AS done
+       FROM task_items AS t WHERE t.id = ?`,
+      [run, lane.task_id],
+    );
+    if (row && !row.done) lane.done = false;
   }
 }
 
@@ -630,7 +642,8 @@ export function finishRun(conn: Conn, sessionId: string) {
   conn.run(
     `UPDATE focus_run_tasks SET result = NULL
      WHERE session_id = ? AND result = 'done'
-       AND task_id NOT IN (SELECT id FROM task_items WHERE status = 'done')`,
+       AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                     WHERE d.session_id = focus_run_tasks.session_id AND d.task_id = focus_run_tasks.task_id)`,
     [sessionId],
   );
   const tasks = conn.all("SELECT task_id, result FROM focus_run_tasks WHERE session_id = ?", [
@@ -944,7 +957,7 @@ export function loadLanes(conn: Conn, sessionId: string, live: boolean): Lane[] 
   return conn
     .all(
       `SELECT r.task_id, t.title, r.area_id, a.name, r.position,
-              t.status = 'done' AS done,
+              EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id) AS done,
               (SELECT MIN(p.start_at) FROM focus_lane_spans AS p
                WHERE p.session_id = r.session_id AND p.task_id = r.task_id AND p.end_at IS NULL) AS running_since,
               (SELECT COALESCE(SUM(p.end_at - p.start_at), 0) FROM focus_lane_spans AS p
