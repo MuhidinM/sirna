@@ -200,6 +200,18 @@ export function addRow(rows: readonly RunRow[], info: RunInfo): RunRow[] {
   return next ? [...rows, { task: next, ticked: true }] : [...rows];
 }
 
+/**
+ * The rows after Up next changed elsewhere (Can't now applied in the main
+ * window, T-100): a row whose task left Up next goes; the rest keep their
+ * order and ticks, with the task as Up next now has it.
+ */
+export function liveRows(rows: readonly RunRow[], info: RunInfo): RunRow[] {
+  return rows.flatMap((row) => {
+    const task = info.tasks.find((next) => next.id === row.task.id);
+    return task ? [{ task, ticked: row.ticked }] : [];
+  });
+}
+
 /** The ticked tasks, in order: what Enter starts. */
 export const tickedIds = (rows: readonly RunRow[]) =>
   rows.filter((row) => row.ticked).map((row) => row.task.id);
