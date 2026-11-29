@@ -97,6 +97,21 @@ Against the installed build (`pnpm ship`):
 - After calling off at 22:00, the tray at 08:00 the next day shows Call off the day again, not Resume day.
 - Leave the PC locked or off for a whole day (03:00 to 03:00). At the next unlock that day is off (reason blank); the next morning Today asks "Yesterday: no PC. Anything spent or earned?" and Add money opens Money's add form on that date. Nothing asks again after Add money or Nothing.
 
+## A full day with Enter only (T-099)
+
+Against the installed build (`pnpm ship`), after the switch to open days, with tasks for two jobs, a Forward bar and a few set times (gym, lunch):
+
+- **Morning:** open Sirna from the tray. Today shows, top to bottom: Next run, Up next, At set times (prayer line first), Bars ("0 of 8 runs ○○○○○○○○" and the Forward bars), Done today. No Top 3, Also due, Missed or hour board.
+- Press **Enter** without clicking anything: the proposed run starts, its first lane runs, the Next run card shows the timer and lanes. Enter again does nothing (a run is on).
+- The widget's line reads "Next run · …" before the run and shows the lanes during it, with the bars line and the dots under it.
+- Tray: Start run · … · 30 min, then up to 3 "Run · <task>" items. With a run on they are gone. "Run · <task>" with no run on starts a run of that one task.
+- When the run ends, the check-out card shows on Today; answer it, then press **Enter**: the next run starts. "1 of 8 runs ●○○○○○○○".
+- Pause a lane, let the run end, and finish the day's ink: Up next shows "Today's plan is done. Ahead: next from <day>".
+- The tray shows "Open loops · N" while a lane is paused or a follow-up is due; it opens Sirna.
+- **Night review:** seven steps. Today says "k of 8 runs · Applied …". Open loops lists the paused lane ("paused a while · AI done?" after 20 min): First tomorrow, then Undo, then First tomorrow again. Reports: one card per job, Copy puts the 3 lines on the clipboard (paste into Notepad); a job with nothing tomorrow asks "Nothing planned for Job B tomorrow…", Add opens the capture box. Polish with AI (not in strict mode) shows 3 lines with no new names or numbers. Moved shows the line or "Nothing moved"; Undo says Undone. Tomorrow shows "Tomorrow starts with: <the loop you pinned>"; Swap cycles, Keep says Kept.
+- Next morning: the pinned task is first in Up next and in the proposed run.
+- Before the switch (a fresh profile with Not yet on the switch card): Today and the review are the block day as before.
+
 ## The push ladder (T-102)
 
 Against the installed build (`pnpm ship`), Settings → Pushes to start a run on Strict, something in Up next, no run since a while, nothing quiet (no call, prayer or full screen):

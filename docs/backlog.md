@@ -217,7 +217,7 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-096 | [#198](https://github.com/MuhidinM/sirna/issues/198) | Finish by: make room with a preview and undo                           | R-DAY-03  | M    | done   |
 | T-097 | [#199](https://github.com/MuhidinM/sirna/issues/199) | Forward bars and shots                                                 | R-FWD-01  | L    | done   |
 | T-098 | [#200](https://github.com/MuhidinM/sirna/issues/200) | Switch to open days; setup on one screen                               | R-DAY-04  | M    | done   |
-| T-099 | [#201](https://github.com/MuhidinM/sirna/issues/201) | Today, widget and tray for open days; night review with job reports    | R-DAY-05  | L    | todo   |
+| T-099 | [#201](https://github.com/MuhidinM/sirna/issues/201) | Today, widget and tray for open days; night review with job reports    | R-DAY-05  | L    | done   |
 | T-100 | [#202](https://github.com/MuhidinM/sirna/issues/202) | Can't now: waiting, later, not today, too big                          | R-DAY-06  | M    | done   |
 | T-101 | [#203](https://github.com/MuhidinM/sirna/issues/203) | Strict push: when to stay silent                                       | R-PUSH-01 | M    | done   |
 | T-102 | [#204](https://github.com/MuhidinM/sirna/issues/204) | Strict push ladder                                                     | R-PUSH-02 | L    | done   |

@@ -1,12 +1,15 @@
 /**
  * The desktop mini widget (plan §3.16; R-WID-01): Now, the timer and the
- * top 3, with one pinned cheat sheet if you chose one. Pure: main.ts feeds
+ * top 3, with one pinned cheat sheet if you chose one. On open days (T-099)
+ * Now is the next run, Up next stands in for the top 3, and the bars line
+ * gets the finish-line dots. Pure: main.ts feeds
  * it rows and draws what it returns.
  */
 import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
 import { dayOff, type DayStatus } from "../features/plan/daymark";
 import { type BlockRow, firstStep, nowAndNext } from "../features/plan/now";
 import { type BarRow, barsLine } from "../features/forward/forward";
+import { nextRunText, runDots } from "../features/plan/openToday";
 
 export interface WidgetFocus {
   kind: "focus" | "break" | "long_break" | null;
@@ -40,6 +43,19 @@ export interface WidgetView {
   note: { title: string; lines: string[] } | null;
   /** This week's Forward bars, "Applied 2/5 · Learn 1.5/4 h"; empty with none set (T-097). */
   bars: string;
+  /** Open days (T-099): "3 of 8 runs ●●●○○○○○"; empty before the switch. */
+  finish: string;
+}
+
+/**
+ * Open days (T-099): the run the widget would start (Up next's proposal), Up
+ * next's first tasks and today's runs against the finish line.
+ */
+export interface WidgetOpenDay {
+  proposal: readonly { title: string }[];
+  upNext: readonly { title: string }[];
+  runs: number;
+  target: number;
 }
 
 export const WIDGET_NOTE_KEY = "widget.note";
@@ -75,11 +91,16 @@ export function widgetView(input: {
   note: { title: string | null; body: string } | null;
   nowMs: number;
   bars?: readonly BarRow[];
+  /** Set after the switch to open days. */
+  open?: WidgetOpenDay | null;
 }): WidgetView {
   const live = input.blocks.filter((block) => block.status !== "skipped");
   const { now, next } = nowAndNext(live, input.nowMs);
+  const open = input.open ?? null;
   let line = "Nothing planned right now";
-  if (now) line = `Now · ${firstStep(now)}`;
+  // Open days: the next run, not a block (set times are only anchors).
+  if (open) line = nextRunText(open.proposal.map((task) => task.title));
+  else if (now) line = `Now · ${firstStep(now)}`;
   else if (next) line = `Next ${clockFmt.format(next.start_at)} · ${firstStep(next)}`;
 
   const focus = input.focus;
@@ -128,10 +149,15 @@ export function widgetView(input: {
   return {
     now: line,
     timer,
-    top: input.top.slice(0, 3).map((task) => ({ title: task.title, done: task.status === "done" })),
+    top: open
+      ? open.upNext.slice(0, 3).map((task) => ({ title: task.title, done: false }))
+      : input.top.slice(0, 3).map((task) => ({ title: task.title, done: task.status === "done" })),
     lanes,
     note,
     bars: barsLine(input.bars ?? []),
+    finish: open
+      ? (({ label, dots }) => (dots ? `${label} ${dots}` : label))(runDots(open.runs, open.target))
+      : "",
   };
 }
 

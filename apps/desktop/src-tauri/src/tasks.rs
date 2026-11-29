@@ -11,6 +11,9 @@ const TODAY_TOP_SQL: &str = include_str!("../../src/features/tasks/queries/today
 /// Up next (T-086), shared with Today (features/tasks/upNext.ts).
 const UP_NEXT_SQL: &str = include_str!("../../src/features/tasks/queries/up_next.sql");
 
+/// Open loops (T-099), shared with the night review (features/review/loops.ts).
+const OPEN_LOOPS_SQL: &str = include_str!("../../src/features/review/queries/open_loops.sql");
+
 /// The newest capture not undone. A newer line that made nothing (`afford`,
 /// `? search`) hides the Undo rather than letting it reach an older capture
 /// (F38); the same rule as LAST_CAPTURE_SQL in src/capture/fix.ts.
@@ -94,6 +97,18 @@ pub fn up_next(conn: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<V
         })
     })?;
     rows.collect()
+}
+
+/// How many open loops are hanging today (paused lanes, unfinished run
+/// tasks, follow-ups due): the tray's "Open loops · N".
+pub fn open_loops(conn: &Connection, now_ms: i64) -> rusqlite::Result<usize> {
+    let (date, start) = logical_day(now_ms);
+    let mut statement = conn.prepare(OPEN_LOOPS_SQL)?;
+    let rows = statement.query_map(rusqlite::params![date, start, now_ms], |row| {
+        row.get::<_, String>(0)
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map(|ids| ids.len())
 }
 
 fn sql_error(error: rusqlite::Error) -> tx::TxError {
@@ -253,6 +268,21 @@ mod tests {
             ]
         );
         assert_eq!(up_next(&conn, NOON_11_NOV, 2).expect("two").len(), 2);
+    }
+
+    /// Same fixture and list as "open loops" in features/review/loops.test.ts (T-099).
+    #[test]
+    fn open_loops_match_the_night_review() {
+        const NIGHT_11_NOV: i64 = 1_794_421_800_000; // 2026-11-11 21:30 in Addis Ababa
+        let conn = conn();
+        conn.execute_batch(include_str!(
+            "../../src/features/review/fixtures/open_loops.sql"
+        ))
+        .expect("fixture");
+        assert_eq!(open_loops(&conn, NIGHT_11_NOV).expect("loops"), 7);
+        conn.execute_batch("UPDATE task_items SET status = 'done' WHERE id IN ('a', 'w1')")
+            .expect("update");
+        assert_eq!(open_loops(&conn, NIGHT_11_NOV).expect("loops"), 5);
     }
 
     /// Same fixture and order as "The Forward lead" in upNext.test.ts (T-097).

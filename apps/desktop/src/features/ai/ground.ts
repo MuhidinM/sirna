@@ -70,3 +70,28 @@ export function groundText(output: string[], facts: string): string | null {
   const missing = ungroundedNumbers(output, facts);
   return missing.length ? `numbers not in the facts: ${missing.join(", ")}` : null;
 }
+
+/** Capitalised words that may start a clause without being a name. */
+const COMMON = new Set(["i", "ai", "and", "the", "a", "also", "plus", "then", "still", "next"]);
+
+/**
+ * Names in `output` that the facts don't contain: a capitalised word that
+ * doesn't start its clause (after ":", ";", ",", "." or a dash), compared
+ * without case. Catches a polished text that brings in a person, a project
+ * or a tool the facts never named.
+ */
+export function unknownNames(output: string[], facts: string): string[] {
+  const known = new Set(facts.toLowerCase().match(/[\p{L}\p{N}'’-]+/gu) ?? []);
+  const missing: string[] = [];
+  for (const text of output)
+    for (const clause of text.split(/[:;,.!?()—–]|\s-\s/)) {
+      const words = clause.trim().match(/[\p{L}\p{N}'’-]+/gu) ?? [];
+      for (const word of words.slice(1)) {
+        if (!/^\p{Lu}/u.test(word)) continue;
+        const lower = word.toLowerCase();
+        if (COMMON.has(lower) || known.has(lower)) continue;
+        missing.push(word);
+      }
+    }
+  return missing;
+}

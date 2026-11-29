@@ -23,6 +23,12 @@ const FOCUS_RESUME_ID: &str = "focus-resume";
 const FOCUS_STOP_ID: &str = "focus-stop";
 const FOCUS_DISTRACTED_ID: &str = "focus-distracted";
 const RUN_START_ID: &str = "run-start";
+/// One Up next task (T-099): `upnext:<task id>` starts a run with it.
+const UP_NEXT_PREFIX: &str = "upnext:";
+/// Up next tasks the menu lists under Start run.
+const TRAY_UP_NEXT: i64 = 3;
+/// Open loops · N (T-099): opens the main window.
+const LOOPS_ID: &str = "open-loops";
 const LANE_START_PREFIX: &str = "lane-start:";
 const LANE_PAUSE_PREFIX: &str = "lane-pause:";
 const LANE_DONE_PREFIX: &str = "lane-done:";
@@ -90,6 +96,16 @@ pub fn start_run_text(titles: &[String], minutes: i64) -> String {
     }
 }
 
+/// "Run · Login bug": an Up next task the tray starts a run with.
+pub fn up_next_text(title: &str) -> String {
+    format!("Run · {}", short(title))
+}
+
+/// "Open loops · 3", or None with none hanging.
+pub fn loops_text(count: usize) -> Option<String> {
+    (count > 0).then(|| format!("Open loops · {count}"))
+}
+
 /// The focus block happening now, to start a session on from the tray.
 fn current_focus_block(conn: &rusqlite::Connection, now: i64) -> Option<String> {
     conn.query_row(
@@ -123,7 +139,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     // (Up next, anchors, prayer times, under the write lock) during one.
     let idle = status.kind.is_none() || focus_line.is_none();
 
-    let (top, last, offer_review, stopped, city, run, called_off) = {
+    let (top, last, offer_review, stopped, city, run, called_off, up_next, loops) = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
         let now = clock::now_ms();
@@ -145,6 +161,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         } else {
             None
         };
+        let up_next = if idle {
+            tasks::up_next(&conn, now, TRAY_UP_NEXT).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let loops = tasks::open_loops(&conn, now).unwrap_or(0);
         (
             top,
             last,
@@ -153,6 +175,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             crate::prayer::config(&conn).city,
             run,
             crate::daymark::stopped_today(&conn, now),
+            up_next,
+            loops,
         )
     };
 
@@ -225,6 +249,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     None::<&str>,
                 )?));
             }
+            for task in &up_next {
+                items.push(Box::new(MenuItem::with_id(
+                    app,
+                    format!("{UP_NEXT_PREFIX}{}", task.id),
+                    up_next_text(&task.title),
+                    true,
+                    None::<&str>,
+                )?));
+            }
             items.push(Box::new(MenuItem::with_id(
                 app,
                 FOCUS_START_ID,
@@ -237,6 +270,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 None::<&str>,
             )?));
         }
+    }
+    if let Some(text) = loops_text(loops) {
+        items.push(Box::new(MenuItem::with_id(
+            app,
+            LOOPS_ID,
+            text,
+            true,
+            None::<&str>,
+        )?));
     }
     items.push(Box::new(MenuItem::with_id(
         app,
@@ -438,7 +480,26 @@ pub fn start_run(app: &AppHandle) {
         }
     };
     let ids: Vec<String> = tasks.into_iter().map(|task| task.id).collect();
-    match focus::start_run(app, &ids, Some(cap.minutes), false) {
+    start_tasks(app, &ids, cap.minutes);
+}
+
+/// An Up next item: a run of that one task, capped before the next anchor.
+fn start_one(app: &AppHandle, task_id: &str) {
+    let cap = {
+        let db = app.state::<Db>();
+        let conn = db.write.lock();
+        crate::run_plan::capped(&conn, clock::now_ms(), focus::RUN_MIN)
+    };
+    match cap {
+        Ok(cap) => start_tasks(app, &[task_id.to_string()], cap.minutes),
+        Err(error) => log::warn!("could not read the anchors: {error}"),
+    }
+}
+
+/// Starts a run of these tasks; past the hard stop or during a long break
+/// the sheet opens to ask.
+fn start_tasks(app: &AppHandle, ids: &[String], minutes: i64) {
+    match focus::start_run(app, ids, Some(minutes), false) {
         Ok(effects)
             if effects.contains(&focus::Effect::PastHardStop)
                 || effects.contains(&focus::Effect::NeedConfirm) =>
@@ -601,6 +662,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         changed(app, &["task_items"]);
         return;
     }
+    if let Some(task_id) = id.strip_prefix(UP_NEXT_PREFIX) {
+        start_one(app, task_id);
+        return;
+    }
     if let Some(task_id) = id.strip_prefix(LANE_START_PREFIX) {
         focus::dispatch(
             app,
@@ -676,7 +741,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         FOCUS_DISTRACTED_ID => {
             focus::dispatch(app, focus::Event::Distracted);
         }
-        OPEN_ID => windows::spawn_open_main(app.clone()),
+        OPEN_ID | LOOPS_ID => windows::spawn_open_main(app.clone()),
         REVIEW_ID => review::open(app),
         DAY_RESUME_ID => {
             if let Err(error) = crate::daymark::resume_app(app, None) {
@@ -750,8 +815,8 @@ pub fn create(app: &AppHandle, capture_key: Option<&str>) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, opens_main, short, start_run_text, tint,
-        tooltip,
+        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, loops_text, opens_main, short,
+        start_run_text, tint, tooltip, up_next_text,
     };
     use crate::focus::{Kind, LaneStatus, Status};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -850,6 +915,14 @@ mod tests {
             start_run_text(&titles(&["Kifiya", "Login bug", "Invoice"]), 25),
             "Start run · Kifiya +2 · 25 min"
         );
+    }
+
+    #[test]
+    fn up_next_and_open_loops_stay_short() {
+        assert_eq!(up_next_text("Login bug"), "Run · Login bug");
+        assert!(up_next_text(&"x".repeat(80)).ends_with('…'));
+        assert_eq!(loops_text(3).as_deref(), Some("Open loops · 3"));
+        assert_eq!(loops_text(0), None);
     }
 
     #[test]

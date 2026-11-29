@@ -1829,8 +1829,9 @@ fn write_away(
 }
 
 /// The task names the AI gate accepts (plan §7.3); each is logged by name.
-const AI_TASKS: [&str; 9] = [
+const AI_TASKS: [&str; 10] = [
     "timing", "estimate", "brief", "week", "review", "capture", "split", "money", "command",
+    "report",
 ];
 
 /// Sends one model request through the gate (ai.rs). The webview builds the

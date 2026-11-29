@@ -43,7 +43,8 @@ import { isDrillTask } from "../features/career/drill";
 import { Missed } from "./Missed";
 import { OpenDaysCard } from "./OpenDays";
 import { useOpenSince } from "./useOpenSince";
-import { isOpenOn } from "../features/plan/open";
+import { todaySections } from "../features/plan/openToday";
+import { Bars, DoneToday, NextRun, SetTimes, UpNext } from "./TodayOpen";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
 import { NowCards, Timeline, useBoard } from "./Timeline";
@@ -348,8 +349,9 @@ export function Today({
   const minuteNow = useMinute();
   // Each area's tasks inside its blocks (rule 6); the board is editable (rule 8).
   const board = useBoard(today, blocks.rows, minuteNow);
-  // Open days (ADR 0013) have no focus slots, so nothing to call missed.
-  const openToday = isOpenOn(useOpenSince(), today);
+  // Open days (ADR 0013, T-099): five sections, no Top 3, board or Missed.
+  const sections = todaySections(useOpenSince(), today);
+  const open = sections.includes("next-run");
   const away = useLiveQuery<{ value_json: string }>(AWAY_SQL);
   const backOn = awayUntil(away.rows[0]?.value_json, today);
   const focus = useFocus();
@@ -381,20 +383,35 @@ export function Today({
       {focus && focus.kind !== null && <FocusPanel status={focus} />}
     </>
   );
+  const prayerLineEl = showPrayer && (
+    <p className="meta today-prayer" aria-label="Prayer times today">
+      {prayerLine(prayer)}
+      {ramadan && (
+        <>
+          <br />
+          {ramadan}
+        </>
+      )}
+    </p>
+  );
+  const idle = focus !== undefined && focus.kind === null;
+  const brief = !backOn && !top.loading && !blocks.loading && (
+    <Brief nowMs={minuteNow} today={today} blocks={blocks.rows} top={light.top} />
+  );
 
   return (
     <main className="page today">
       <div className="layout-split">
         <aside className="side" aria-label="Today at a glance">
           <MonthPanel today={today} onOpen={onOpenPlan} />
-          <div className="today-now in-side">{nowCards}</div>
+          {sections.includes("now-card") && <div className="today-now in-side">{nowCards}</div>}
           <LooseEnds inbox={inbox.rows} total={inboxTotal} waiting={waiting.rows} today={today} />
         </aside>
 
         <div className="main">
           {/* Below 1200px the side column drops under the board; the Now card
               (Start focus) shows here instead, at the top. CSS shows one of the two. */}
-          <div className="today-now in-main">{nowCards}</div>
+          {sections.includes("now-card") && <div className="today-now in-main">{nowCards}</div>}
           <section className="canvas" aria-labelledby="today-title">
             <header className="canvas-head">
               <h1 id="today-title" className="page-title">
@@ -405,21 +422,13 @@ export function Today({
                 <IconPlus size={16} /> Capture
               </Button>
             </header>
-            {showPrayer && (
-              <p className="meta today-prayer" aria-label="Prayer times today">
-                {prayerLine(prayer)}
-                {ramadan && (
-                  <>
-                    <br />
-                    {ramadan}
-                  </>
-                )}
-              </p>
-            )}
+            {!open && prayerLineEl}
             <p className="meta today-hint">
-              Capture anything with your capture key; it shows up here.
+              {open
+                ? "Enter starts the next run. Capture anything with your capture key."
+                : "Capture anything with your capture key; it shows up here."}
             </p>
-            <ForwardBars nowMs={minuteNow} />
+            {!open && <ForwardBars nowMs={minuteNow} />}
 
             {backOn && (
               <p className="row meta notice" role="status">
@@ -435,80 +444,99 @@ export function Today({
                 Couldn&apos;t load today: {error}
               </p>
             )}
-            <CheckoutCard dayStart={dayStart} />
+            {!open && <CheckoutCard dayStart={dayStart} />}
             <ForwardAsks today={today} dayStart={dayStart} nowMs={nowMs} />
             <CareerAsks today={today} nowMs={minuteNow} />
 
-            {/* Away mode pauses the brief (plan §3.11), as the banner says. */}
-            {!backOn && !top.loading && !blocks.loading && (
-              <Brief nowMs={minuteNow} today={today} blocks={blocks.rows} top={light.top} />
-            )}
+            {/* Away mode pauses the brief (plan §3.11), as the banner says. On
+                open days it follows the five sections: the next run comes first. */}
+            {!open && brief}
 
-            <div className="today-cols">
-              <div className="today-tasks">
-                <WeekOutcomes monday={weekStart(today)} />
-
-                <section aria-labelledby="top3">
-                  <h2 id="top3">{light.light ? "Top task" : "Top 3"}</h2>
-                  {light.light && (
-                    <p className="meta">
-                      {light.light === "rest"
-                        ? "Rest day: one task at most."
-                        : "Light day: two drained nights, so one task is enough."}
-                    </p>
-                  )}
-                  {top.rows.length === 0 && !top.loading ? (
-                    <p className="empty">
-                      Tasks due or planned for today show up here; capture one with a date.
-                    </p>
-                  ) : (
-                    <ul className="task-rows">
-                      {light.top.map((task) => (
-                        <TaskLine
-                          key={task.id}
-                          task={task}
-                          today={today}
-                          stuck={stuck.has(task.id)}
-                          asked={asked}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                  <AddForToday today={today} />
-                </section>
-
-                {moreDue.length > 0 && (
-                  <section aria-labelledby="due">
-                    <h2 id="due">Also due</h2>
-                    <ul className="task-rows">
-                      {moreDue.map((task) => (
-                        <TaskLine
-                          key={task.id}
-                          task={task}
-                          today={today}
-                          stuck={stuck.has(task.id)}
-                          asked={asked}
-                        />
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
-                {!openToday && <Missed today={today} nowMs={minuteNow} blocks={blocks.rows} />}
+            {open ? (
+              <div className="today-cols today-open">
+                <div className="today-tasks">
+                  <NextRun focus={focus} dayStart={dayStart} />
+                  <WeekOutcomes monday={weekStart(today)} />
+                  <UpNext nowMs={minuteNow} today={today} idle={idle}>
+                    <AddForToday today={today} />
+                  </UpNext>
+                </div>
+                <div className="today-side">
+                  <SetTimes blocks={blocks.rows} nowMs={minuteNow} prayer={prayerLineEl} />
+                  <Bars nowMs={minuteNow} today={today} dayStart={dayStart} />
+                  <DoneToday today={today} dayStart={dayStart} />
+                </div>
+                <div className="today-brief">{brief}</div>
               </div>
+            ) : (
+              sections.length > 0 && (
+                <div className="today-cols">
+                  <div className="today-tasks">
+                    <WeekOutcomes monday={weekStart(today)} />
 
-              <section className="today-plan" aria-labelledby="plan">
-                <h2 id="plan">Today&apos;s plan</h2>
-                <Timeline
-                  blocks={blocks.rows}
-                  nowMs={minuteNow}
-                  date={today}
-                  blockTasks={board.blockTasks}
-                  onDone={board.onDone}
-                  edit={board.edit}
-                />
-              </section>
-            </div>
+                    <section aria-labelledby="top3">
+                      <h2 id="top3">{light.light ? "Top task" : "Top 3"}</h2>
+                      {light.light && (
+                        <p className="meta">
+                          {light.light === "rest"
+                            ? "Rest day: one task at most."
+                            : "Light day: two drained nights, so one task is enough."}
+                        </p>
+                      )}
+                      {top.rows.length === 0 && !top.loading ? (
+                        <p className="empty">
+                          Tasks due or planned for today show up here; capture one with a date.
+                        </p>
+                      ) : (
+                        <ul className="task-rows">
+                          {light.top.map((task) => (
+                            <TaskLine
+                              key={task.id}
+                              task={task}
+                              today={today}
+                              stuck={stuck.has(task.id)}
+                              asked={asked}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                      <AddForToday today={today} />
+                    </section>
+
+                    {moreDue.length > 0 && (
+                      <section aria-labelledby="due">
+                        <h2 id="due">Also due</h2>
+                        <ul className="task-rows">
+                          {moreDue.map((task) => (
+                            <TaskLine
+                              key={task.id}
+                              task={task}
+                              today={today}
+                              stuck={stuck.has(task.id)}
+                              asked={asked}
+                            />
+                          ))}
+                        </ul>
+                      </section>
+                    )}
+
+                    <Missed today={today} nowMs={minuteNow} blocks={blocks.rows} />
+                  </div>
+
+                  <section className="today-plan" aria-labelledby="plan">
+                    <h2 id="plan">Today&apos;s plan</h2>
+                    <Timeline
+                      blocks={blocks.rows}
+                      nowMs={minuteNow}
+                      date={today}
+                      blockTasks={board.blockTasks}
+                      onDone={board.onDone}
+                      edit={board.edit}
+                    />
+                  </section>
+                </div>
+              )
+            )}
           </section>
 
           <div className="panel-row">
