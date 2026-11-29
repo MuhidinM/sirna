@@ -97,7 +97,7 @@ where
             crate::session::fullscreen(),
         );
         if delivery != Delivery::Toast {
-            log::info!("important notice by pop-up ({delivery:?}): {title}");
+            log::info!("important notice by pop-up ({delivery:?})");
             crate::popup::queue(
                 app,
                 crate::popup::Notice {
@@ -105,7 +105,7 @@ where
                     body: body.to_string(),
                     buttons,
                     on_action,
-                    since: crate::clock::now_ms(),
+                    held_since: (delivery == Delivery::Hold).then(crate::clock::now_ms),
                 },
             );
             return Ok(());
