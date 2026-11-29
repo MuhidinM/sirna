@@ -58,6 +58,11 @@ export type Parsed =
       forwardKind?: ForwardKind;
       /** The company or contact a shot is for, lowercase. */
       lead?: string;
+      /**
+       * `kifiya interview tue 10am` (T-104): the company, as shown. The task
+       * becomes "Interview: Kifiya" with three prep tasks (features/career).
+       */
+      interview?: string;
     }
   | MoneyItem
   /**

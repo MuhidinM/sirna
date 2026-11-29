@@ -10,6 +10,8 @@ export type ForwardKind = "apply" | "reach" | "follow" | "prep" | "learn";
 /** The Forward areas the seed made (migration 0036): where tagged work goes by default. */
 const FORWARD_IDS = new Set(["jobhunt", "coding"]);
 
+import { interviewTitle, readInterview } from "../career/interview";
+
 /** Shots: outward actions that can lead to a job (plan v3, "Shots, explained"). */
 export const SHOT_KINDS: readonly ForwardKind[] = ["apply", "reach", "follow"];
 
@@ -144,8 +146,25 @@ export function tagTask<
     areaKnown?: boolean;
     forwardKind?: ForwardKind;
     lead?: string;
+    dueDate?: string;
+    interview?: string;
   },
 >(task: T, areas: readonly { id: string; name: string }[] = []): T {
+  // `kifiya interview tue 10am` (T-104): an interview needs its day.
+  const met = task.dueDate ? readInterview(task.title) : null;
+  if (met) {
+    const interview: T = {
+      ...task,
+      title: interviewTitle(met.company),
+      interview: met.company,
+      lead: met.lead,
+    };
+    if (!task.area && areas.some((area) => area.id === "jobhunt")) {
+      interview.area = "jobhunt";
+      interview.areaKnown = true;
+    }
+    return interview;
+  }
   const tag = forwardTag(task.title, task.area === "jobhunt");
   if (!tag) return task;
   if (

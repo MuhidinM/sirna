@@ -29,6 +29,7 @@ import {
 } from "./parse";
 import { weekdayName } from "./when";
 import { markOps } from "../features/plan/daymark";
+import { interviewOps } from "../features/career/interview";
 import { type Guess, guessEstimate, guessValues, type PastTask } from "../features/tasks/estimate";
 
 /**
@@ -385,6 +386,18 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
   const { nowMs, newId, idea, savingGoal } = context;
   switch (parsed.kind) {
     case "task":
+      // `kifiya interview tue 10am`: the interview and its prep (T-104).
+      if (parsed.interview && parsed.dueDate)
+        return interviewOps({
+          company: parsed.interview,
+          lead: parsed.lead ?? parsed.interview.toLowerCase(),
+          date: parsed.dueDate,
+          ...(parsed.dueAt !== undefined ? { dueAt: parsed.dueAt } : {}),
+          area: parsed.area ?? null,
+          nowMs,
+          today: logicalDate(nowMs),
+          newId,
+        });
       return [
         {
           op: "insert",
@@ -709,6 +722,7 @@ export function echo(
         parsed.estimateMin && parsed.dueAt === undefined
           ? ` · ${formatEstimate(parsed.estimateMin)}`
           : "";
+      if (parsed.interview) return `Interview${when}${area} · + 3 prep tasks`;
       const repeat = parsed.repeat ? ` · ${ruleText(parsed.repeat)}` : "";
       return `Task${when}${repeat}${size}${area}`;
     }

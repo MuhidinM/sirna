@@ -590,3 +590,25 @@
 .pr-kit-body {
   padding: var(--space-4) var(--space-5) var(--space-5);
 }
+
+/* The drill and the story bank (T-104). */
+.drill-card {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.drill-q {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.drill-a {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stories form,
+.drill form {
+  display: grid;
+  gap: var(--space-3);
+}

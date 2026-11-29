@@ -36,6 +36,8 @@ import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
 import { FinishBy } from "./FinishBy";
 import { ForwardAsks, ForwardBars } from "./Forward";
+import { CareerAsks, DrillDue } from "./Career";
+import { isDrillTask } from "../features/career/drill";
 import { Missed } from "./Missed";
 import { OpenDaysCard } from "./OpenDays";
 import { useOpenSince } from "./useOpenSince";
@@ -220,6 +222,7 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
         {open && <Estimate task={task} />}
         {open && rest && " · "}
         {rest}
+        {open && isDrillTask(task.title) && <DrillDue today={today} />}
         {big && !splitting && (
           <Button className="split-button" onClick={() => setSplitting(true)}>
             Split
@@ -413,6 +416,7 @@ export function Today({
             )}
             <CheckoutCard dayStart={dayStart} />
             <ForwardAsks today={today} dayStart={dayStart} nowMs={nowMs} />
+            <CareerAsks today={today} nowMs={minuteNow} />
 
             {/* Away mode pauses the brief (plan §3.11), as the banner says. */}
             {!backOn && !top.loading && !blocks.loading && (
