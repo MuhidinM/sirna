@@ -264,6 +264,8 @@ export async function install(): Promise<void> {
     widget_apply: (a) => windowEvent("widget_apply", "widget.html", a),
     title_bar: () => null,
     capture_ready: () => null,
+    popup_get: () => null,
+    popup_act: (a) => windowEvent("popup_act", "popup.html", a),
     capture_rows: () => null,
     brief_ready: () => null,
 
