@@ -20,6 +20,7 @@ export type WritableTable =
   | "money_templates"
   | "money_categories"
   | "money_learned"
+  | "capture_aliases"
   | "money_accounts"
   | "money_regulars"
   | "money_loans"

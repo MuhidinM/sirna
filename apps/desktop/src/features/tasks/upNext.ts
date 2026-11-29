@@ -15,6 +15,8 @@ export type UpNextRow = {
   tier: number;
   due_date: string | null;
   estimate_min: number | null;
+  estimate_source: string | null;
+  estimate_basis: string | null;
 };
 
 /** The parameters of up_next.sql: logical date, its start, now, how many. */

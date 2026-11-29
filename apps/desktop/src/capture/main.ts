@@ -15,6 +15,8 @@ import { commitCapture, query, replaceCapture, undoCapture } from "../kernel/db"
 import { ulid } from "../kernel/ulid";
 import { find, FIND_SQL, type Found, type FoundRow } from "../features/notes/cheat";
 import { readings } from "./alternatives";
+import { type Alias, aliasAreas, ALIASES_SQL } from "./aliases";
+import { PAST_EFFORT_SQL, type PastTask } from "../features/tasks/estimate";
 import {
   actionable,
   type BlockRow,
@@ -141,6 +143,10 @@ let forceAi = false;
 /** The AI's rows for a line already saved as a note, while they show. */
 let review: { rawId: number; text: string; state: RowsState; context: SmartContext } | undefined;
 let aiProvider: LlmProvider | undefined;
+/** Your words for areas (T-091): trusted ones read by the rules, the top ones told to the AI. */
+let aliases: Alias[] = [];
+/** Done tasks and their real minutes, for a new task's time guess (T-091). */
+let past: PastTask[] = [];
 
 const close = () => invoke("close_window");
 
@@ -193,6 +199,18 @@ function loadContext() {
         dueAt: due_at,
         remindAt: remind_at,
       }));
+    })
+    .catch(() => undefined);
+
+  void query<Alias & Record<string, string | number>>(ALIASES_SQL)
+    .then((rows) => {
+      aliases = rows;
+    })
+    .catch(() => undefined);
+
+  void query<PastTask & Record<string, string | number | null>>(PAST_EFFORT_SQL)
+    .then((rows) => {
+      past = rows;
     })
     .catch(() => undefined);
 
@@ -274,7 +292,14 @@ function readLine(text: string, nowMs: number): Parsed {
     goals: goalNames,
     blocks: todayBlocks,
     ...moneyContext,
+    areas: areasWithWords(),
   });
+}
+
+/** Your areas, then the phrases you taught for them: `the client` reads as Job B (T-091). */
+function areasWithWords(): NonNullable<ParseOptions["areas"]> {
+  const areas = moneyContext.areas ?? [];
+  return [...areas, ...aliasAreas(aliases, areas)];
 }
 
 function refresh() {
@@ -431,6 +456,8 @@ form.addEventListener("submit", (event) => {
         nowMs,
         newId: () => ulid(),
         goalOf: goalFinder(context),
+        past,
+        ...(moneyContext.areas ? { areas: moneyContext.areas } : {}),
         unclaimed: context.unclaimed,
         unset: context.unset,
         ...(context.transferGoal ? { transferGoal: context.transferGoal } : {}),
@@ -572,13 +599,15 @@ function readSmart(rawText: string, parsed: Parsed, nowMs: number) {
     areas: moneyContext.areas ?? [],
     open: openItems,
     parse: { clockStyle, goals: goalNames, blocks: todayBlocks, ...moneyContext },
+    past,
+    aliases,
   };
   void commitCapture(rawText, toOps(note, { nowMs, newId: () => ulid() }), PARSER_ID).then(
     async (rawId) => {
       // Saved: from here on a failure keeps the note, never asks to save again.
       try {
         output.textContent = "Reading…";
-        const facts = commandFacts(rawText, nowMs, context.areas, openItems);
+        const facts = commandFacts(rawText, nowMs, context.areas, openItems, aliases);
         aiProvider ??= gemini();
         const result = await withTimeout(runTask(COMMAND, facts, aiProvider));
         const items: CommandItem[] = result.ok

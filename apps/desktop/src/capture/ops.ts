@@ -29,6 +29,7 @@ import {
 } from "./parse";
 import { weekdayName } from "./when";
 import { markOps } from "../features/plan/daymark";
+import { type Guess, guessEstimate, guessValues, type PastTask } from "../features/tasks/estimate";
 
 /**
  * A goal as the capture box knows it. A take-out needs what the goal holds
@@ -67,6 +68,26 @@ export interface OpsContext {
    * goals) charged, and any part no goal had. See transferGoal.
    */
   transferGoal?: (saving: { account: string; minor: number }) => TransferPart[];
+  /** Done tasks and their real minutes, so a new task's time guess can come from your past (T-091). */
+  past?: readonly PastTask[];
+  /** Area names, for the guess's "like your past Job A tasks". */
+  areas?: readonly { id: string; name: string }[];
+}
+
+/** A new task's time guess: typed, your past, the AI's size, or the default (T-091). */
+export function taskGuess(
+  parsed: Extract<Parsed, { kind: "task" }>,
+  context: Pick<OpsContext, "past" | "areas">,
+): Guess {
+  const ai = parsed.estimateBy === "ai";
+  return guessEstimate({
+    title: parsed.title,
+    areaId: parsed.area,
+    areaName: context.areas?.find((area) => area.id === parsed.area)?.name,
+    typedMin: ai ? undefined : parsed.estimateMin,
+    aiMin: ai ? parsed.estimateMin : undefined,
+    past: context.past,
+  });
 }
 
 /**
@@ -384,7 +405,7 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
             due_date: parsed.dueDate ?? null,
             due_at: parsed.dueAt ?? null,
             remind_at: parsed.dueAt ?? null,
-            estimate_min: parsed.estimateMin ?? null,
+            ...guessValues(taskGuess(parsed, context)),
             area_id: parsed.area ?? null,
             waiting_on: parsed.waitingOn ?? null,
             follow_up_date: parsed.waitingOn ? (parsed.dueDate ?? null) : null,

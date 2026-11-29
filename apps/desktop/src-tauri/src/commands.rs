@@ -34,9 +34,9 @@ fn tables_of(ops: &[Op]) -> Vec<String> {
 
 /// A capture may only add tasks, notes and money, tick or skip a block
 /// (`gym done`, plan §3.5: its status and nothing else), move a task's day
-/// (smart capture, ADR-0014), set the prayer city (`I'm in Adama`, T-092)
-/// and mark a day off or light (`off tue`, T-094).
-/// Anything else (deletes, other settings) goes
+/// (smart capture, ADR-0014), set the prayer city (`I'm in Adama`, T-092),
+/// mark a day off or light (`off tue`, T-094) and learn or forget a phrase
+/// for an area (T-091). Anything else (other deletes, other settings) goes
 /// through db_tx, which the capture window can't call.
 pub fn capture_ops_allowed(ops: &[Op]) -> bool {
     ops.iter().all(|op| match op {
@@ -65,6 +65,11 @@ pub fn capture_ops_allowed(ops: &[Op]) -> bool {
                     _ => false,
                 })
         }
+        // Your words for an area (T-091), learned with the capture that taught them.
+        Op::Upsert { table, values, .. } if table == "capture_aliases" => {
+            alias_values_allowed(values)
+        }
+        Op::Delete { table, .. } => table == "capture_aliases",
         // `I'm in Adama` (T-092): only the prayer city, only a known one.
         Op::Upsert { table, id, values } => {
             table == "core_settings"
@@ -107,14 +112,33 @@ fn is_iso_date(text: &str) -> bool {
 }
 
 /// What a capture's undo or fix can change, for `data-changed`.
-pub const CAPTURE_TABLES: [&str; 6] = [
+pub const CAPTURE_TABLES: [&str; 7] = [
     "core_raw_items",
     "core_settings",
     "task_items",
     "note_items",
     "money_txns",
     "day_blocks",
+    "capture_aliases",
 ];
+
+/// A learned phrase as the capture box writes it: an area, a hit count, who taught it.
+fn alias_values_allowed(values: &Map<String, Value>) -> bool {
+    values.len() == 4
+        && values.get("kind").and_then(Value::as_str) == Some("area")
+        && values
+            .get("target_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty())
+        && values
+            .get("hits")
+            .and_then(Value::as_i64)
+            .is_some_and(|hits| hits >= 0)
+        && matches!(
+            values.get("origin").and_then(Value::as_str),
+            Some("user" | "ai")
+        )
+}
 
 /// Stores the raw line and its records inside an open transaction.
 fn store_capture(
@@ -545,6 +569,31 @@ mod tests {
         assert!(capture_ops_allowed(&[block("status", "skipped")]));
         assert!(!capture_ops_allowed(&[block("status", "planned")]));
         assert!(!capture_ops_allowed(&[block("title", "x")]));
+    }
+
+    #[test]
+    fn captures_may_learn_and_forget_a_phrase_for_an_area() {
+        let alias = |kind: &str, hits: i64, origin: &str| {
+            let mut values = Map::new();
+            values.insert("kind".into(), kind.into());
+            values.insert("target_id".into(), "jobb".into());
+            values.insert("hits".into(), hits.into());
+            values.insert("origin".into(), origin.into());
+            Op::Upsert {
+                table: "capture_aliases".into(),
+                id: "the client".into(),
+                values,
+            }
+        };
+        assert!(capture_ops_allowed(&[alias("area", 1, "user")]));
+        assert!(capture_ops_allowed(&[alias("area", 2, "ai")]));
+        assert!(!capture_ops_allowed(&[alias("place", 1, "user")]));
+        assert!(!capture_ops_allowed(&[alias("area", -1, "user")]));
+        assert!(!capture_ops_allowed(&[alias("area", 1, "admin")]));
+        assert!(capture_ops_allowed(&[Op::Delete {
+            table: "capture_aliases".into(),
+            id: "the client".into()
+        }]));
     }
 
     fn city(id: &str, json: &str) -> Op {
@@ -1347,6 +1396,8 @@ pub struct RunTask {
     pub area_id: Option<String>,
     pub area: Option<String>,
     pub estimate_min: Option<i64>,
+    pub estimate_source: Option<String>,
+    pub estimate_basis: Option<String>,
 }
 
 /// What the run sheet proposes (T-087): Up next in order (the sheet ticks
@@ -1376,6 +1427,8 @@ pub fn run_info_at(conn: &rusqlite::Connection, now: i64) -> rusqlite::Result<Ru
             area_id: task.area_id,
             area,
             estimate_min: task.estimate_min,
+            estimate_source: task.estimate_source,
+            estimate_basis: task.estimate_basis,
         });
     }
     Ok(RunInfo {

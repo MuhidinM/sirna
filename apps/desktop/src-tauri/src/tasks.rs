@@ -73,6 +73,9 @@ pub struct NextTask {
     pub title: String,
     pub area_id: Option<String>,
     pub estimate_min: Option<i64>,
+    /// Where the time guess came from (typed, history, ai, default), and its words.
+    pub estimate_source: Option<String>,
+    pub estimate_basis: Option<String>,
 }
 
 /// The first `limit` tasks in the Up next order, as Today shows them (the
@@ -86,6 +89,8 @@ pub fn up_next(conn: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<V
             title: row.get(1)?,
             area_id: row.get(2)?,
             estimate_min: row.get(5)?,
+            estimate_source: row.get(6)?,
+            estimate_basis: row.get(7)?,
         })
     })?;
     rows.collect()

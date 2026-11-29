@@ -60,6 +60,7 @@ export const TABLES: readonly TableSpec[] = [
       "planned_window",
       "planned_by",
       "estimate_source",
+      "estimate_basis",
       "left_min",
       "left_at",
       "finish_by",
@@ -161,6 +162,7 @@ export const TABLES: readonly TableSpec[] = [
     "currency",
   ]),
   spec_("money_learned", ["category_id"]),
+  spec_("capture_aliases", ["kind", "target_id", "hits", "origin"], { id: "phrase" }),
   spec_("money_categories", ["name", "kind", "cap_minor", "cap_since"]),
   spec_("money_templates", ["label", "amount_minor", "category_id", "uses"]),
   spec_("area_items", [

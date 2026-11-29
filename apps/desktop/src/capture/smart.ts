@@ -9,8 +9,10 @@ import { type Op } from "../kernel/db";
 import { localDate, logicalDate } from "../kernel/dates";
 import { formatEstimate } from "../features/plan/now";
 import { maskAmounts, unmask } from "../features/ai/mask";
+import { type PastTask } from "../features/tasks/estimate";
 import { type CommandFacts, type CommandItem, SIZE_MIN } from "../features/ai/touchpoints";
-import { dayLabel, echo, toOps } from "./ops";
+import { type Alias, knownPhrases, learnOps } from "./aliases";
+import { dayLabel, echo, taskGuess, toOps } from "./ops";
 import { type ParseOptions, type Parsed, parseCapture } from "./parse";
 import { localToEpoch, readWhen, weekdayName, type When } from "./when";
 
@@ -107,10 +109,13 @@ export function commandFacts(
   nowMs: number,
   areas: { id: string; name: string }[],
   open: OpenItem[],
+  aliases: readonly Alias[] = [],
 ): CommandFacts {
   const masked = maskAmounts(text.trim());
   const today = logicalDate(nowMs);
+  const known = knownPhrases(aliases, areas);
   return {
+    ...(known.length ? { known } : {}),
     text: masked.text,
     amounts: masked.amounts,
     today,
@@ -146,6 +151,10 @@ export interface SmartContext {
   open: OpenItem[];
   /** What the rules know (categories, accounts…), for a money span. */
   parse?: Omit<ParseOptions, "nowMs">;
+  /** Done tasks and their real minutes, for a new task's time guess (T-091). */
+  past?: readonly PastTask[];
+  /** The phrases learned so far, so accepting can add to them (T-091). */
+  aliases?: readonly Alias[];
 }
 
 /** What has to happen outside the ops, after the capture is saved. */
@@ -214,7 +223,10 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
   const { nowMs, newId } = context;
   const read = when(dateText, item, nowMs);
   const task: Extract<Parsed, { kind: "task" }> = { kind: "task", title: item.title };
-  if (item.size) task.estimateMin = SIZE_MIN[item.size];
+  if (item.size) {
+    task.estimateMin = SIZE_MIN[item.size];
+    task.estimateBy = "ai";
+  }
   if (read.date) task.dueDate = read.date;
   if (read.date && read.minutes !== undefined) task.dueAt = localToEpoch(read.date, read.minutes);
   if (read.window) task.plannedWindow = read.window;
@@ -222,7 +234,9 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
     task.area = item.area;
     task.areaKnown = true;
   }
-  const ops = toOps(task, { nowMs, newId });
+  const known = { ...(context.past ? { past: context.past } : {}), areas: context.areas };
+  const ops = toOps(task, { nowMs, newId, ...known });
+  const guess = taskGuess(task, known);
   const parent = ops[0];
   if (parent && parent.op === "insert") {
     for (const [index, step] of (item.steps ?? []).entries())
@@ -246,7 +260,7 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
       item.title,
       task.dueDate ? dayLabel(task.dueDate, nowMs) : undefined,
       areaName(item.area, context.areas),
-      task.estimateMin ? formatEstimate(task.estimateMin) : undefined,
+      guess.source !== "default" ? formatEstimate(guess.minutes) : undefined,
       steps,
     ),
     ops,
@@ -349,6 +363,8 @@ export function proposal(item: CommandItem, context: SmartContext): Proposal | n
 export interface Row {
   item: CommandItem;
   on: boolean;
+  /** The area the AI gave the row, so a Tab away from it can be learned (T-091). */
+  aiArea?: string;
 }
 
 export interface RowsState {
@@ -422,7 +438,7 @@ export function rowsFor(items: CommandItem[], context: SmartContext): Row[] {
   return items
     .filter((item) => proposal(item, context) !== null)
     .slice(0, 6)
-    .map((item) => ({ item, on: true }));
+    .map((item) => (item.area ? { item, on: true, aiArea: item.area } : { item, on: true }));
 }
 
 /** What accepting the rows that are on writes, and what runs after. */
@@ -441,5 +457,7 @@ export function accepted(
     ops.push(...made.ops);
     if (made.effect) effects.push(made.effect);
   }
+  // Your words, learned with the capture: Ctrl+Z undoes them with it.
+  if (count) ops.push(...learnOps(rows, context.aliases ?? []));
   return { ops, effects, count };
 }

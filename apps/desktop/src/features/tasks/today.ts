@@ -78,8 +78,9 @@ const clock = new Intl.DateTimeFormat("en-GB", {
 export function taskMeta(
   task: { estimate_min: number | null; due_date: string | null; due_at: number | null },
   today: string,
+  { estimate: withEstimate = true }: { estimate?: boolean } = {},
 ): string {
-  const estimate = task.estimate_min ? formatEstimate(task.estimate_min) : "";
+  const estimate = withEstimate && task.estimate_min ? formatEstimate(task.estimate_min) : "";
   const overdue = task.due_date !== null && task.due_date < today;
   const when = overdue
     ? task.due_at !== null

@@ -48,6 +48,9 @@ export interface RunTask {
   area_id: string | null;
   area: string | null;
   estimate_min: number | null;
+  /** Where the time guess came from (T-091); absent from older callers. */
+  estimate_source?: string | null;
+  estimate_basis?: string | null;
 }
 
 /** What run_info returns: Up next in order and the default run's length. */

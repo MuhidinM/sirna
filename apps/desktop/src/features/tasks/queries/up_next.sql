@@ -12,8 +12,8 @@
 -- Ties take turns by area, so each job gets a turn before any job gets a
 -- second (areas of kind 'work' are jobs and go first in a turn); then the
 -- area's planning rank; then oldest first.
--- Rust reads the columns by position: keep id, title, area_id first and
--- estimate_min sixth.
+-- Rust reads the columns by position: keep id, title, area_id first,
+-- estimate_min sixth and the guess's source and basis seventh and eighth.
 -- ?1 = logical date (YYYY-MM-DD), ?2 = start of that logical day (UTC epoch ms),
 -- ?3 = now (UTC epoch ms), ?4 = how many.
 -- Shared by the tray (Rust, include_str!) and Today (TypeScript, ?raw).
@@ -26,7 +26,8 @@ WITH hand AS (
   GROUP BY r.task_id
 ),
 candidates AS (
-  SELECT t.id, t.title, t.area_id, t.estimate_min, t.created_at, t.due_at, t.planned_date,
+  SELECT t.id, t.title, t.area_id, t.estimate_min, t.estimate_source, t.estimate_basis,
+         t.created_at, t.due_at, t.planned_date,
          CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS deadline,
          a.kind AS area_kind, a.priority_rank AS area_rank,
          hand.run_at, hand.lane, top.position AS pin
@@ -68,7 +69,8 @@ turns AS (
            ORDER BY k.created_at, k.id) AS turn
   FROM keyed AS k
 )
-SELECT id, title, area_id, tier, deadline AS due_date, estimate_min
+SELECT id, title, area_id, tier, deadline AS due_date, estimate_min,
+       estimate_source, estimate_basis
 FROM turns
 ORDER BY tier, k1, k2, k3, turn,
          CASE WHEN area_kind = 'work' THEN 0 ELSE 1 END,

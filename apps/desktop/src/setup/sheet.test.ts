@@ -213,8 +213,16 @@ describe("a run from Up next (T-087)", () => {
   });
 
   it("shows each row's area and time guess", () => {
-    expect(rowMeta(task("a", 45))).toBe("Job A · ~45 min");
-    expect(rowMeta(task("a", null, null))).toBe("~30 min?");
+    expect(rowMeta(task("a", 45))).toBe("Job A · ~45 min · your typing");
+    expect(rowMeta(task("a", null, null))).toBe("~30 min · default");
+    expect(
+      rowMeta({
+        ...task("a", 40),
+        estimate_source: "history",
+        estimate_basis: 'like your past "fix bug" tasks',
+      }),
+    ).toBe('Job A · ~40 min · like your past "fix bug" tasks');
+    expect(rowMeta({ ...task("a", 60), estimate_source: "ai" })).toBe("Job A · ~1 h · AI guess");
   });
 
   it("moves between rows with Up and Down", () => {

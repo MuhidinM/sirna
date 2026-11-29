@@ -104,8 +104,24 @@ describe("editing a task", () => {
       due_at: 1794641400000 + 6 * 86_400_000,
       remind_at: 1794641400000 + 6 * 86_400_000,
       estimate_min: 240,
+      estimate_source: "typed",
       area_id: "coding",
     });
+  });
+
+  it("an estimate you change is yours; one left alone keeps its source", () => {
+    const db = seeded();
+    db.exec(
+      "UPDATE task_items SET estimate_min = 45, estimate_source = 'ai', estimate_basis = NULL WHERE id = 'a'",
+    );
+    const [row] = list(db, "open").filter((task) => task.id === "a");
+    if (!row) throw new Error("no task");
+    expect(row).toMatchObject({ estimate_source: "ai" });
+    expect(taskEditOps(row, { ...taskDraftOf(row), title: "x" }, NOW)[0]).not.toHaveProperty(
+      "values.estimate_source",
+    );
+    const cleared = taskEditOps(row, { ...taskDraftOf(row), estimateHours: "" }, NOW)[0];
+    expect(cleared).toMatchObject({ values: { estimate_min: null, estimate_source: null } });
   });
 
   it("keeps waiting fields only while waiting", () => {
