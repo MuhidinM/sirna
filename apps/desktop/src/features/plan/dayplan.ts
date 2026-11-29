@@ -518,7 +518,8 @@ export const STALE_BLOCKS_SQL = `SELECT id, start_at, end_at, task_id, title, ki
 /**
  * What a replan of `date` starts from: the planner's input (today from now on)
  * and the untouched blocks it replaces. On today, a block already over stays
- * as it was (the planner can't place it again in time gone) and counts as kept.
+ * as it was (the planner can't place it again in time gone) and counts as kept;
+ * on an open day, so does one already started.
  */
 async function replanInput(
   query: Query,
@@ -531,22 +532,24 @@ async function replanInput(
     return { input: loaded, stale: untouched };
   const dayStartMs = localToEpoch(date, 0);
   const minuteOf = (epochMs: number) => Math.round((epochMs - dayStartMs) / 60000);
-  const past = untouched
-    .filter((block) => block.end_at <= nowMs)
-    .map((block) => {
-      const kept = keptOf(block, minuteOf);
-      const task = loaded.tasks.find((t) => t.id === block.task_id);
-      // A task's own block holds it for the day, unless its time moved since;
-      // a focus block's task may still get time in a later slot.
-      const holds =
-        task !== undefined &&
-        block.title === task.title &&
-        (task.atMin === null || task.atMin === undefined || task.atMin === kept.startMin);
-      return holds ? kept : { ...kept, taskId: null };
-    });
+  // On an open day a block already started stays too: the switch keeps
+  // today's started blocks (ADR 0013), so a heal mustn't drop them after it.
+  const over = (block: KeptRow) =>
+    block.end_at <= nowMs || (loaded.open === true && block.start_at <= nowMs);
+  const past = untouched.filter(over).map((block) => {
+    const kept = keptOf(block, minuteOf);
+    const task = loaded.tasks.find((t) => t.id === block.task_id);
+    // A task's own block holds it for the day, unless its time moved since;
+    // a focus block's task may still get time in a later slot.
+    const holds =
+      task !== undefined &&
+      block.title === task.title &&
+      (task.atMin === null || task.atMin === undefined || task.atMin === kept.startMin);
+    return holds ? kept : { ...kept, taskId: null };
+  });
   return {
     input: { ...loaded, kept: [...loaded.kept, ...past] },
-    stale: untouched.filter((block) => block.end_at > nowMs),
+    stale: untouched.filter((block) => !over(block)),
   };
 }
 

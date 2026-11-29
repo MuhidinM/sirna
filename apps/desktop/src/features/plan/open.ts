@@ -229,7 +229,20 @@ export const OPEN_CONTEXT = "plan:open";
 export async function switchToOpen(deps: OpenDeps, nowMs: number): Promise<Op[] | null> {
   if ((await loadOpenSince(deps.query)) !== null) return null;
   const { ops, undo } = openOps(await loadOpenRows(deps.query, nowMs));
-  await deps.transact("user", ops, OPEN_CONTEXT);
+  const forward = (op: Op) => op.table === "area_items";
+  try {
+    await deps.transact("user", ops, OPEN_CONTEXT);
+  } catch (error) {
+    // The column exists but the write was refused (#199 left `forward` off
+    // tx.rs's allowlist): switch anyway, nothing put forward.
+    if (!ops.some(forward)) throw error;
+    await deps.transact(
+      "user",
+      ops.filter((op) => !forward(op)),
+      OPEN_CONTEXT,
+    );
+    return undo.filter((op) => !forward(op));
+  }
   return undo;
 }
 

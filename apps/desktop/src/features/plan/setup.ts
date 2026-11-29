@@ -230,8 +230,10 @@ export function openSetupOps(
       ops.push({ op: "upsert", table: "area_items", id: job.areaId, values });
       continue;
     }
+    // An upsert, not an insert: when the save went through but what follows
+    // it failed, pressing Start again (with the ids read before) still works.
     ops.push({
-      op: "insert",
+      op: "upsert",
       table: "area_items",
       id: job.areaId,
       values: {

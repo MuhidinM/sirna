@@ -229,6 +229,31 @@ describe("the switch to open days (T-098)", () => {
     expect(contexts).toEqual([OPEN_CONTEXT, `${OPEN_CONTEXT}:undo`]);
   });
 
+  it("keeps today's started slot through the heal after it, and undo restores all", async () => {
+    const { db, query, transact, deps } = harness();
+    seedDays(db);
+    db.prepare(
+      "INSERT INTO task_items (id, title, area_id, estimate_min, created_at, updated_at) VALUES ('fix', 'Fix login', 'coding', 60, 0, 0)",
+    ).run();
+    // A focus slot holding a task, started at 09:30, still on at 10:00.
+    db.prepare(
+      "UPDATE day_blocks SET task_id = 'fix', title = 'Coding: Fix login' WHERE id = 'started'",
+    ).run();
+    const before = snapshot(db);
+    const write = (ops: Op[]) => transact("system", ops, "day-plan");
+    let n = 0;
+    const newId = () => `h${++n}`;
+    const undo = (await switchToOpen(deps, NOW)) ?? [];
+    // Today's card plans the day again right after the switch.
+    await ensureDayPlan(query, write, NOW, newId);
+    const started = db.prepare("SELECT deleted_at FROM day_blocks WHERE id = 'started'").get() as {
+      deleted_at: number | null;
+    };
+    expect(started.deleted_at).toBeNull();
+    await undoOpen(deps, undo);
+    expect(snapshot(db)).toEqual(before);
+  });
+
   it("runs once: a second switch does nothing", async () => {
     const { deps, contexts } = harness();
     expect(await switchToOpen(deps, NOW)).not.toBeNull();
@@ -251,6 +276,22 @@ describe("the switch to open days (T-098)", () => {
       id: "jobhunt",
       values: { forward: 0 },
     });
+  });
+
+  it("switches without putting areas forward when that write is refused", async () => {
+    const { db, query, contexts } = harness();
+    db.exec("ALTER TABLE area_items ADD COLUMN forward INTEGER NOT NULL DEFAULT 0");
+    const transact = (actor: "user" | "system", ops: Op[], context: string) => {
+      contexts.push(context);
+      if (ops.some((op) => op.table === "area_items"))
+        return Promise.reject(new Error("column not writable: area_items.forward"));
+      apply(db, actor, ops);
+      return Promise.resolve();
+    };
+    const undo = await switchToOpen({ query, transact }, NOW);
+    expect(undo?.some((op) => op.table === "area_items")).toBe(false);
+    expect(await loadOpenRows(query, NOW + 1)).toMatchObject({ routine: [] });
+    expect(contexts).toEqual([OPEN_CONTEXT, OPEN_CONTEXT]);
   });
 
   it("doesn't bring a block back onto a place a live block has taken since", async () => {
@@ -365,6 +406,42 @@ describe("setup on one screen, saved (T-098)", () => {
       { name: "Acme", report_daily: 1, active: 1 },
       { name: "Job B", report_daily: 1, active: 0 },
     ]);
+  });
+});
+
+describe("setup saved twice with the ids read before the first save", () => {
+  it("doesn't fail on a new job the first save added", () => {
+    const db = openTestDb();
+    const areaIds = (db.prepare("SELECT id FROM area_items").all() as { id: string }[]).map(
+      (row) => row.id,
+    );
+    let n = 0;
+    const ops = () =>
+      openSetupOps(
+        {
+          wake: "06:00",
+          review: "21:00",
+          goodHours: 4,
+          jobs: [{ areaId: "jobc", name: "Job C", reportDaily: false }],
+          city: "addis",
+          pushMode: "strict",
+          activeAreas: DEFAULT_ANSWERS.activeAreas,
+        },
+        (
+          db.prepare("SELECT id FROM routine_blocks WHERE deleted_at IS NULL").all() as {
+            id: string;
+          }[]
+        ).map((row) => row.id),
+        ["joba", "jobb"],
+        areaIds,
+        () => `t${++n}`,
+      );
+    apply(db, "user", ops());
+    // The switch or autostart failed after the save; Start is pressed again.
+    expect(() => apply(db, "user", ops())).not.toThrow();
+    expect(db.prepare("SELECT name, kind, active FROM area_items WHERE id = 'jobc'").all()).toEqual(
+      [{ name: "Job C", kind: "work", active: 1 }],
+    );
   });
 });
 

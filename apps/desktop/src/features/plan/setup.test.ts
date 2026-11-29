@@ -222,7 +222,7 @@ describe("setup on one screen (T-098)", () => {
     });
     expect(ops).toContainEqual(
       expect.objectContaining({
-        op: "insert",
+        op: "upsert",
         id: "job-c",
         values: expect.objectContaining({ name: "Job C", kind: "work", report_daily: 0 }) as object,
       }),
