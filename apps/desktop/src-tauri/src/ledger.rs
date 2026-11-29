@@ -1,7 +1,9 @@
 //! The week ledger (T-095): which day each open task is on. The packer runs
 //! in TypeScript (`features/plan/ledger.ts`); this only stores its result.
 //! `ledger_slots` is derived, so it is replaced whole in one transaction and
-//! never written to `core_activity` or undo.
+//! never written to `core_activity` or undo. `plan_calib` (how long tasks
+//! really take, T-103) is derived the same way: `features/plan/calib.ts`
+//! works it out nightly and `replace_calib` stores it.
 
 use rusqlite::{Connection, params};
 use serde::Deserialize;
@@ -56,6 +58,68 @@ pub fn replace(conn: &mut Connection, slots: &[Slot], now: i64) -> rusqlite::Res
     }
     txn.commit()?;
     Ok(slots.len())
+}
+
+/// One calibration row: an area (empty for none), an estimate source and a
+/// size bucket, with what tasks there really took.
+#[derive(Debug, Deserialize)]
+pub struct CalibRow {
+    #[serde(default)]
+    pub area_id: String,
+    pub source: String,
+    pub bucket: String,
+    pub p50_min: Option<i64>,
+    pub p80_ratio: Option<f64>,
+    pub multiplier: f64,
+    pub n: i64,
+}
+
+const SOURCES: &[&str] = &["typed", "history", "ai", "default"];
+const BUCKETS: &[&str] = &["15", "30", "60", "120", "more", "all"];
+
+/// Deletes every calibration row and writes `rows`, stamped `now`, in one
+/// transaction. A bad row (unknown source or bucket, a multiplier that is not
+/// a positive number) fails the whole write. Returns how many were written.
+pub fn replace_calib(
+    conn: &mut Connection,
+    rows: &[CalibRow],
+    now: i64,
+) -> rusqlite::Result<usize> {
+    for row in rows {
+        if !SOURCES.contains(&row.source.as_str())
+            || !BUCKETS.contains(&row.bucket.as_str())
+            || !(row.multiplier.is_finite() && row.multiplier > 0.0)
+            || row.n < 0
+        {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "bad calibration row: {} {} {}",
+                row.area_id, row.source, row.bucket
+            )));
+        }
+    }
+    let txn = conn.transaction()?;
+    txn.execute("DELETE FROM plan_calib", [])?;
+    {
+        let mut insert = txn.prepare(
+            "INSERT INTO plan_calib
+               (area_id, source, bucket, p50_min, p80_ratio, multiplier, n, computed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        for row in rows {
+            insert.execute(params![
+                row.area_id,
+                row.source,
+                row.bucket,
+                row.p50_min,
+                row.p80_ratio,
+                row.multiplier,
+                row.n,
+                now
+            ])?;
+        }
+    }
+    txn.commit()?;
+    Ok(rows.len())
 }
 
 #[cfg(test)]
@@ -154,5 +218,79 @@ mod tests {
         replace(&mut conn, &[slot("a", "2026-11-28", 60, true)], 100).expect("first");
         replace(&mut conn, &[], 200).expect("clear");
         assert!(rows(&conn).is_empty());
+    }
+
+    fn calib(area: &str, source: &str, bucket: &str, multiplier: f64) -> CalibRow {
+        CalibRow {
+            area_id: area.into(),
+            source: source.into(),
+            bucket: bucket.into(),
+            p50_min: Some(40),
+            p80_ratio: Some(1.6),
+            multiplier,
+            n: 4,
+        }
+    }
+
+    fn calib_rows(conn: &Connection) -> Vec<(String, String, String, f64, i64)> {
+        let mut statement = conn
+            .prepare(
+                "SELECT area_id, source, bucket, multiplier, computed_at FROM plan_calib
+                 ORDER BY area_id, source, bucket",
+            )
+            .expect("prepare");
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows")
+    }
+
+    #[test]
+    fn replaces_the_calibration_without_logging() {
+        let mut conn = conn();
+        replace_calib(&mut conn, &[calib("joba", "typed", "30", 1.3)], 100).expect("first");
+        let written = replace_calib(
+            &mut conn,
+            &[
+                calib("joba", "ai", "all", 1.5),
+                calib("", "default", "60", 1.1),
+            ],
+            200,
+        )
+        .expect("second");
+        assert_eq!(written, 2);
+        assert_eq!(
+            calib_rows(&conn),
+            vec![
+                ("".into(), "default".into(), "60".into(), 1.1, 200),
+                ("joba".into(), "ai".into(), "all".into(), 1.5, 200),
+            ]
+        );
+        let logged: i64 = conn
+            .query_row("SELECT count(*) FROM core_activity", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(logged, 0, "derived rows are never in the undo log");
+    }
+
+    #[test]
+    fn a_bad_calibration_row_leaves_the_old_one() {
+        let mut conn = conn();
+        replace_calib(&mut conn, &[calib("joba", "typed", "30", 1.3)], 100).expect("first");
+        assert!(replace_calib(&mut conn, &[calib("joba", "guess", "30", 1.3)], 200).is_err());
+        assert!(replace_calib(&mut conn, &[calib("joba", "typed", "S", 1.3)], 200).is_err());
+        assert!(replace_calib(&mut conn, &[calib("joba", "typed", "30", 0.0)], 200).is_err());
+        assert_eq!(
+            calib_rows(&conn),
+            vec![("joba".into(), "typed".into(), "30".into(), 1.3, 100)]
+        );
     }
 }

@@ -24,6 +24,7 @@ import {
   dbQuery,
   dbTx,
   type Done,
+  calibReplace,
   ledgerReplace,
   notesUndo,
   setAway,
@@ -172,6 +173,7 @@ export async function install(): Promise<void> {
     set_away: command((a, time) => setAway(store.conn, a, time)),
     clear_away: command((a, time) => clearAway(store.conn, a, time)),
     ledger_replace: command((a, time) => ledgerReplace(store.conn, a, time)),
+    calib_replace: command((a, time) => calibReplace(store.conn, a, time)),
     hotkey_set: (a) =>
       store.write((_state, emit) => {
         const key = String(a.key ?? "").trim();

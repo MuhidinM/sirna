@@ -18,6 +18,7 @@ import {
 import { loadMoneyContext } from "../features/money/parseContext";
 import { ensureDayPlan, replanAround, replanUndoOps } from "../features/plan/dayplan";
 import { replaceLedger, runLedger } from "../features/plan/ledgerRun";
+import { replaceCalib, runCalib } from "../features/plan/calib";
 import { dayOff, type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
 import { shiftDate } from "../features/plan/carry";
 import {
@@ -125,10 +126,12 @@ export function Review({ onClose }: { onClose: () => void }) {
     // A finished review also ticks tonight's Night review block, in one write.
     const blocks = await query<BlockRow & Row>(TODAY_BLOCKS_SQL, [today]);
     await transact("user", finishOps(today, { ...values, status }, blocks), "review");
-    // Tonight's changes re-flow the week ledger (T-095); not shown yet.
-    void runLedger(query, replaceLedger, systemClock.now()).catch((error: unknown) =>
-      console.error("could not pack the week", error),
-    );
+    // Sirna learns tonight's pace (T-103), then tonight's changes re-flow
+    // the week ledger (T-095) with it.
+    void runCalib(query, replaceCalib, systemClock.now())
+      .catch((error: unknown) => console.error("could not learn your pace", error))
+      .then(() => runLedger(query, replaceLedger, systemClock.now()))
+      .catch((error: unknown) => console.error("could not pack the week", error));
     // Something on your mind gets a short reply before the review closes (§7.3).
     // Strict mode sends no free text.
     if (status === "done" && typeof values.mind === "string" && values.mind && !strict)

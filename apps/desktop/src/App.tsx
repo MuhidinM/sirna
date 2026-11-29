@@ -10,6 +10,7 @@ import { systemClock } from "./kernel/clock";
 import { logicalDate } from "./kernel/dates";
 import { applyTheme, LOOK_SQL, THEME_EVENT, themeFromSetting } from "./theme/theme";
 import { SETUP_DONE_KEY } from "./features/plan/setup";
+import { CalibProvider } from "./shell/useCalib";
 import { useCalendarSync } from "./shell/Calendar";
 import { Kits } from "./shell/Kits";
 import { Money } from "./shell/Money";
@@ -241,7 +242,7 @@ export function App() {
             />
           </section>
         )}
-        {page}
+        <CalibProvider>{page}</CalibProvider>
       </div>
     </div>
   );

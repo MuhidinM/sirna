@@ -18,6 +18,7 @@ import { ensureRepeats } from "../features/tasks/repeat";
 import { AWAY_SQL, awayUntil, returnLabel } from "../features/plan/away";
 import { ensureDayPlan, weekStart } from "../features/plan/dayplan";
 import { ensureLedger, replaceLedger } from "../features/plan/ledgerRun";
+import { ensureCalib, replaceCalib } from "../features/plan/calib";
 import { useWeekOutcomes } from "./WeekAhead";
 import {
   DUE_SQL,
@@ -304,6 +305,9 @@ export function Today({
       () => ulid(),
     )
       .catch((error: unknown) => console.error("could not plan the day", error))
+      // Your pace, learned once a day unless the night review did (T-103).
+      .then(() => ensureCalib(query, replaceCalib, nowMs))
+      .catch((error: unknown) => console.error("could not learn your pace", error))
       // The week ledger, once a day after the plan (T-095): not shown yet.
       .then(() => ensureLedger(query, replaceLedger, nowMs))
       .catch((error: unknown) => console.error("could not pack the week", error));

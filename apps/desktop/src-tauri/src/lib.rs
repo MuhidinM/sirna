@@ -164,6 +164,7 @@ pub fn run() {
             commands::lane_start,
             commands::run_info,
             commands::ledger_replace,
+            commands::calib_replace,
             commands::day_call_off,
             commands::day_resume,
             commands::checkout_answer,
