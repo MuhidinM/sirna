@@ -511,10 +511,11 @@ describe("runs with lanes", () => {
     const info = runInfo(c, T0);
     expect(info.minutes).toBe(15);
     expect(info.anchor).toEqual({ label: "Call", at: T0 + minutes(20) });
+    // No Forward run yet today: the job hunt's task leads (T-097).
     expect(info.tasks.map((t) => [t.id, t.area, t.estimate_min])).toEqual([
+      ["c", "Job hunt", null],
       ["a", "Job A", 10],
       ["b", "Job B", null],
-      ["c", "Job hunt", null],
     ]);
     const sheet = setupStart(
       w,

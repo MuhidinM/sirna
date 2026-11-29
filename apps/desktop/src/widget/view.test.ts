@@ -25,6 +25,18 @@ const block = (id: string, from: string, to: string, extra: Partial<BlockRow> = 
 const base = { blocks: [], top: [], focus: null, note: null, nowMs: at("10:00") };
 
 describe("the desktop widget", () => {
+  it("shows this week's Forward bars in one line, and nothing with none set", () => {
+    expect(widgetView(base).bars).toBe("");
+    const view = widgetView({
+      ...base,
+      bars: [
+        { id: "a", kind: "apply", unit: "count", weekly_target: 5, created_at: 0, done: 2 },
+        { id: "l", kind: "learn", unit: "minutes", weekly_target: 240, created_at: 0, done: 90 },
+      ],
+    });
+    expect(view.bars).toBe("Applied 2/5 · Learn 1.5/4 h");
+  });
+
   it("shows the block now, with its task", () => {
     const view = widgetView({
       ...base,

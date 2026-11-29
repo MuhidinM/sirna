@@ -6,6 +6,7 @@
 import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
 import { dayOff, type DayStatus } from "../features/plan/daymark";
 import { type BlockRow, firstStep, nowAndNext } from "../features/plan/now";
+import { type BarRow, barsLine } from "../features/forward/forward";
 
 export interface WidgetFocus {
   kind: "focus" | "break" | "long_break" | null;
@@ -37,6 +38,8 @@ export interface WidgetView {
   /** While a run's focus part is on, its lanes stand in for the Top 3. */
   lanes: WidgetLane[] | null;
   note: { title: string; lines: string[] } | null;
+  /** This week's Forward bars, "Applied 2/5 · Learn 1.5/4 h"; empty with none set (T-097). */
+  bars: string;
 }
 
 export const WIDGET_NOTE_KEY = "widget.note";
@@ -71,6 +74,7 @@ export function widgetView(input: {
   focus: WidgetFocus | null;
   note: { title: string | null; body: string } | null;
   nowMs: number;
+  bars?: readonly BarRow[];
 }): WidgetView {
   const live = input.blocks.filter((block) => block.status !== "skipped");
   const { now, next } = nowAndNext(live, input.nowMs);
@@ -127,6 +131,7 @@ export function widgetView(input: {
     top: input.top.slice(0, 3).map((task) => ({ title: task.title, done: task.status === "done" })),
     lanes,
     note,
+    bars: barsLine(input.bars ?? []),
   };
 }
 

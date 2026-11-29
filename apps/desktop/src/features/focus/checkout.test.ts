@@ -168,6 +168,20 @@ describe("Today's card", () => {
     expect(pendingCard(d.prepare(PENDING_CHECKOUT_SQL).all() as never[])).toBeUndefined();
   });
 
+  it("counts an evergreen task ticked in the run as done, though it stays to do", () => {
+    const d = db();
+    d.exec(`UPDATE task_items SET evergreen = 1, completed_at = ${min(-90)} WHERE id = 'c'`);
+    const open = () =>
+      (d.prepare(PENDING_CHECKOUT_SQL).all() as { task_id: string }[]).map((row) => row.task_id);
+    // Ticked before the run began: still open in it.
+    expect(open()).toEqual(["a", "c"]);
+    d.exec(`UPDATE task_items SET status = 'done', completed_at = ${min(10)} WHERE id = 'c'`);
+    expect(d.prepare("SELECT status FROM task_items WHERE id = 'c'").get()).toEqual({
+      status: "todo",
+    });
+    expect(open()).toEqual(["a"]);
+  });
+
   it("offers undo on the latest check-out you answered today", () => {
     const d = db();
     expect(d.prepare(LAST_CHECKOUT_SQL).all(min(-120))).toEqual([

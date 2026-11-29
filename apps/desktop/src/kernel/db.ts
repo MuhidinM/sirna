@@ -30,6 +30,7 @@ export type WritableTable =
   | "task_daily_top"
   | "day_reviews"
   | "day_marks"
+  | "forward_goals"
   | "focus_kits"
   | "core_settings";
 

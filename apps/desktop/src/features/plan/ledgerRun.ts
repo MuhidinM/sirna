@@ -40,6 +40,8 @@ export const LEDGER_TASKS_SQL = `
   LEFT JOIN v_focus_share AS s
     ON s.task_id = t.id AND (t.left_at IS NULL OR s.started_at >= t.left_at)
   WHERE t.deleted_at IS NULL AND t.status = 'todo'
+    -- "Find 3 leads" is never finished: it is offered as the Forward lead, not packed.
+    AND t.evergreen = 0
     AND NOT EXISTS (
       SELECT 1 FROM task_items AS before_step
       WHERE before_step.parent_id = t.parent_id AND before_step.step_no < t.step_no

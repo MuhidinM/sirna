@@ -165,14 +165,14 @@ export const PENDING_CHECKOUT_SQL = `
     SELECT s.id, s.ended_at, s.started_at, s.paused_ms FROM focus_sessions AS s
     WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL AND s.checked_out_at IS NULL
       AND EXISTS (SELECT 1 FROM focus_run_tasks AS r JOIN task_items AS t ON t.id = r.task_id
-                  WHERE r.session_id = s.id AND t.status != 'done' AND t.deleted_at IS NULL)
+                  WHERE r.session_id = s.id AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id))
     ORDER BY s.ended_at DESC, s.id DESC LIMIT 1)
   SELECT p.id AS session_id, p.ended_at,
          MAX(0, (p.ended_at - p.started_at - p.paused_ms) / 60000) AS minutes,
          t.id AS task_id, t.title
   FROM p JOIN focus_run_tasks AS r ON r.session_id = p.id
   JOIN task_items AS t ON t.id = r.task_id
-  WHERE t.status != 'done' AND t.deleted_at IS NULL
+  WHERE t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
   ORDER BY r.position`;
 
 /** The latest check-out you answered since ?1 (the day's start): Today's undo. */

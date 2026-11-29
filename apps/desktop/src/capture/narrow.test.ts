@@ -1308,13 +1308,25 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     "tonight 2 hours study",
     "western",
     "2026-11-24T09:30",
-    { kind: "task", title: "2 hours study", dueDate: "2026-11-24", plannedWindow: "evening" },
+    {
+      kind: "task",
+      title: "2 hours study",
+      forwardKind: "learn",
+      dueDate: "2026-11-24",
+      plannedWindow: "evening",
+    },
   ],
   [
     "tonight 2 hours study",
     "western",
     "2026-11-24T23:30",
-    { kind: "task", title: "2 hours study", dueDate: "2026-11-24", plannedWindow: "evening" },
+    {
+      kind: "task",
+      title: "2 hours study",
+      forwardKind: "learn",
+      dueDate: "2026-11-24",
+      plannedWindow: "evening",
+    },
   ],
   [
     "tonight 2 hours study",
@@ -1323,6 +1335,7 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     {
       kind: "task",
       title: "2 hours study",
+      forwardKind: "learn",
       dueDate: "2026-11-25",
       plannedWindow: "evening",
       tonight: true,
@@ -1335,6 +1348,7 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     {
       kind: "task",
       title: "2 hours study",
+      forwardKind: "learn",
       dueDate: "2026-11-24",
       plannedWindow: "evening",
       tonight: true,
@@ -1344,13 +1358,25 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     "tonight 2 hours study",
     "ethiopian",
     "2026-11-24T09:30",
-    { kind: "task", title: "2 hours study", dueDate: "2026-11-24", plannedWindow: "evening" },
+    {
+      kind: "task",
+      title: "2 hours study",
+      forwardKind: "learn",
+      dueDate: "2026-11-24",
+      plannedWindow: "evening",
+    },
   ],
   [
     "tonight 2 hours study",
     "ethiopian",
     "2026-11-24T23:30",
-    { kind: "task", title: "2 hours study", dueDate: "2026-11-24", plannedWindow: "evening" },
+    {
+      kind: "task",
+      title: "2 hours study",
+      forwardKind: "learn",
+      dueDate: "2026-11-24",
+      plannedWindow: "evening",
+    },
   ],
   [
     "tonight 2 hours study",
@@ -1359,6 +1385,7 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     {
       kind: "task",
       title: "2 hours study",
+      forwardKind: "learn",
       dueDate: "2026-11-25",
       plannedWindow: "evening",
       tonight: true,
@@ -1371,6 +1398,7 @@ const MAIN: [string, ClockStyle, string, Record<string, unknown>][] = [
     {
       kind: "task",
       title: "2 hours study",
+      forwardKind: "learn",
       dueDate: "2026-11-24",
       plannedWindow: "evening",
       tonight: true,

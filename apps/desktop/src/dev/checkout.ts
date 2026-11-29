@@ -24,7 +24,7 @@ export function openTasks(conn: Conn, sessionId: string): [string, string][] {
     .all(
       `SELECT r.task_id, t.title FROM focus_run_tasks AS r
        JOIN task_items AS t ON t.id = r.task_id
-       WHERE r.session_id = ? AND t.status != 'done' AND t.deleted_at IS NULL
+       WHERE r.session_id = ? AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
        ORDER BY r.position`,
       [sessionId],
     )
@@ -37,7 +37,7 @@ function pendingAll(conn: Conn): string[] {
       `SELECT s.id FROM focus_sessions AS s
        WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL AND s.checked_out_at IS NULL
          AND EXISTS (SELECT 1 FROM focus_run_tasks AS r JOIN task_items AS t ON t.id = r.task_id
-                     WHERE r.session_id = s.id AND t.status != 'done' AND t.deleted_at IS NULL)
+                     WHERE r.session_id = s.id AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id))
        ORDER BY s.ended_at DESC, s.id DESC`,
     )
     .map((row) => String(row.id));
@@ -52,7 +52,8 @@ function expireExcept(conn: Conn, keep: string | undefined, at: number) {
     conn.run(
       `UPDATE focus_run_tasks SET result = 'unknown'
        WHERE session_id = ? AND result IS NULL
-         AND task_id IN (SELECT id FROM task_items WHERE status != 'done')`,
+         AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                     WHERE d.session_id = focus_run_tasks.session_id AND d.task_id = focus_run_tasks.task_id)`,
       [id],
     );
     conn.run("UPDATE focus_sessions SET checked_out_at = ?, checkout = 'unknown' WHERE id = ?", [
@@ -86,7 +87,8 @@ export function continued(conn: Conn, sessionId: string, at: number) {
   conn.run(
     `UPDATE focus_run_tasks SET result = 'open'
      WHERE session_id = ? AND result IS NULL
-       AND task_id IN (SELECT id FROM task_items WHERE status != 'done')`,
+       AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                     WHERE d.session_id = focus_run_tasks.session_id AND d.task_id = focus_run_tasks.task_id)`,
     [sessionId],
   );
   conn.run(
@@ -172,7 +174,8 @@ export function undo(conn: Conn, sessionId: string, now: number) {
     conn.run(
       `UPDATE focus_run_tasks SET result = NULL, next_step = NULL
        WHERE session_id = ? AND (result IN ('open', 'same')
-         OR (result = 'done' AND task_id NOT IN (SELECT id FROM task_items WHERE status = 'done')))`,
+         OR (result = 'done' AND NOT EXISTS (SELECT 1 FROM v_run_done AS d
+                     WHERE d.session_id = focus_run_tasks.session_id AND d.task_id = focus_run_tasks.task_id)))`,
       [sessionId],
     );
     conn.run("UPDATE focus_sessions SET checked_out_at = NULL, checkout = NULL WHERE id = ?", [
@@ -237,7 +240,7 @@ export function checkoutInfo(conn: Conn, sessionId: string) {
        FROM focus_run_tasks AS r
        JOIN task_items AS t ON t.id = r.task_id
        LEFT JOIN area_items AS a ON a.id = t.area_id
-       WHERE r.session_id = ? AND t.status != 'done' AND t.deleted_at IS NULL
+       WHERE r.session_id = ? AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
        ORDER BY r.position`,
       [started, sessionId],
     )

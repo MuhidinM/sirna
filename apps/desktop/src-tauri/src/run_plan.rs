@@ -184,7 +184,7 @@ pub fn next_run(
                  WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL
                    AND EXISTS (SELECT 1 FROM focus_run_tasks AS k WHERE k.session_id = s.id)
                  ORDER BY s.ended_at DESC, s.id DESC LIMIT 1)
-               AND t.status != 'done' AND t.deleted_at IS NULL
+               AND t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM v_run_done AS d WHERE d.session_id = r.session_id AND d.task_id = r.task_id)
              ORDER BY r.position",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?

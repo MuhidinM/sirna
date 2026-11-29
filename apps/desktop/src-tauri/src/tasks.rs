@@ -255,6 +255,75 @@ mod tests {
         assert_eq!(up_next(&conn, NOON_11_NOV, 2).expect("two").len(), 2);
     }
 
+    /// Same fixture and order as "The Forward lead" in upNext.test.ts (T-097).
+    #[test]
+    fn forward_lead_matches_todays_order() {
+        let conn = conn();
+        conn.execute_batch(include_str!(
+            "../../src/features/tasks/fixtures/forward_lead.sql"
+        ))
+        .expect("fixture");
+        let ids: Vec<String> = up_next(&conn, NOON_11_NOV, 50)
+            .expect("up next")
+            .into_iter()
+            .map(|task| task.id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "f-follow",
+                "interview",
+                "f-kifiya",
+                "f-learn",
+                "n1",
+                "f-prep",
+                "f-safari",
+                "f-later"
+            ]
+        );
+        // The follow-up sent and the interview gone: 2 leads, so find more.
+        conn.execute_batch(
+            "UPDATE task_items SET status = 'done' WHERE id = 'f-follow';
+             DELETE FROM task_items WHERE id = 'interview';",
+        )
+        .expect("update");
+        assert_eq!(
+            up_next(&conn, NOON_11_NOV, 1).expect("lead")[0].id,
+            "f-find"
+        );
+    }
+
+    /// Same fixture and counts as "Shots and bars" in forward.test.ts (T-097):
+    /// the shared shots.sql reads the same in Rust.
+    #[test]
+    fn shots_match_the_forward_bars() {
+        const SHOTS_SQL: &str = include_str!("../../src/features/forward/queries/shots.sql");
+        const WEEK_START: i64 = 1_794_182_400_000; // Mon 9 Nov 2026 03:00 Addis
+        let conn = conn();
+        conn.execute_batch(include_str!(
+            "../../src/features/forward/fixtures/shots.sql"
+        ))
+        .expect("fixture");
+        let mut statement = conn.prepare(SHOTS_SQL).expect("prepare");
+        let bars: Vec<(String, i64)> = statement
+            .query_map([WEEK_START, WEEK_START + 7 * DAY_MS], |row| {
+                Ok((row.get(0)?, row.get(5)?))
+            })
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        assert_eq!(
+            bars,
+            [
+                ("g-apply".to_string(), 3),
+                ("g-reach".to_string(), 3),
+                ("g-shots".to_string(), 5),
+                ("g-learn".to_string(), 90),
+                ("g-prep".to_string(), 45),
+            ]
+        );
+    }
+
     fn conn() -> Connection {
         let mut conn = Connection::open_in_memory().expect("open");
         db::configure(&conn).expect("pragmas");

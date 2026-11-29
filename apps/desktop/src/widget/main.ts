@@ -13,6 +13,7 @@ import { query } from "../kernel/db";
 import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
 import { type BlockRow, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { todayParams, todayTopSql } from "../features/tasks/today";
+import { type BarRow, shotsParams, shotsSql } from "../features/forward/forward";
 import { applyTheme, cachedTheme } from "../theme/theme";
 import { type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
 import {
@@ -45,6 +46,7 @@ const note = $("widget-note");
 const noteTitle = $("widget-note-title");
 const noteLines = $<HTMLUListElement>("widget-note-lines");
 const dayBox = $<HTMLButtonElement>("widget-day");
+const barsBox = $("widget-bars");
 const RING = 2 * Math.PI * 19;
 
 let blocks: BlockRow[] = [];
@@ -52,6 +54,7 @@ let tasks: { title: string; status: string }[] = [];
 let pinned: { title: string | null; body: string } | null = null;
 let focus: WidgetFocus | null = null;
 let focusAt = 0;
+let bars: BarRow[] = [];
 
 function draw(): void {
   const nowMs = systemClock.now();
@@ -60,7 +63,7 @@ function draw(): void {
     focus && counting
       ? { ...focus, remaining_ms: Math.max(0, focus.remaining_ms - (performance.now() - focusAt)) }
       : focus;
-  const view = widgetView({ blocks, top: tasks, focus: shown, note: pinned, nowMs });
+  const view = widgetView({ blocks, top: tasks, focus: shown, note: pinned, nowMs, bars });
   if (now) {
     now.textContent = view.now;
     // Colour only: yellow while a block runs, cream for the next one.
@@ -85,6 +88,10 @@ function draw(): void {
     }
   }
   drawLists(view);
+  if (barsBox) {
+    barsBox.hidden = view.bars === "";
+    barsBox.textContent = view.bars;
+  }
 }
 
 /** Lists are rebuilt only when they change, so a screen reader keeps its place. */
@@ -214,16 +221,18 @@ add?.addEventListener("click", () => {
 
 async function loadData(): Promise<void> {
   const [date, dayStart] = todayParams(systemClock.now());
-  const [rows, top3, notes, day] = await Promise.all([
+  const [rows, top3, notes, day, forward] = await Promise.all([
     query<BlockRow & Record<string, string | number | null>>(TODAY_BLOCKS_SQL, [date]),
     query<{ title: string; status: string }>(todayTopSql, [date, dayStart]),
     query<{ title: string | null; body: string }>(NOTE_SQL),
     query<DayStatusRow>(dayStatusSql, [date]),
+    query<BarRow>(shotsSql, shotsParams(systemClock.now())),
   ]);
   drawDay(dayButton(readDayStatus(date, day[0])));
   blocks = rows;
   tasks = top3;
   pinned = notes[0] ?? null;
+  bars = forward;
   draw();
 }
 
