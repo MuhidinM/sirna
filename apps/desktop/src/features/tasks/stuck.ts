@@ -43,7 +43,9 @@ export const STUCK_EVENTS_SQL = `
   FROM core_activity AS a
   WHERE a.entity_type = 'task_items' AND a.entity_id IN (SELECT task_id FROM touched)
     AND json_extract(a.after_json, '$.left_min') IS NOT NULL
-    AND json_extract(a.before_json, '$.left_min') IS NOT json_extract(a.after_json, '$.left_min')
+    -- Telling the same time left again still counts: left_at moves with it.
+    AND (json_extract(a.before_json, '$.left_min') IS NOT json_extract(a.after_json, '$.left_min')
+      OR json_extract(a.before_json, '$.left_at') IS NOT json_extract(a.after_json, '$.left_at'))
   ORDER BY 3, 1`;
 
 export interface StuckEvent {

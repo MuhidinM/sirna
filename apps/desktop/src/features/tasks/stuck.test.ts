@@ -168,4 +168,53 @@ describe("STUCK_EVENTS_SQL", () => {
       ),
     ]).toEqual(["big"]);
   });
+
+  it("keeps a time left you told again unchanged, so a task that holds is stuck", () => {
+    applyOps(
+      conn,
+      "user",
+      "test",
+      [
+        {
+          op: "insert",
+          table: "task_items",
+          id: "held",
+          values: { title: "held", estimate_min: 60 },
+        },
+      ],
+      NOW - 10 * 60 * MIN,
+    );
+    const tell = (session: string, at: number) =>
+      applyOps(
+        conn,
+        "user",
+        `checkout:${session}`,
+        [{ op: "update", table: "task_items", id: "held", values: { left_min: 45, left_at: at } }],
+        at,
+      );
+    runOf("h1", "held", NOW - 6 * 60 * MIN, 20);
+    tell("h1", NOW - 5 * 60 * MIN);
+    runOf("h2", "held", NOW - 4 * 60 * MIN, 20);
+    tell("h2", NOW - 3 * 60 * MIN);
+    runOf("h3", "held", NOW - 2 * 60 * MIN, 20);
+    tell("h3", NOW - 60 * MIN);
+    // A change that leaves the time left alone is not a told time.
+    applyOps(
+      conn,
+      "user",
+      "test",
+      [{ op: "update", table: "task_items", id: "held", values: { title: "held!" } }],
+      NOW - 30 * MIN,
+    );
+    const events = conn.all(STUCK_EVENTS_SQL) as unknown as StuckEvent[];
+    expect(events.map((event) => [event.kind, Math.round(event.value)])).toEqual([
+      ["run", 20],
+      ["told", 45],
+      ["run", 20],
+      ["told", 45],
+      ["run", 20],
+      ["told", 45],
+    ]);
+    expect(isStuck(60, events)).toBe(true);
+  });
 });

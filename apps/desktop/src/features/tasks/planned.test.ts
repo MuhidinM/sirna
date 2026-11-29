@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { type Op } from "../../kernel/db";
 import { migrations, openTestDb } from "../../test/sqlite";
 import { splitOps } from "../ai/facts";
+import { correctedShown, readCalib } from "../plan/calib";
 import { OPEN_TASKS_SQL } from "../plan/dayplan";
 import { carryOps, OPEN_DUE_SQL } from "../review/review";
+import { shownEstimate } from "./estimate";
 import { type TaskListRow, taskDraftOf, taskEditOps, TASKS_SQL } from "./list";
 import { DUE_SQL, todayTopSql } from "./today";
 
@@ -205,6 +207,25 @@ describe("a task's day apart from its deadline (T-050)", () => {
     expect(top).toMatchObject({ id: "cv", due_date: null, deadline_stale: 1 });
     expect(db.prepare(DUE_SQL).all("2026-11-14")[0]).toMatchObject({ due_date: null });
     expect(db.prepare(OPEN_TASKS_SQL).all("2026-11-14")[0]).toMatchObject({ due_date: null });
+  });
+
+  it("never corrects a history guess on an Also due row", () => {
+    const db = withTask("2026-11-13");
+    db.prepare(
+      "UPDATE task_items SET estimate_min = 30, estimate_source = 'history', area_id = 'joba'",
+    ).run();
+    const calib = readCalib([
+      { area_id: "joba", source: "typed", multiplier: 1.3, area_name: "Job A" },
+    ]);
+    const rows = db.prepare(DUE_SQL).all("2026-11-14") as {
+      estimate_min: number;
+      estimate_source: string;
+      area_id: string;
+    }[];
+    expect(rows).toMatchObject([{ estimate_source: "history" }]);
+    expect(rows.map((row) => correctedShown(shownEstimate(row), row.area_id, calib))).toEqual([
+      null,
+    ]);
   });
 
   it("keeps a moved task's steps on the day it was moved to when it is split", () => {

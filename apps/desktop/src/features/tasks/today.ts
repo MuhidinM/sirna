@@ -26,7 +26,7 @@ export function todayParams(nowMs: number): [string, number] {
 /** Open tasks due today or earlier that aren't in the top 3. */
 export const DUE_SQL = `
   SELECT t.id, t.title, 'todo' AS status, CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date, t.due_at, t.estimate_min,
-         t.area_id, t.planned_date, t.deadline_stale, t.step_no,
+         t.estimate_source, t.estimate_basis, t.area_id, t.planned_date, t.deadline_stale, t.step_no,
          (SELECT count(*) FROM task_items AS step
           WHERE step.parent_id = t.parent_id AND step.deleted_at IS NULL) AS step_total
   FROM task_items t
