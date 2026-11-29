@@ -72,4 +72,8 @@ WHERE a.context = ?1 AND a.action != 'undo'
   -- `skipped quran` changes a block: a later move of it counts too (reg2-1).
   -- `off tue` may change a day's mark that was already there (T-094).
   AND (a.action = 'insert' OR a.entity_type IN ('core_settings', 'day_blocks', 'day_marks'))
+  -- Words a capture learned (T-091) never block: a later capture counting a
+  -- hit on the same phrase is the point, not a change you made. Undo still
+  -- forgets them.
+  AND a.entity_type != 'capture_aliases'
 ORDER BY a.id

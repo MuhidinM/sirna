@@ -908,6 +908,39 @@ mod tests {
     }
 
     #[test]
+    fn a_phrase_counted_again_later_does_not_block_undo() {
+        let mut conn = capture_db();
+        let txn = conn.transaction().unwrap();
+        let learned = |task: &str, hits: i64| {
+            let mut values = Map::new();
+            values.insert("kind".into(), "area".into());
+            values.insert("target_id".into(), "jobb".into());
+            values.insert("hits".into(), hits.into());
+            values.insert("origin".into(), "ai".into());
+            let mut ops = task_op(task, "send the report to the client");
+            ops.push(Op::Upsert {
+                table: "capture_aliases".into(),
+                id: "the client".into(),
+                values,
+            });
+            ops
+        };
+        let first = super::store_capture(&txn, "a", &learned("t1", 1), None, 1).unwrap();
+        super::store_capture(&txn, "b", &learned("t2", 2), None, 2).unwrap();
+        assert_eq!(super::undo_blocked(&txn, first, "undo").unwrap(), None);
+        // With its task deleted since, the capture still says so.
+        let delete = Op::Delete {
+            table: "task_items".into(),
+            id: "t1".into(),
+        };
+        tx::apply_ops(&txn, "user", Some("tray"), &[delete], 3).unwrap();
+        assert_eq!(
+            super::undo_blocked(&txn, first, "undo").unwrap().as_deref(),
+            Some("Nothing to undo: you've deleted it since.")
+        );
+    }
+
+    #[test]
     fn undo_refuses_an_entry_deleted_or_checked_since() {
         let mut conn = capture_db();
         let txn = conn.transaction().unwrap();
