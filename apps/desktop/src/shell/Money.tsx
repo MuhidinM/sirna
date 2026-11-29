@@ -2725,7 +2725,7 @@ function RegularsView({ today }: { today: string }) {
         <RegularForm key="new" />
       )}
       {regulars.length > 0 && (
-        <section className="card" aria-labelledby="regular-all">
+        <section className="card money-full" aria-labelledby="regular-all">
           <h2 id="regular-all">All regulars</h2>
           <ul className="money-rows two-up">
             {regulars.map((row) => (

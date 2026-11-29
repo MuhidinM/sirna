@@ -1009,7 +1009,7 @@
     padding-top: 0;
   }
 
-  .money-rows.two-up > .money-row:nth-child(odd):nth-last-child(2) {
+  .money-rows.two-up > .money-row:nth-last-child(2) {
     border-bottom: 0;
     padding-bottom: 0;
   }
