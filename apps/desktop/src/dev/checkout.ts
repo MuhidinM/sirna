@@ -1,6 +1,6 @@
 /**
  * Dev-only port of src-tauri/src/checkout.rs (T-088): the pending check-out,
- * its answers under one undo context, `checkout:<session>`, the runs today,
+ * its answers under one undo context per answer, `checkout:<session>:<at>`, the runs today,
  * and the words and buttons of the run-end and break-over toasts.
  */
 import { type Conn, first, inTransaction } from "./conn";
@@ -14,7 +14,9 @@ export const RUN_COUNTS_FROM_MIN = 10;
 /** checkout::DEFAULT_GOOD_HOURS */
 export const DEFAULT_GOOD_HOURS = 4;
 
-export const checkoutContext = (sessionId: string) => `checkout:${sessionId}`;
+/** context: the run and when it was answered, so a second answer never replays the first. */
+export const checkoutContext = (sessionId: string, checkedOutAt: number) =>
+  `checkout:${sessionId}:${checkedOutAt}`;
 
 /** open_tasks: a run's tasks not done nor deleted, in lane order. */
 export function openTasks(conn: Conn, sessionId: string): [string, string][] {
@@ -139,7 +141,7 @@ export function answer(conn: Conn, sessionId: string, how: Answer, now: number) 
   }
   const kind = typeof how === "string" ? how : "some";
   inTransaction(conn, () => {
-    if (ops.length > 0) applyOps(conn, "user", checkoutContext(sessionId), ops, now);
+    if (ops.length > 0) applyOps(conn, "user", checkoutContext(sessionId, now), ops, now);
     for (const [taskId, result, nextStep] of results)
       conn.run(
         "UPDATE focus_run_tasks SET result = ?, next_step = ? WHERE session_id = ? AND task_id = ?",
@@ -155,11 +157,18 @@ export function answer(conn: Conn, sessionId: string, how: Answer, now: number) 
 
 /** undo: takes a check-out back; pending again when it is the newest unanswered. */
 export function undo(conn: Conn, sessionId: string, now: number) {
-  const row = first(conn, "SELECT checkout FROM focus_sessions WHERE id = ?", [sessionId]);
-  if (!row || !["all", "some", "none"].includes(String(row.checkout)))
+  const row = first(conn, "SELECT checkout, checked_out_at FROM focus_sessions WHERE id = ?", [
+    sessionId,
+  ]);
+  if (
+    !row ||
+    !["all", "some", "none"].includes(String(row.checkout)) ||
+    row.checked_out_at === null
+  )
     throw "That run has no check-out to undo.";
+  const at = Number(row.checked_out_at);
   inTransaction(conn, () => {
-    undoContext(conn, "user", checkoutContext(sessionId), now);
+    undoContext(conn, "user", checkoutContext(sessionId, at), now);
     conn.run(
       `UPDATE focus_run_tasks SET result = NULL, next_step = NULL
        WHERE session_id = ? AND (result IN ('open', 'same')
@@ -173,18 +182,31 @@ export function undo(conn: Conn, sessionId: string, now: number) {
   });
 }
 
-/** runs_today: ended runs (not "+5 min") of at least RUN_COUNTS_FROM_MIN focus minutes. */
+/** checkout::COUNTED_RUN: a session `s` that counts as a run (the last ? is the minimum in ms). */
+const COUNTED_RUN = `s.kind = 'focus' AND s.run_of IS NULL AND s.ended_at IS NOT NULL
+  AND s.ended_at - s.started_at - s.paused_ms >= ?
+  AND EXISTS (SELECT 1 FROM focus_run_tasks AS r WHERE r.session_id = s.id)`;
+
+/** runs_today: ended runs with tasks (not "+5 min") of at least RUN_COUNTS_FROM_MIN focus minutes. */
 export function runsToday(conn: Conn, now: number): number {
   const [, dayStart] = logicalDay(now);
   return Number(
     first(
       conn,
-      `SELECT count(*) AS n FROM focus_sessions
-       WHERE kind = 'focus' AND run_of IS NULL AND ended_at IS NOT NULL AND started_at >= ?
-         AND ended_at - started_at - paused_ms >= ?`,
+      `SELECT count(*) AS n FROM focus_sessions AS s WHERE s.started_at >= ? AND ${COUNTED_RUN}`,
       [dayStart, RUN_COUNTS_FROM_MIN * MINUTE_MS],
     )?.n ?? 0,
   );
+}
+
+/** run_number: an ended run's "Run N", or null when it does not count. */
+export function runNumber(conn: Conn, sessionId: string, now: number): number | null {
+  const row = first(
+    conn,
+    `SELECT 1 AS ok FROM focus_sessions AS s WHERE s.id = ? AND ${COUNTED_RUN}`,
+    [sessionId, RUN_COUNTS_FROM_MIN * MINUTE_MS],
+  );
+  return row ? runsToday(conn, now) : null;
 }
 
 /** run_target: day.good_hours × 2, 8 by default. */
@@ -265,9 +287,12 @@ function restLine(rest: Rest | null): string | null {
     : `Break · ${rest.minutes} min: stand up, drink water.`;
 }
 
-/** run_end_toast */
+const extendButtons = (rest: Rest | null) =>
+  rest?.can_extend ? [{ label: "+5 min, once", action: "extend" }] : [];
+
+/** run_end_toast; `runNo` is null for a run too short to count. */
 export function runEndToast(
-  runNo: number,
+  runNo: number | null,
   target: number,
   open: readonly string[],
   starter: boolean,
@@ -276,9 +301,9 @@ export function runEndToast(
   const restText = restLine(rest);
   if (open.length === 0)
     return {
-      title: `Run ${runNo} done · ${runNo} of ${target}`,
+      title: runNo === null ? "Run done" : `Run ${runNo} done · ${runNo} of ${target}`,
       body: restText ?? "Every task in it is done.",
-      buttons: [],
+      buttons: extendButtons(rest),
     };
   const answers = [
     { label: "All done", action: "checkout:all" },
@@ -292,16 +317,27 @@ export function runEndToast(
       body: `10 min in · ${tasks}`,
       buttons: [{ label: "Yes ⏎", action: "keep" }, ...answers],
     };
-  const buttons = rest?.can_extend
-    ? [...answers, { label: "+5 min, once", action: "extend" }]
-    : answers;
+  const run = runNo === null ? tasks : `Run ${runNo} of ${target} · ${tasks}`;
   return {
     title: "What got finished?",
-    body: restText
-      ? `Run ${runNo} of ${target} · ${tasks}. ${restText}`
-      : `Run ${runNo} of ${target} · ${tasks}`,
-    buttons,
+    body: restText ? `${run}. ${restText}` : run,
+    buttons: [...answers, ...extendButtons(rest)],
   };
+}
+
+/** break_toast: after a session with no run tasks, the break and "+5 min, once". */
+export function breakToast(rest: Rest): ToastText {
+  return rest.long
+    ? {
+        title: `Long break · ${rest.minutes} min`,
+        body: "Four sessions done. Walk around, drink water, rest your eyes.",
+        buttons: extendButtons(rest),
+      }
+    : {
+        title: `Break · ${rest.minutes} min`,
+        body: "Stand up, drink water, look away from the screen.",
+        buttons: extendButtons(rest),
+      };
 }
 
 /** break_over_toast */

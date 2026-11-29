@@ -207,8 +207,9 @@ function handleAwake(machine: Machine, event: Event, now: number): Effect[] {
       }
       for (const l of session.lanes) stopRunning(l, now);
       effects.push({ type: "close", id: session.id, at: now, outcome: "stopped" });
-      if (session.kind === "focus")
-        effects.push({ type: "run_ended", id: session.id, starter: session.starter });
+      // A stopped run is checked out; a stopped starter is not asked to keep going.
+      if (session.kind === "focus" && session.lanes.length > 0)
+        effects.push({ type: "run_ended", id: session.id, starter: false });
       return effects;
     }
     case "distracted": {
@@ -379,10 +380,10 @@ function tick(machine: Machine, now: number): Effect[] {
     machine.last_focus_end = ended;
     const long = machine.in_row % LONG_BREAK_EVERY === 0;
     const minutes = long ? LONG_BREAK_MIN : session.break_min;
-    const effects: Effect[] = [
-      { type: "close", id: session.id, at: ended, outcome: "completed" },
-      { type: "run_ended", id: session.id, starter: session.starter },
-    ];
+    const effects: Effect[] = [{ type: "close", id: session.id, at: ended, outcome: "completed" }];
+    // Only a run has a check-out; other sessions get the plain break toast.
+    if (session.lanes.length > 0)
+      effects.push({ type: "run_ended", id: session.id, starter: session.starter });
     if (minutes === 0) {
       machine.current = null;
       effects.push({ type: "break_over" });

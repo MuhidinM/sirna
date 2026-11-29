@@ -607,17 +607,19 @@ impl Machine {
                 } else {
                     session.break_min
                 };
-                let mut effects = vec![
-                    Effect::Close {
-                        id: session.id.clone(),
-                        at: ended,
-                        outcome: Outcome::Completed,
-                    },
-                    Effect::RunEnded {
+                let mut effects = vec![Effect::Close {
+                    id: session.id.clone(),
+                    at: ended,
+                    outcome: Outcome::Completed,
+                }];
+                // Only a run has a check-out; a block, area or "Just focus"
+                // session gets the plain break toast.
+                if !session.lanes.is_empty() {
+                    effects.push(Effect::RunEnded {
                         id: session.id.clone(),
                         starter: session.starter,
-                    },
-                ];
+                    });
+                }
                 if minutes == 0 {
                     self.current = None;
                     effects.push(Effect::BreakOver);
@@ -704,10 +706,12 @@ impl Machine {
                     at: now,
                     outcome: Outcome::Stopped,
                 });
-                if focus {
+                // A stopped run is checked out, but a stopped starter is not
+                // asked to keep going: you just chose to stop.
+                if focus && !session.lanes.is_empty() {
                     effects.push(Effect::RunEnded {
                         id: session.id,
-                        starter: session.starter,
+                        starter: false,
                     });
                 }
                 effects
@@ -1638,7 +1642,8 @@ fn dispatch_with(app: &AppHandle, event: Event, run_end_toast: bool) -> Vec<Effe
 }
 
 /// The toasts of a dispatch: the check-out when a run ended (with its break
-/// in the same toast), and the next run when a break is over.
+/// in the same toast), the plain break toast after a session with no run
+/// tasks, and the next run when a break is over.
 fn show_toasts(app: &AppHandle, effects: &[Effect]) {
     let rest = effects.iter().find_map(|effect| match effect {
         Effect::BreakStarted {
@@ -1652,6 +1657,12 @@ fn show_toasts(app: &AppHandle, effects: &[Effect]) {
         }),
         _ => None,
     });
+    let run_ended = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::RunEnded { .. }));
+    if let (Some(rest), false) = (rest, run_ended) {
+        crate::checkout::show_break(app, rest);
+    }
     for effect in effects {
         match effect {
             Effect::RunEnded { id, starter } => {
@@ -2037,17 +2048,11 @@ mod tests {
         );
         assert_eq!(
             m.handle(Event::Stop, T0 + 3),
-            vec![
-                Effect::Close {
-                    id: "s1".into(),
-                    at: T0 + 3,
-                    outcome: Outcome::Stopped
-                },
-                Effect::RunEnded {
-                    id: "s1".into(),
-                    starter: false
-                }
-            ]
+            vec![Effect::Close {
+                id: "s1".into(),
+                at: T0 + 3,
+                outcome: Outcome::Stopped
+            }]
         );
         assert!(m.current.is_none());
     }
@@ -2066,18 +2071,12 @@ mod tests {
             "{effects:?}"
         );
         assert_eq!(
-            effects[effects.len() - 2..],
-            [
-                Effect::Close {
-                    id: "s1".into(),
-                    at: T0 + minutes(50),
-                    outcome: Outcome::Stopped
-                },
-                Effect::RunEnded {
-                    id: "s1".into(),
-                    starter: false
-                }
-            ]
+            effects.last(),
+            Some(&Effect::Close {
+                id: "s1".into(),
+                at: T0 + minutes(50),
+                outcome: Outcome::Stopped
+            })
         );
     }
 
@@ -3219,6 +3218,48 @@ mod tests {
         m.handle(Event::Pause, T0 + minutes(1));
         assert!(m.handle(Event::Tick, T0 + minutes(30)).is_empty());
         assert!(m.current.is_some());
+    }
+
+    #[test]
+    fn a_session_with_no_run_tasks_gets_the_plain_break_not_a_check_out() {
+        let mut m = Machine::default();
+        start(&mut m, T0, 1);
+        let effects = m.handle(Event::Tick, T0 + minutes(25));
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::RunEnded { .. })),
+            "{effects:?}"
+        );
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::BreakStarted { .. }))
+        );
+    }
+
+    #[test]
+    fn a_starter_stopped_early_is_not_asked_to_keep_going() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        let ids = vec!["a".to_string()];
+        let mut context = context_for_run(&conn, &ids, Some(STARTER_MIN))
+            .expect("ctx")
+            .expect("lanes");
+        context.starter = true;
+        step(
+            &conn,
+            &mut m,
+            Event::Start {
+                context,
+                force: false,
+                id: "r1".into(),
+            },
+            T0,
+        );
+        let effects = step(&conn, &mut m, Event::Stop, T0 + minutes(3));
+        assert!(effects.contains(&Effect::RunEnded {
+            id: "r1".into(),
+            starter: false
+        }));
     }
 
     #[test]

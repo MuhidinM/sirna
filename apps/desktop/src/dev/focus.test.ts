@@ -146,9 +146,9 @@ describe("the focus machine", () => {
     expect(handle(m, { type: "distracted" }, T0 + 2)).toEqual([
       { type: "add_distraction", id: "s1" },
     ]);
+    // No run tasks: no check-out.
     expect(handle(m, { type: "stop" }, T0 + 3)).toEqual([
       { type: "close", id: "s1", at: T0 + 3, outcome: "stopped" },
-      { type: "run_ended", id: "s1", starter: false },
     ]);
     expect(m.current).toBeNull();
   });
@@ -163,10 +163,12 @@ describe("the focus machine", () => {
       minutes(45),
       null,
     ]);
-    expect(effects.slice(-2)).toEqual([
-      { type: "close", id: "s1", at: T0 + minutes(50), outcome: "stopped" },
-      { type: "run_ended", id: "s1", starter: false },
-    ]);
+    expect(effects.at(-1)).toEqual({
+      type: "close",
+      id: "s1",
+      at: T0 + minutes(50),
+      outcome: "stopped",
+    });
   });
 
   it("counts distractions on the session", () => {
@@ -435,9 +437,9 @@ describe("the harness runtime", () => {
         intent_text: null,
       },
     ]);
-    // A session with no task asks nothing at its end; the break rides in its toast.
-    expect(toasts.map((toast) => toast.title)).toEqual(["Run 1 done · 1 of 8", "Break over"]);
-    expect(toasts[0]?.body).toBe("Break · 10 min: stand up, drink water.");
+    // A session with no task has no check-out: the plain break toast, +5 offered.
+    expect(toasts.map((toast) => toast.title)).toEqual(["Break · 10 min", "Break over"]);
+    expect(toasts[0]?.buttons).toEqual([{ label: "+5 min, once", action: "extend" }]);
   });
 
   it("past the hard stop asks for a second tap and takes back an Other block", () => {

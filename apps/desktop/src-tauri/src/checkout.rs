@@ -30,9 +30,10 @@ pub const DEFAULT_GOOD_HOURS: f64 = 4.0;
 #[derive(Default)]
 pub struct PendingCheckout(pub Mutex<Option<String>>);
 
-/// The undo context of one check-out.
-pub fn context(session_id: &str) -> String {
-    format!("checkout:{session_id}")
+/// The undo context of one check-out: the run and when it was answered, so
+/// a run answered again after an undo never replays the first answer.
+pub fn context(session_id: &str, checked_out_at: i64) -> String {
+    format!("checkout:{session_id}:{checked_out_at}")
 }
 
 fn sql_error(error: rusqlite::Error) -> TxError {
@@ -236,7 +237,7 @@ pub fn answer(
     }
     let txn = conn.unchecked_transaction().map_err(sql_error)?;
     if !ops.is_empty() {
-        tx::apply_ops(&txn, "user", Some(&context(session_id)), &ops, now)?;
+        tx::apply_ops(&txn, "user", Some(&context(session_id, now)), &ops, now)?;
     }
     for (task_id, result, next_step) in &results {
         txn.execute(
@@ -257,19 +258,20 @@ pub fn answer(
 /// (kept where edited since), and the run is pending again when it is the
 /// newest unanswered one. Err when it was not answered by you.
 pub fn undo(conn: &Connection, session_id: &str, now: i64) -> Result<(), TxError> {
-    let kind: Option<Option<String>> = conn
+    let answered: Option<(Option<String>, Option<i64>)> = conn
         .query_row(
-            "SELECT checkout FROM focus_sessions WHERE id = ?1",
+            "SELECT checkout, checked_out_at FROM focus_sessions WHERE id = ?1",
             [session_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(sql_error)?;
-    if !matches!(kind.flatten().as_deref(), Some("all" | "some" | "none")) {
-        return Err(TxError::Sql("That run has no check-out to undo.".into()));
-    }
+    let at = match answered {
+        Some((Some(kind), Some(at))) if matches!(kind.as_str(), "all" | "some" | "none") => at,
+        _ => return Err(TxError::Sql("That run has no check-out to undo.".into())),
+    };
     let txn = conn.unchecked_transaction().map_err(sql_error)?;
-    tx::undo_context(&txn, "user", &context(session_id), now)?;
+    tx::undo_context(&txn, "user", &context(session_id, at), now)?;
     txn.execute(
         "UPDATE focus_run_tasks SET result = NULL, next_step = NULL
          WHERE session_id = ?1 AND (result IN ('open', 'same')
@@ -287,17 +289,39 @@ pub fn undo(conn: &Connection, session_id: &str, now: i64) -> Result<(), TxError
     txn.commit().map_err(sql_error)
 }
 
-/// Runs today (logical day): focus sessions that are not "+5 min", ended,
-/// with at least RUN_COUNTS_FROM_MIN focus minutes.
+/// Runs today (logical day): focus sessions with run tasks that are not
+/// "+5 min", ended, with at least RUN_COUNTS_FROM_MIN focus minutes.
 pub fn runs_today(conn: &Connection, now: i64) -> rusqlite::Result<i64> {
     let (_, day_start) = tasks::logical_day(now);
     conn.query_row(
-        "SELECT count(*) FROM focus_sessions
-         WHERE kind = 'focus' AND run_of IS NULL AND ended_at IS NOT NULL AND started_at >= ?1
-           AND ended_at - started_at - paused_ms >= ?2",
+        &format!(
+            "SELECT count(*) FROM focus_sessions AS s WHERE {COUNTED_RUN} AND s.started_at >= ?1"
+        ),
         params![day_start, RUN_COUNTS_FROM_MIN * MINUTE_MS],
         |row| row.get(0),
     )
+}
+
+/// A session `s` that counts as a run (?2: RUN_COUNTS_FROM_MIN in ms).
+const COUNTED_RUN: &str = "s.kind = 'focus' AND s.run_of IS NULL AND s.ended_at IS NOT NULL
+    AND s.ended_at - s.started_at - s.paused_ms >= ?2
+    AND EXISTS (SELECT 1 FROM focus_run_tasks AS r WHERE r.session_id = s.id)";
+
+/// The number of an ended run among today's (its toast's "Run N"), or None
+/// when it does not count (too short, or "+5 min").
+pub fn run_number(conn: &Connection, session_id: &str, now: i64) -> rusqlite::Result<Option<i64>> {
+    let counts: bool = conn
+        .query_row(
+            &format!("SELECT {COUNTED_RUN} FROM focus_sessions AS s WHERE s.id = ?1"),
+            params![session_id, RUN_COUNTS_FROM_MIN * MINUTE_MS],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !counts {
+        return Ok(None);
+    }
+    runs_today(conn, now).map(Some)
 }
 
 /// Runs a good day holds: `day.good_hours` × 2 (30-minute runs), 8 by default.
@@ -442,11 +466,19 @@ fn rest_line(rest: Option<Rest>) -> Option<String> {
     })
 }
 
+fn extend_button(rest: Option<Rest>) -> Option<Button> {
+    rest.filter(|rest| rest.can_extend).map(|_| Button {
+        label: "+5 min, once",
+        action: "extend",
+    })
+}
+
 /// The toast when a run's focus part ends (T-088). Every task done: no
 /// question, just "Run N done · k of target". A starter with open tasks
-/// asks "Keep going +20?" first; otherwise "What got finished?".
+/// asks "Keep going +20?" first; otherwise "What got finished?". `run_no`
+/// is None for a run too short to count (under RUN_COUNTS_FROM_MIN).
 pub fn run_end_toast(
-    run_no: i64,
+    run_no: Option<i64>,
     target: i64,
     open: &[String],
     starter: bool,
@@ -455,9 +487,12 @@ pub fn run_end_toast(
     let rest_text = rest_line(rest);
     if open.is_empty() {
         return ToastText {
-            title: format!("Run {run_no} done · {run_no} of {target}"),
+            title: match run_no {
+                Some(n) => format!("Run {n} done · {n} of {target}"),
+                None => "Run done".into(),
+            },
             body: rest_text.unwrap_or_else(|| "Every task in it is done.".into()),
-            buttons: Vec::new(),
+            buttons: extend_button(rest).into_iter().collect(),
         };
     }
     let answers = [
@@ -488,20 +523,40 @@ pub fn run_end_toast(
         };
     }
     let mut buttons = answers.to_vec();
-    if rest.is_some_and(|rest| rest.can_extend) {
-        buttons.push(Button {
-            label: "+5 min, once",
-            action: "extend",
-        });
-    }
+    buttons.extend(extend_button(rest));
+    let run = match run_no {
+        Some(n) => format!("Run {n} of {target} · {tasks}"),
+        None => tasks,
+    };
     let body = match rest_text {
-        Some(rest) => format!("Run {run_no} of {target} · {tasks}. {rest}"),
-        None => format!("Run {run_no} of {target} · {tasks}"),
+        Some(rest) => format!("{run}. {rest}"),
+        None => run,
     };
     ToastText {
         title: "What got finished?".into(),
         body,
         buttons,
+    }
+}
+
+/// The break toast after a focus session with no run tasks (a block, an
+/// area, "Just focus"): no check-out, the break and "+5 min, once".
+pub fn break_toast(rest: Rest) -> ToastText {
+    let (title, body) = if rest.long {
+        (
+            format!("Long break · {} min", rest.minutes),
+            "Four sessions done. Walk around, drink water, rest your eyes.",
+        )
+    } else {
+        (
+            format!("Break · {} min", rest.minutes),
+            "Stand up, drink water, look away from the screen.",
+        )
+    };
+    ToastText {
+        title,
+        body: body.into(),
+        buttons: extend_button(Some(rest)).into_iter().collect(),
     }
 }
 
@@ -551,11 +606,11 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
     let read = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
-        (|| -> rusqlite::Result<(i64, i64, Vec<String>, bool)> {
+        (|| -> rusqlite::Result<(Option<i64>, i64, Vec<String>, bool)> {
             let open = open_tasks(&conn, session_id)?;
             let asked = pending(&conn)?.as_deref() == Some(session_id);
             Ok((
-                runs_today(&conn, now)?,
+                run_number(&conn, session_id, now)?,
                 run_target(&conn),
                 open.into_iter().map(|(_, title)| title).collect(),
                 asked,
@@ -571,7 +626,7 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
     };
     // Open tasks but not pending (continued already): nothing to ask.
     let open = if asked { open } else { Vec::new() };
-    let text = run_end_toast(run_no.max(1), target, &open, starter, rest);
+    let text = run_end_toast(run_no, target, &open, starter, rest);
     let handle = app.clone();
     let id = session_id.to_string();
     let ask = !open.is_empty();
@@ -602,6 +657,21 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
     );
     if let Err(error) = result {
         log::warn!("could not show the check-out toast: {error}");
+    }
+}
+
+/// Shows the plain break toast (off the UI thread).
+pub fn show_break(app: &AppHandle, rest: Rest) {
+    let text = break_toast(rest);
+    let handle = app.clone();
+    let result = notify::show(app, &text.title, &text.body, &text.buttons, move |action| {
+        if action.as_deref() == Some("extend") {
+            let id = focus::new_id(clock::now_ms());
+            focus::dispatch(&handle, focus::Event::Extend { id });
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not show the break toast: {error}");
     }
 }
 
@@ -833,6 +903,24 @@ mod tests {
     }
 
     #[test]
+    fn a_second_answer_undoes_only_itself() {
+        let conn = conn();
+        run(&conn, "r1", T0, &["a"]);
+        answer(&conn, "r1", &Answer::All, T0 + 31 * MIN).expect("all");
+        undo(&conn, "r1", T0 + 32 * MIN).expect("undo all");
+        answer(&conn, "r1", &Answer::None, T0 + 33 * MIN).expect("none");
+        // Ticked done on Tasks after the second answer.
+        conn.execute(
+            "UPDATE task_items SET status = 'done', completed_at = ?1 WHERE id = 'a'",
+            [T0 + 34 * MIN],
+        )
+        .expect("tick");
+        undo(&conn, "r1", T0 + 35 * MIN).expect("undo none");
+        // The first answer's "a → done" is not replayed: a stays done.
+        assert_eq!(status(&conn, "a"), "done");
+    }
+
+    #[test]
     fn none_records_no_progress_and_changes_no_task() {
         let conn = conn();
         run(&conn, "r1", T0, &["a", "b"]);
@@ -985,15 +1073,27 @@ mod tests {
                ('plus5', 'focus', {a}, 5, {b}, 'r2'),
                ('short', 'focus', {a}, 30, {c}, NULL),
                ('brk', 'break', {a}, 5, {b}, 'r2'),
-               ('old', 'focus', {y}, 30, {y30}, NULL);",
+               ('old', 'focus', {y}, 30, {y30}, NULL),
+               ('plain', 'focus', {a}, 30, {d}, NULL);
+             INSERT INTO focus_run_tasks (session_id, task_id, position) VALUES ('short', 'a', 1);",
             a = T0 + 80 * MIN,
             b = T0 + 85 * MIN,
             c = T0 + 83 * MIN,
+            d = T0 + 110 * MIN,
             y = T0 - 24 * 60 * MIN,
             y30 = T0 - 24 * 60 * MIN + 30 * MIN,
         ))
         .expect("others");
-        assert_eq!(runs_today(&conn, T0 + 90 * MIN).expect("runs"), 2);
+        // 'plain' has no run tasks: not a run.
+        assert_eq!(runs_today(&conn, T0 + 120 * MIN).expect("runs"), 2);
+        assert_eq!(
+            run_number(&conn, "r2", T0 + 120 * MIN).expect("no"),
+            Some(2)
+        );
+        assert_eq!(
+            run_number(&conn, "short", T0 + 120 * MIN).expect("no"),
+            None
+        );
     }
 
     fn actions(text: &ToastText) -> Vec<&str> {
@@ -1007,11 +1107,16 @@ mod tests {
             long: false,
             can_extend: true,
         });
-        let done = run_end_toast(3, 8, &[], false, rest);
+        let done = run_end_toast(Some(3), 8, &[], false, rest);
         assert_eq!(done.title, "Run 3 done · 3 of 8");
-        assert!(done.buttons.is_empty());
+        assert_eq!(actions(&done), ["extend"]);
+        assert!(
+            run_end_toast(Some(3), 8, &[], false, None)
+                .buttons
+                .is_empty()
+        );
         let open = vec!["Login bug".to_string(), "Invoice export".to_string()];
-        let ask = run_end_toast(3, 8, &open, false, rest);
+        let ask = run_end_toast(Some(3), 8, &open, false, rest);
         assert_eq!(ask.title, "What got finished?");
         assert_eq!(
             ask.body,
@@ -1022,7 +1127,7 @@ mod tests {
             ["checkout:all", "checkout:some", "checkout:none", "extend"]
         );
         // A starter asks to keep going first.
-        let starter = run_end_toast(1, 8, &open, true, rest);
+        let starter = run_end_toast(Some(1), 8, &open, true, rest);
         assert_eq!(starter.title, "Keep going +20?");
         assert_eq!(
             actions(&starter),
@@ -1030,7 +1135,34 @@ mod tests {
         );
         assert_eq!(starter.buttons[0].label, "Yes ⏎");
         // No break, no +5.
-        assert_eq!(actions(&run_end_toast(2, 8, &open, false, None)).len(), 3);
+        assert_eq!(
+            actions(&run_end_toast(Some(2), 8, &open, false, None)).len(),
+            3
+        );
+        // Too short to count: no run number.
+        assert_eq!(run_end_toast(None, 8, &[], false, None).title, "Run done");
+        assert_eq!(
+            run_end_toast(None, 8, &open, false, None).body,
+            "Login bug, Invoice export"
+        );
+    }
+
+    #[test]
+    fn the_plain_break_toast_offers_five_more_once() {
+        let text = break_toast(Rest {
+            minutes: 5,
+            long: false,
+            can_extend: true,
+        });
+        assert_eq!(text.title, "Break · 5 min");
+        assert_eq!(actions(&text), ["extend"]);
+        let long = break_toast(Rest {
+            minutes: 15,
+            long: true,
+            can_extend: false,
+        });
+        assert_eq!(long.title, "Long break · 15 min");
+        assert!(long.buttons.is_empty());
     }
 
     #[test]

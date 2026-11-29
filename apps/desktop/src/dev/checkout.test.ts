@@ -7,7 +7,16 @@ import { openTestDb } from "../test/sqlite";
 import { type Conn, nodeConn } from "./conn";
 import { answer, checkoutSheet, pending, undo } from "./checkout";
 import { applyDb, emptyMachine, focusedToday, handle } from "./focus";
-import { laneCommand, runStart, tickThrough, type Toast, toastAction, type World } from "./runtime";
+import {
+  dispatch,
+  laneCommand,
+  runStart,
+  startFor,
+  tickThrough,
+  type Toast,
+  toastAction,
+  type World,
+} from "./runtime";
 
 const T0 = 1_794_387_600_000; // 2026-11-11 12:00 Addis
 const minutes = (n: number) => n * 60_000;
@@ -57,7 +66,8 @@ describe("the check-out", () => {
     laneCommand(w, "lane_done", { taskId: "a" }, T0 + minutes(10));
     tickThrough(w, T0, T0 + minutes(30));
     expect(toasts[0]?.title).toBe("Run 1 done · 1 of 8");
-    expect(toasts[0]?.buttons).toEqual([]);
+    // No question; only the break's "+5 min, once".
+    expect(toasts[0]?.buttons.map((b) => b.action)).toEqual(["extend"]);
     expect(checkout(lastRun())).toBe("live");
   });
 
@@ -74,6 +84,22 @@ describe("the check-out", () => {
     undo(c, run, T0 + minutes(32));
     expect([status("a"), status("c")]).toEqual(["todo", "todo"]);
     expect(pending(c)).toBe(run);
+  });
+
+  it("a second answer after an undo undoes only itself", () => {
+    const { c, w, press, status, lastRun } = setup();
+    runStart(w, { taskIds: ["a"], minutes: 30 }, T0);
+    tickThrough(w, T0, T0 + minutes(30));
+    const run = lastRun();
+    press("checkout:all", T0 + minutes(31));
+    undo(c, run, T0 + minutes(32));
+    answer(c, run, "none", T0 + minutes(33));
+    // Ticked done on Tasks after the second answer.
+    c.run("UPDATE task_items SET status = 'done', completed_at = ? WHERE id = 'a'", [
+      T0 + minutes(34),
+    ]);
+    undo(c, run, T0 + minutes(35));
+    expect(status("a")).toBe("done");
   });
 
   it("None records no progress", () => {
@@ -136,6 +162,35 @@ describe("the check-out", () => {
 });
 
 describe("the run's edges", () => {
+  it("a session with no tasks gets the plain break toast, and none when stopped", () => {
+    const { w, toasts } = setup();
+    startFor(w, null, null, false, T0);
+    dispatch(w, { type: "stop" }, T0 + minutes(12));
+    expect(toasts).toEqual([]);
+    startFor(w, null, null, false, T0 + minutes(20));
+    tickThrough(w, T0 + minutes(20), T0 + minutes(70));
+    expect(toasts[0]?.title).toMatch(/^Break · \d+ min$/);
+    expect(toasts[0]?.buttons).toEqual([{ label: "+5 min, once", action: "extend" }]);
+  });
+
+  it("a run too short to count has no run number", () => {
+    const { w, toasts } = setup();
+    runStart(w, { taskIds: ["a"], minutes: 30 }, T0);
+    laneCommand(w, "lane_done", { taskId: "a" }, T0 + minutes(5));
+    dispatch(w, { type: "stop" }, T0 + minutes(6));
+    expect(toasts.at(-1)?.title).toBe("Run done");
+  });
+
+  it("a starter stopped early is not asked to keep going", () => {
+    const { w, toasts } = setup();
+    runStart(w, { taskIds: ["a"], minutes: 30 }, T0);
+    tickThrough(w, T0, T0 + minutes(36));
+    toastAction(w, toasts.find((t) => t.tag === "next-run") as Toast, "starter", T0 + minutes(36));
+    dispatch(w, { type: "stop" }, T0 + minutes(39));
+    expect(toasts.at(-1)?.title).toBe("What got finished?");
+    expect(toasts.at(-1)?.buttons.map((b) => b.action)).not.toContain("keep");
+  });
+
   it("a sleep closes the run at the last tick and leaves the check-out pending", () => {
     const { c, w, toasts, lastRun } = setup();
     w.machine.minute_ticks = true;

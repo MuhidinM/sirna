@@ -53,6 +53,8 @@ import {
   pending,
   type Rest,
   runEndToast,
+  runNumber,
+  breakToast,
   runsToday,
   runTarget,
 } from "./checkout";
@@ -87,11 +89,13 @@ function toastsFor(world: World, effects: readonly Effect[], now: number): Toast
       ? { minutes: started.minutes, long: started.long, can_extend: started.can_extend }
       : null;
   const toasts: Toast[] = [];
+  if (rest && !effects.some((e) => e.type === "run_ended"))
+    toasts.push({ at: now, ...breakToast(rest) });
   for (const effect of effects) {
     if (effect.type === "run_ended") {
       const asked = pending(world.conn) === effect.id;
       const open = asked ? openTasks(world.conn, effect.id).map(([, title]) => title) : [];
-      const runNo = Math.max(runsToday(world.conn, now), 1);
+      const runNo = runNumber(world.conn, effect.id, now);
       const text = runEndToast(runNo, runTarget(world.conn), open, effect.starter, rest);
       toasts.push({ at: now, ...text, sessionId: effect.id, tag: "checkout" });
     } else if (effect.type === "break_over") {
