@@ -1,6 +1,6 @@
 # 0010 — Job parts, and lunch stays outside job hours
 
-Status: accepted · 2026-11-25
+Status: superseded by [0013](0013-open-days.md) · 2026-11-25
 
 ## Context
 
