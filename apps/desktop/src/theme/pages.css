@@ -109,7 +109,8 @@
 
 .today-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  /* Up next is the widest list: it gets the bigger share. */
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
   gap: var(--space-6);
   align-items: start;
 }
@@ -128,6 +129,21 @@
 
 .today-open .today-brief {
   grid-column: 1 / -1;
+}
+
+/* A row's time and buttons stay together: beside the title when there is
+   room, as one line under it when not (they used to split over two). */
+.today-open .today-tasks .task > .meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.today-open .today-tasks .task > .meta .split-button {
+  margin-left: 0;
 }
 
 .today-run-card {

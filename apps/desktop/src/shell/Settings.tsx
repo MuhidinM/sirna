@@ -844,10 +844,18 @@ function Jump() {
         setActive(SECTIONS[SECTIONS.length - 1]?.id ?? "");
         return;
       }
+      // The section whose top most recently passed the line 140 px down.
+      // Sections in both columns count, so a right-column section you
+      // jumped to is marked; on a tie the left one (first in order) wins.
       let current: string = SECTIONS[0]?.id ?? "";
+      let best = -Infinity;
       for (const section of SECTIONS) {
-        const el = document.getElementById(section.id);
-        if (el && el.getBoundingClientRect().top - top <= 140) current = section.id;
+        const rect = document.getElementById(section.id)?.getBoundingClientRect();
+        if (!rect) continue;
+        const offset = rect.top - top;
+        if (offset > 140 || offset <= best) continue;
+        best = offset;
+        current = section.id;
       }
       setActive(current);
     };
@@ -911,69 +919,83 @@ export function Settings() {
               and are never shown again once saved. Replace or remove them here at any time.
             </p>
 
-            <Section id="set-keys" icon={<IconSettings size={18} />} sub="Saved outside Sirna">
-              {SECRETS.map((secret) => (
-                <SecretField key={secret.name} {...secret} />
-              ))}
-              <CalendarStatus />
-              <p className="meta set-aside">
-                Email: Sirna doesn&apos;t sign in to email, so there is no email password to store.
-                The &ldquo;Check email&rdquo; blocks only remind you; change their times in Plan,
-                Routine.
-              </p>
-            </Section>
-
-            <Section id="set-ai" icon={<IconBolt size={18} />} sub="Gemini phrases, Sirna decides">
-              <p className="meta set-aside">
-                Gemini only phrases and suggests; the numbers and verdicts are Sirna&apos;s own.
-                Without a key, offline or over the limit, everything still works with plain text.
-              </p>
-              <AiSetup />
-              <div className="setting">
-                <StrictMode />
-              </div>
-              <div className="setting">
-                <h3 className="set-subhead">What was sent</h3>
-                <WhatWasSent />
-              </div>
-            </Section>
-
-            <Section id="set-capture" icon={<IconPencil size={18} />} sub="One key, from anywhere">
-              <CaptureKey />
-            </Section>
-
-            <Section id="set-look" icon={<IconSun size={18} />} sub="Daily cap, quiet and theme">
-              {settings.error && (
-                <p role="alert" className="error">
-                  Couldn&apos;t load settings: {settings.error}
+            <div className="set-sections">
+              <Section id="set-keys" icon={<IconSettings size={18} />} sub="Saved outside Sirna">
+                {SECRETS.map((secret) => (
+                  <SecretField key={secret.name} {...secret} />
+                ))}
+                <CalendarStatus />
+                <p className="meta set-aside">
+                  Email: Sirna doesn&apos;t sign in to email, so there is no email password to
+                  store. The &ldquo;Check email&rdquo; blocks only remind you; change their times in
+                  Plan, Routine.
                 </p>
-              )}
-              {!settings.loading && <FocusAndLook initial={readSettings(settings.rows)} />}
-            </Section>
+              </Section>
 
-            <Section id="set-prayer" icon={<IconMoon size={18} />} sub="Times from where you are">
-              <PrayerSection />
-            </Section>
+              <Section
+                id="set-ai"
+                icon={<IconBolt size={18} />}
+                sub="Gemini phrases, Sirna decides"
+              >
+                <p className="meta set-aside">
+                  Gemini only phrases and suggests; the numbers and verdicts are Sirna&apos;s own.
+                  Without a key, offline or over the limit, everything still works with plain text.
+                </p>
+                <AiSetup />
+                <div className="setting">
+                  <StrictMode />
+                </div>
+                <div className="setting">
+                  <h3 className="set-subhead">What was sent</h3>
+                  <WhatWasSent />
+                </div>
+              </Section>
 
-            <Section
-              id="set-forward"
-              icon={<IconChart size={18} />}
-              sub="Weekly bars for the job hunt"
-            >
-              <ForwardSettings />
-            </Section>
+              <Section
+                id="set-capture"
+                icon={<IconPencil size={18} />}
+                sub="One key, from anywhere"
+              >
+                <CaptureKey />
+              </Section>
 
-            <Section id="set-windows" icon={<IconExpand size={18} />} sub="Start-up and the widget">
-              <Autostart />
-              <DesktopWidget />
-              <p className="meta set-aside">
-                Notifications: prayers, timed reminders and bills are important, so they get through
-                Do not disturb once you allow it. Windows asks the first time; to change it later,
-                open Windows Settings, System, Notifications, Sirna, and turn on Allow important
-                notifications. When Windows still hides one (Alarms only), Sirna shows its own small
-                pop-up instead, after any full-screen app.
-              </p>
-            </Section>
+              <Section id="set-look" icon={<IconSun size={18} />} sub="Daily cap, quiet and theme">
+                {settings.error && (
+                  <p role="alert" className="error">
+                    Couldn&apos;t load settings: {settings.error}
+                  </p>
+                )}
+                {!settings.loading && <FocusAndLook initial={readSettings(settings.rows)} />}
+              </Section>
+
+              <Section id="set-prayer" icon={<IconMoon size={18} />} sub="Times from where you are">
+                <PrayerSection />
+              </Section>
+
+              <Section
+                id="set-forward"
+                icon={<IconChart size={18} />}
+                sub="Weekly bars for the job hunt"
+              >
+                <ForwardSettings />
+              </Section>
+
+              <Section
+                id="set-windows"
+                icon={<IconExpand size={18} />}
+                sub="Start-up and the widget"
+              >
+                <Autostart />
+                <DesktopWidget />
+                <p className="meta set-aside">
+                  Notifications: prayers, timed reminders and bills are important, so they get
+                  through Do not disturb once you allow it. Windows asks the first time; to change
+                  it later, open Windows Settings, System, Notifications, Sirna, and turn on Allow
+                  important notifications. When Windows still hides one (Alarms only), Sirna shows
+                  its own small pop-up instead, after any full-screen app.
+                </p>
+              </Section>
+            </div>
           </div>
         </div>
       </div>
