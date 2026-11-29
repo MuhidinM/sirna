@@ -322,21 +322,30 @@ fn table_exists(conn: &Connection, name: &str) -> bool {
 }
 
 /// The day's mark and whether it was called off. Day marks come with #196;
-/// until that table exists every day is normal.
+/// until that table exists every day is normal. The table has no soft
+/// delete (plan: logical_date, mode, reason, stopped_at, resumed_at). A
+/// call-off after a resume sets stopped_at past resumed_at, so the later of
+/// the two wins.
 fn day_mark(conn: &Connection, date: &str) -> (DayMode, bool) {
     if !table_exists(conn, "day_marks") {
         return (DayMode::Normal, false);
     }
-    let row: Option<(String, bool)> = conn
+    let row: Option<(String, bool)> = match conn
         .query_row(
-            "SELECT mode, stopped_at IS NOT NULL AND resumed_at IS NULL FROM day_marks
-             WHERE logical_date = ?1 AND deleted_at IS NULL",
+            "SELECT mode, stopped_at IS NOT NULL
+                          AND (resumed_at IS NULL OR stopped_at > resumed_at)
+             FROM day_marks WHERE logical_date = ?1",
             [date],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .ok()
-        .flatten();
+    {
+        Ok(row) => row,
+        Err(error) => {
+            log::warn!("push: reading day_marks failed: {error}");
+            None
+        }
+    };
     match row {
         Some((mode, stopped)) => (
             match mode.as_str() {
@@ -365,11 +374,13 @@ fn first_unlock(conn: &Connection, date: &str) -> Option<i64> {
     .flatten()
 }
 
-/// Minutes of focus runs completed today (the finish line counts these).
+/// Minutes of focus run today in runs that have ended, whatever the outcome
+/// (the finish line counts these). A run stopped at 48 of 50 minutes is
+/// still 48 minutes of work, and guard's cap counts it the same way.
 pub const DONE_TODAY_SQL: &str = "
   SELECT COALESCE(SUM(MAX(0, (ended_at - started_at - paused_ms) / 60000)), 0)
   FROM focus_sessions
-  WHERE kind = 'focus' AND outcome = 'completed' AND started_at >= ?1 AND ended_at IS NOT NULL";
+  WHERE kind = 'focus' AND started_at >= ?1 AND ended_at IS NOT NULL";
 
 /// The facts the database holds, for `now_ms`. The live machine facts
 /// (focus, lock, idle, full screen, mic, Do not disturb) are left at their
@@ -449,11 +460,17 @@ pub fn gather(app: &AppHandle, now_ms: i64) -> PushInput {
 }
 
 /// Once a minute (reminders.rs): decide and log. Nothing is sent yet (#204).
+/// With pushes off nothing is gathered: no registry walk or idle read.
 pub fn tick(app: &AppHandle, now_ms: i64) {
-    let input = gather(app, now_ms);
-    if input.mode == Mode::Off {
+    let mode = {
+        let db = app.state::<crate::db::Db>();
+        let conn = db.write.lock();
+        Mode::parse(crate::db::setting_string(&conn, MODE_KEY).as_deref())
+    };
+    if mode == Mode::Off {
         return;
     }
+    let input = gather(app, now_ms);
     log::debug!("push: {:?}", decide(&input));
 }
 
@@ -1024,7 +1041,10 @@ mod tests {
         assert_eq!(input.later_until, Some(TEN + 1));
         assert_eq!(input.quiet_until, Some(123));
         assert_eq!(input.target_min, 300);
-        assert_eq!(input.done_min, 50, "only completed focus runs count");
+        assert_eq!(
+            input.done_min, 70,
+            "completed and stopped runs count, breaks don't"
+        );
         assert_eq!(input.last_activity_ms, Some(TEN - 35 * MINUTE_MS));
         assert!(input.in_call, "a call starting in 4 min");
         // The all-day event alone doesn't make a call window.
@@ -1059,7 +1079,7 @@ mod tests {
         let conn = open_db();
         conn.execute_batch(
             "CREATE TABLE day_marks (logical_date TEXT PRIMARY KEY, mode TEXT NOT NULL,
-               stopped_at INTEGER, resumed_at INTEGER, deleted_at INTEGER);
+               reason TEXT, stopped_at INTEGER, resumed_at INTEGER);
              CREATE TABLE day_log (logical_date TEXT PRIMARY KEY, first_unlock_at INTEGER NOT NULL);",
         )
         .unwrap();
@@ -1073,7 +1093,7 @@ mod tests {
             Some(TEN - 30 * MINUTE_MS)
         );
         conn.execute(
-            "INSERT INTO day_marks VALUES ('2026-11-11', 'light', NULL, NULL, NULL)",
+            "INSERT INTO day_marks VALUES ('2026-11-11', 'light', 'user', NULL, NULL)",
             [],
         )
         .unwrap();
@@ -1086,6 +1106,13 @@ mod tests {
             .unwrap();
         assert!(db_facts(&conn, TEN).stopped);
         conn.execute("UPDATE day_marks SET resumed_at = 2", [])
+            .unwrap();
+        assert!(!db_facts(&conn, TEN).stopped);
+        // Called off again after the resume.
+        conn.execute("UPDATE day_marks SET stopped_at = 3", [])
+            .unwrap();
+        assert!(db_facts(&conn, TEN).stopped);
+        conn.execute("UPDATE day_marks SET resumed_at = 4", [])
             .unwrap();
         assert!(!db_facts(&conn, TEN).stopped);
         conn.execute("UPDATE day_marks SET mode = 'off'", [])
