@@ -52,6 +52,7 @@ import {
   nowAndNext,
   skipToggle,
 } from "../features/plan/now";
+import { FinishBy } from "./FinishBy";
 import { type FocusStatus, startFocus } from "./Focus";
 import { IconPlus } from "./icons";
 import { cardLabel, laneBox, NOW_LABEL_GAP_PX, taskLine } from "./board";
@@ -706,6 +707,13 @@ function BlockEditor({
     block ? draftOf(date, block) : editing.mode === "add" ? editing.draft : newDraft(540),
   );
   const [error, setError] = useState<string | null>(null);
+  // Finish by… on a set-time item (a calendar event): its task, or a new
+  // "Prepare: …" task due that day (T-096).
+  // The task Finish by… made for it is linked to the block in the same
+  // change; `linked` holds it while this editor's `block` is the old row.
+  const [finishing, setFinishing] = useState(false);
+  const [prepareId, setPrepareId] = useState(() => ulid());
+  const [linked, setLinked] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -858,6 +866,16 @@ function BlockEditor({
             {block.status === "skipped" ? "Unskip" : "Skip"}
           </Button>
         )}
+        {block?.kind === "fixed" && !finishing && (
+          <Button
+            onClick={() => {
+              setPrepareId(ulid());
+              setFinishing(true);
+            }}
+          >
+            Finish by…
+          </Button>
+        )}
         {block && (
           <Button
             className="day-delete btn-danger"
@@ -867,6 +885,24 @@ function BlockEditor({
           </Button>
         )}
       </div>
+      {block && finishing && (
+        <FinishBy
+          taskId={block.task_id ?? linked ?? prepareId}
+          {...(block.task_id || linked
+            ? {}
+            : {
+                make: {
+                  title: `Prepare: ${block.title}`,
+                  dueDate: date,
+                  areaId: block.area_id,
+                  blockId: block.id,
+                },
+              })}
+          defaultDate={date}
+          onClose={() => setFinishing(false)}
+          onMade={setLinked}
+        />
+      )}
     </form>
   );
 }

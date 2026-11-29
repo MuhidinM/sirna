@@ -7,6 +7,8 @@
  */
 import { type Op } from "../kernel/db";
 import { localDate, logicalDate } from "../kernel/dates";
+import { finishByPreview, finishByShort, newPackTask } from "../features/plan/finishBy";
+import { type PackInput } from "../features/plan/ledger";
 import { formatEstimate } from "../features/plan/now";
 import { maskAmounts, unmask } from "../features/ai/mask";
 import { type PastTask } from "../features/tasks/estimate";
@@ -155,6 +157,8 @@ export interface SmartContext {
   past?: readonly PastTask[];
   /** The phrases learned so far, so accepting can add to them (T-091). */
   aliases?: readonly Alias[];
+  /** The week as the packer sees it, so a finish-by row says what it moves (T-096). */
+  pack?: PackInput;
 }
 
 /** What has to happen outside the ops, after the capture is saved. */
@@ -310,22 +314,44 @@ export function proposal(item: CommandItem, context: SmartContext): Proposal | n
       const read = when(item.by_text, item, nowMs);
       const date = read.date;
       if (!date) return null;
-      // Make room for it comes with the packer (#198); for now the deadline is set.
-      if (target?.kind === "task")
+      const head = `Finish by ${dayLabel(date, nowMs)}`;
+      // The packer makes room for it (T-096): the row says what that moves.
+      const tail = (preview: ReturnType<typeof finishByPreview> | undefined) =>
+        preview ? ` · ${finishByShort(preview)}` : "";
+      if (target?.kind === "task") {
+        // Only a task to do gets one: the packer never places a someday or
+        // waiting task, so its finish-by would plan nothing.
+        if (context.pack && !context.pack.tasks.some((task) => task.id === target.id)) return null;
         return {
-          label: join(`Finish by ${dayLabel(date, nowMs)}: ${target.title}`),
-          ops: [
-            {
-              op: "update",
-              table: "task_items",
-              id: target.id,
-              values: dayValues(target, date, read.minutes, ["due_date"]),
-            },
-          ],
+          label: `${head}: ${target.title}${tail(
+            context.pack && finishByPreview(context.pack, target.id, date),
+          )}`,
+          ops: [{ op: "update", table: "task_items", id: target.id, values: { finish_by: date } }],
         };
+      }
       if (target) return null;
+      // Something new: a task due that day, with the same finish-by.
       const made = taskProposal(item, context, item.by_text);
-      return { ...made, label: `Finish by ${dayLabel(date, nowMs)}: ${made.label}` };
+      const first = made.ops[0];
+      if (first?.op !== "insert") return null;
+      first.values.finish_by = date;
+      const estimate = first.values.estimate_min;
+      const preview =
+        context.pack &&
+        finishByPreview(
+          context.pack,
+          first.id,
+          date,
+          newPackTask({
+            id: first.id,
+            title: item.title,
+            nowMs,
+            areaId: item.area ?? null,
+            estimateMin: typeof estimate === "number" ? estimate : null,
+            dueDate: date,
+          }),
+        );
+      return { ...made, label: `${head}: ${made.label}${tail(preview)}` };
     }
     case "day_mode": {
       const date = item.when_text ? when(item.when_text, item, nowMs).date : logicalDate(nowMs);

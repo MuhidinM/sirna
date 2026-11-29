@@ -87,11 +87,12 @@ pub fn capture_ops_allowed(ops: &[Op]) -> bool {
                 })
         }
         // Smart capture (ADR-0014): `move` and `finish by` change a task's day, nothing
-        // else. A timed task's due and reminder instants move with it.
+        // else. A timed task's due and reminder instants move with it. `payroll by wed`
+        // sets the finish-by the week packer makes room for (T-096).
         Op::Update { table, values, .. } if table == "task_items" => {
             !values.is_empty()
                 && values.iter().all(|(key, value)| match key.as_str() {
-                    "due_date" | "planned_date" => {
+                    "due_date" | "planned_date" | "finish_by" => {
                         value.is_null() || value.as_str().is_some_and(is_iso_date)
                     }
                     "due_at" | "remind_at" => value.is_null() || value.is_i64(),
@@ -569,6 +570,23 @@ mod tests {
         assert!(capture_ops_allowed(&[block("status", "skipped")]));
         assert!(!capture_ops_allowed(&[block("status", "planned")]));
         assert!(!capture_ops_allowed(&[block("title", "x")]));
+        // `payroll by wed` (T-096): a task's finish-by, a date or nothing.
+        let task = |key: &str, value: Value| {
+            let mut values = Map::new();
+            values.insert(key.into(), value);
+            Op::Update {
+                table: "task_items".into(),
+                id: "t".into(),
+                values,
+            }
+        };
+        assert!(capture_ops_allowed(&[task(
+            "finish_by",
+            "2026-12-02".into()
+        )]));
+        assert!(capture_ops_allowed(&[task("finish_by", Value::Null)]));
+        assert!(!capture_ops_allowed(&[task("finish_by", "wed".into())]));
+        assert!(!capture_ops_allowed(&[task("planned_by", "user".into())]));
     }
 
     #[test]

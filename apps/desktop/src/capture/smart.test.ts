@@ -15,6 +15,8 @@ import {
 } from "../features/ai/touchpoints";
 import { mock } from "../features/ai/providers";
 import { plain, runTask } from "../features/ai/task";
+import { shiftDate } from "../features/plan/carry";
+import { type PackInput } from "../features/plan/ledger";
 import { parseCapture } from "./parse";
 import {
   accepted,
@@ -364,14 +366,14 @@ describe("intents become ops (the model decides nothing)", () => {
         remind_at: Date.parse("2026-11-30T15:00:00+03:00"),
       },
     });
-    // `finish by wed` moves the deadline's instant too.
+    // `finish by wed` sets the finish-by only: the deadline and its instant stay (T-096).
     const by = proposal(
       { intent: "finish_by", title: "x", target: "t3", by_text: "wed", confidence: "high" },
       timed,
     );
-    expect(by?.ops[0]).toMatchObject({
-      values: { due_date: "2026-12-02", due_at: Date.parse("2026-12-02T10:00:00+03:00") },
-    });
+    expect(by?.ops).toEqual([
+      { op: "update", table: "task_items", id: "t3", values: { finish_by: "2026-12-02" } },
+    ]);
     // Both instants pass the capture gate, and they are never sent to the model.
     expect(captureOpsAllowed(moved?.ops ?? [])).toBe(true);
     expect(
@@ -388,21 +390,70 @@ describe("intents become ops (the model decides nothing)", () => {
     ).toBeNull();
   });
 
-  it("finish_by: an open task gets the deadline; a new one is a task due that day", () => {
+  it("finish_by: an open task gets the finish-by; a new one is a task due that day with it", () => {
     expect(
       proposal(
         { intent: "finish_by", title: "Payroll", target: "t1", by_text: "wed", confidence: "high" },
         context(),
       )?.ops,
     ).toEqual([
-      { op: "update", table: "task_items", id: "t1", values: { due_date: "2026-12-02" } },
+      { op: "update", table: "task_items", id: "t1", values: { finish_by: "2026-12-02" } },
     ]);
     const made = proposal(
       { intent: "finish_by", title: "Send the deck", by_text: "wed", confidence: "high" },
       context(),
     );
-    expect(made?.ops[0]).toMatchObject({ table: "task_items", values: { due_date: "2026-12-02" } });
+    expect(made?.ops[0]).toMatchObject({
+      table: "task_items",
+      values: { due_date: "2026-12-02", finish_by: "2026-12-02" },
+    });
     expect(made?.label).toBe("Finish by Wed 2 Dec: Send the deck · Wed 2 Dec");
+  });
+
+  it("finish_by: with the week known, the row says what making room moves (T-096)", () => {
+    const today = logicalDate(nowMs);
+    const base = {
+      areaId: null,
+      areaKind: null,
+      dueDate: null,
+      dueAt: null,
+      finishBy: null,
+      plannedBy: "auto" as const,
+      plannedDate: null,
+      createdDate: today,
+    };
+    const pack: PackInput = {
+      today,
+      days: Array.from({ length: 7 }, (_, n) => ({ date: shiftDate(today, n), capacityMin: 60 })),
+      workWeekdays: new Set([1, 2, 3, 4, 5]),
+      reportDaily: new Set(),
+      tasks: [
+        { ...base, id: "a", title: "Tidy", leftMin: 60, createdAt: 1 },
+        { ...base, id: "b", title: "Read", leftMin: 60, createdAt: 2 },
+        { ...base, id: "t1", title: "Payroll report", leftMin: 120, createdAt: 3 },
+      ],
+    };
+    const row = proposal(
+      { intent: "finish_by", title: "Payroll", target: "t1", by_text: "sun", confidence: "high" },
+      { ...context(), pack },
+    );
+    expect(row?.label).toBe("Finish by Tomorrow: Payroll report · moves 2");
+    const fresh = proposal(
+      { intent: "finish_by", title: "Send the deck", by_text: "sun", confidence: "high" },
+      { ...context(), pack },
+    );
+    expect(fresh?.label).toMatch(/^Finish by Tomorrow: Send the deck · Tomorrow · moves \d/);
+    // A task the packer doesn't know (someday, waiting) gets no finish-by.
+    expect(
+      proposal(
+        { intent: "finish_by", title: "Tax", target: "t2", by_text: "sun", confidence: "high" },
+        {
+          ...context(),
+          open: [...open, { id: "t2", title: "Tax return", kind: "task" as const }],
+          pack,
+        },
+      ),
+    ).toBeNull();
   });
 
   it("day_mode: off today calls off the day; another day gets its mark (T-094)", () => {

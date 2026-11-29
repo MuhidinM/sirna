@@ -45,6 +45,7 @@ import {
   VIEWS,
 } from "../features/tasks/list";
 import { Estimate } from "./Estimate";
+import { FinishBy } from "./FinishBy";
 import { IconPlus, IconSearch } from "./icons";
 import { returnsFocus, useEscapeToCancel } from "./keys";
 import { PanelHead } from "./kit";
@@ -453,6 +454,7 @@ function TaskItem({
 }) {
   const [editing, setEditing] = useState(false);
   const [splitting, setSplitting] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const move = (to: "done" | "todo" | "someday" | "dropped") =>
     void transact("user", statusOps(row, to, systemClock.now()), `task:${row.id}`).catch(
@@ -576,6 +578,15 @@ function TaskItem({
                   Split
                 </Button>
               )}
+              {view === "open" && row.status === "todo" && !finishing && (
+                <Button
+                  className="btn-ghost"
+                  {...returnsFocus(`task-finish:${row.id}`)}
+                  onClick={() => setFinishing(true)}
+                >
+                  Finish by…
+                </Button>
+              )}
               {view === "open" && (
                 <Button className="btn-ghost" onClick={() => move("someday")}>
                   Someday
@@ -596,6 +607,9 @@ function TaskItem({
         </span>
       </div>
       {splitting && <SplitForm task={row} onClose={() => setSplitting(false)} />}
+      {finishing && (
+        <FinishBy taskId={row.id} defaultDate={row.due_date} onClose={() => setFinishing(false)} />
+      )}
       {error && (
         <p role="alert" className="error task-error">
           {error}
