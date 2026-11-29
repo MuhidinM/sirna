@@ -264,12 +264,13 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
   const steps = item.steps?.length ? `${item.steps.length} steps` : undefined;
   return {
     label: join(
-      item.title,
+      tagged.title,
       task.dueDate ? dayLabel(task.dueDate, nowMs) : undefined,
       areaName(tagged.area, context.areas),
       tagged.forwardKind && SHOT_KINDS.includes(tagged.forwardKind) ? "Forward (shot)" : undefined,
       guess.source !== "default" ? formatEstimate(guess.minutes) : undefined,
       steps,
+      tagged.interview && "+ 3 prep tasks",
     ),
     ops,
   };

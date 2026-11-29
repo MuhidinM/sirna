@@ -34,6 +34,11 @@ pub const IDLE_MIN: i64 = 5;
 /// A call or timed task: quiet from 5 min before it to 10 min after it starts.
 pub const CALL_BEFORE_MIN: i64 = 5;
 pub const CALL_AFTER_MIN: i64 = 10;
+/// An interview (T-104): quiet from an hour before it, where the call window
+/// doesn't already cover it.
+pub const INTERVIEW_BEFORE_MIN: i64 = 60;
+/// The title every interview task starts with (features/career/interview.ts).
+pub const INTERVIEW_PREFIX: &str = "Interview: ";
 /// The ladder: minutes since the last run ended (or the day started).
 pub const NUDGE1_MIN: i64 = 5;
 pub const NUDGE2_MIN: i64 = 20;
@@ -97,6 +102,8 @@ pub struct PushInput {
     pub dnd_level: Option<u32>,
     pub in_prayer: bool,
     pub in_call: bool,
+    /// Within the hour before an interview, outside its call window (T-104).
+    pub in_interview: bool,
     pub later_until: Option<i64>,
     pub quiet_until: Option<i64>,
     /// Completed run minutes today.
@@ -131,6 +138,7 @@ pub enum Reason {
     Locked,
     Prayer,
     Call,
+    Interview,
     Fullscreen,
     MicInUse,
     DoNotDisturb,
@@ -259,6 +267,9 @@ pub fn decide(input: &PushInput) -> PushDecision {
     if input.in_call {
         return silent(Call);
     }
+    if input.in_interview {
+        return silent(Interview);
+    }
     if input.fullscreen {
         return silent(Fullscreen);
     }
@@ -304,6 +315,41 @@ pub fn call_windows(anchors: &[run_plan::Anchor]) -> Vec<(i64, i64)> {
             )
         })
         .collect()
+}
+
+/// Quiet windows before interviews: from an hour before each to its start
+/// (the call window takes over 5 min before).
+pub fn interview_windows(starts: &[i64]) -> Vec<(i64, i64)> {
+    starts
+        .iter()
+        .map(|at| (at - INTERVIEW_BEFORE_MIN * MINUTE_MS, *at))
+        .collect()
+}
+
+/// Interviews starting within the next hour (or just now): open tasks made
+/// by interview mode, "Interview: <company>" with the company as lead.
+pub fn interview_starts(conn: &Connection, now_ms: i64) -> Vec<i64> {
+    let read = || -> rusqlite::Result<Vec<i64>> {
+        let mut statement = conn.prepare(
+            "SELECT due_at FROM task_items
+             WHERE deleted_at IS NULL AND status = 'todo' AND lead IS NOT NULL
+               AND substr(title, 1, length(?3)) = ?3
+               AND due_at > ?1 AND due_at <= ?2",
+        )?;
+        let rows = statement.query_map(
+            rusqlite::params![
+                now_ms,
+                now_ms + INTERVIEW_BEFORE_MIN * MINUTE_MS,
+                INTERVIEW_PREFIX
+            ],
+            |row| row.get(0),
+        )?;
+        rows.collect()
+    };
+    read().unwrap_or_else(|error| {
+        log::warn!("push: reading interviews failed: {error}");
+        Vec::new()
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +454,9 @@ pub fn db_facts(conn: &Connection, now_ms: i64) -> PushInput {
     let around = (CALL_AFTER_MIN * MINUTE_MS, CALL_BEFORE_MIN * MINUTE_MS);
     let anchors = run_plan::timed_anchors(conn, now_ms - around.0 - 1, now_ms + around.1 + 1)
         .unwrap_or_default();
+    let in_call = inside(&call_windows(&anchors), now_ms);
+    let in_interview =
+        !in_call && inside(&interview_windows(&interview_starts(conn, now_ms)), now_ms);
     PushInput {
         now_ms,
         local_min: session::local_minutes(now_ms),
@@ -423,7 +472,8 @@ pub fn db_facts(conn: &Connection, now_ms: i64) -> PushInput {
         mic_in_use: false,
         dnd_level: None,
         in_prayer: inside(&quiet, now_ms),
-        in_call: inside(&call_windows(&anchors), now_ms),
+        in_call,
+        in_interview,
         later_until: number_setting(conn, LATER_KEY).map(|ms| ms as i64),
         quiet_until: number_setting(conn, QUIET_KEY).map(|ms| ms as i64),
         done_min: conn
@@ -662,6 +712,7 @@ mod tests {
             dnd_level: Some(0),
             in_prayer: false,
             in_call: false,
+            in_interview: false,
             later_until: None,
             quiet_until: None,
             done_min: 0,
@@ -786,6 +837,46 @@ mod tests {
             silent_with(|i| i.in_call = true),
             PushDecision::Silent(Reason::Call)
         );
+    }
+
+    #[test]
+    fn the_hour_before_an_interview_is_silent() {
+        assert_eq!(
+            silent_with(|i| i.in_interview = true),
+            PushDecision::Silent(Reason::Interview)
+        );
+        let windows = interview_windows(&[TEN]);
+        assert!(!inside(&windows, TEN - 60 * MINUTE_MS - 1));
+        assert!(inside(&windows, TEN - 60 * MINUTE_MS));
+        assert!(inside(&windows, TEN - MINUTE_MS));
+        assert!(!inside(&windows, TEN));
+    }
+
+    #[test]
+    fn reads_an_interview_an_hour_ahead_outside_its_call_window() {
+        let conn = open_db();
+        conn.execute(
+            "INSERT INTO task_items (id, title, status, due_at, lead, created_at, updated_at)
+             VALUES ('i', 'Interview: Kifiya', 'todo', ?1, 'kifiya', 0, 0),
+                    ('p', 'Interview prep', 'todo', ?1, NULL, 0, 0)",
+            [TEN + 30 * MINUTE_MS],
+        )
+        .unwrap();
+        let at = |minutes_before: i64| {
+            db_facts(&conn, TEN + 30 * MINUTE_MS - minutes_before * MINUTE_MS)
+        };
+        assert!(!at(61).in_interview);
+        let early = at(60);
+        assert!(early.in_interview && !early.in_call);
+        assert_eq!(decide(&early), PushDecision::Silent(Reason::Interview));
+        assert!(at(30).in_interview);
+        // From 5 min before, the call window covers it.
+        let close = at(5);
+        assert!(close.in_call && !close.in_interview);
+        // A task without the interview mark is only a timed task.
+        conn.execute("DELETE FROM task_items WHERE id = 'i'", [])
+            .unwrap();
+        assert!(!at(30).in_interview);
     }
 
     #[test]

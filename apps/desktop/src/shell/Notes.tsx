@@ -20,6 +20,9 @@ import {
   NOTES_SQL,
   tokens,
 } from "../features/notes/cheat";
+import { systemClock } from "../kernel/clock";
+import { logicalDate } from "../kernel/dates";
+import { Drill, Stories } from "./Career";
 import { IconSearch } from "./icons";
 import { cancelOnEscape, refocusSoon, returnsFocus } from "./keys";
 import { PanelHead, type Tone, toneOf } from "./kit";
@@ -238,12 +241,15 @@ export function Notes({
               </ul>
             )}
           </section>
-        ) : !rows.loading && !notes.loading && cards.length === 0 && notes.rows.length === 0 ? (
-          <p className="empty">
-            No cheat sheets yet. Type <code>pin: …</code> in the capture box to start one.
-          </p>
         ) : (
           <div className="pr-grid">
+            <Drill today={logicalDate(systemClock.now())} />
+            <Stories />
+            {!rows.loading && !notes.loading && cards.length === 0 && notes.rows.length === 0 && (
+              <p className="empty">
+                No cheat sheets yet. Type <code>pin: …</code> in the capture box to start one.
+              </p>
+            )}
             {cards.map((card) => (
               <CardView
                 key={card.key}

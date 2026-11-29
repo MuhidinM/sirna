@@ -354,6 +354,58 @@ export const INSIGHT: AiTask<InsightFacts, { line: string }> = {
   },
 };
 
+// --- STAR drafts for the story bank (T-104) ----------------------------------------
+
+export interface StarFacts {
+  /** Your rough words about one story, as typed. */
+  story: string;
+}
+
+/** Situation, task, action, result: at most 2 sentences each. */
+export interface StarReply {
+  s: string;
+  t: string;
+  a: string;
+  r: string;
+}
+
+export const STAR_PARTS = ["s", "t", "a", "r"] as const;
+export const STAR_MAX_SENTENCES = 2;
+
+/** Sentences in a text: ends of . ! ? followed by a space or the end. */
+export function sentences(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/(?<=[.!?])\s+(?=\S)/).length;
+}
+
+export const STAR: AiTask<StarFacts, StarReply> = {
+  id: "star",
+  version: "1",
+  schema: s.object({
+    s: s.string({ maxLength: 320, description: "Situation: at most 2 sentences" }),
+    t: s.string({ maxLength: 320, description: "Task: at most 2 sentences" }),
+    a: s.string({ maxLength: 320, description: "Action: at most 2 sentences" }),
+    r: s.string({ maxLength: 320, description: "Result: at most 2 sentences" }),
+  }),
+  system: SYSTEM,
+  facts: (f) => `the story in their own rough words: ${f.story}`,
+  ask: () =>
+    "Shape the story into a STAR interview answer in the first person: Situation, Task, Action, " +
+    "Result, at most 2 short sentences each. Use only what the story says. Add no numbers, names " +
+    "or results it doesn't give; if it gives no result, say what changed in plain words.",
+  ground: (output, input) => {
+    for (const part of STAR_PARTS) {
+      if (!output[part].trim()) return `${part} is empty`;
+      if (sentences(output[part]) > STAR_MAX_SENTENCES) return `${part} has more than 2 sentences`;
+    }
+    return groundText(
+      STAR_PARTS.map((part) => output[part]),
+      STAR.facts(input),
+    );
+  },
+};
+
 // --- Smart capture in your own words (T-090, ADR-0014) ------------------------------
 
 /** The closed list of things a line can ask for. App code does each one; the model only names it. */

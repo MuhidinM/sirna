@@ -19,6 +19,7 @@ import { transferAmounts } from "../features/money/accounts";
 import { type Rates, toEtb } from "../features/money/currency";
 import { transferSaving } from "../features/savings/savings";
 import { type ForwardKind, forwardTag, tagTask } from "../features/forward/tag";
+import { TASK_VERBS } from "./verbs";
 
 export const PARSER_ID = "capture@1";
 
@@ -58,6 +59,11 @@ export type Parsed =
       forwardKind?: ForwardKind;
       /** The company or contact a shot is for, lowercase. */
       lead?: string;
+      /**
+       * `kifiya interview tue 10am` (T-104): the company, as shown. The task
+       * becomes "Interview: Kifiya" with three prep tasks (features/career).
+       */
+      interview?: string;
     }
   | MoneyItem
   /**
@@ -565,62 +571,6 @@ function readTransfer(text: string, options: ParseOptions): Parsed | undefined {
     date: logicalDate(options.nowMs),
   };
 }
-
-/** Verbs that make an undated line a task rather than a loose note. */
-const TASK_VERBS = new Set([
-  "call",
-  "email",
-  "mail",
-  "text",
-  "message",
-  "buy",
-  "send",
-  "book",
-  "fix",
-  "pay",
-  "finish",
-  "write",
-  "read",
-  "review",
-  "submit",
-  "apply",
-  "update",
-  "prepare",
-  "check",
-  "clean",
-  "cancel",
-  "renew",
-  "order",
-  "pick",
-  "collect",
-  "meet",
-  "visit",
-  "learn",
-  "practice",
-  "practise",
-  "study",
-  "ask",
-  "reply",
-  "follow",
-  "start",
-  "plan",
-  "go",
-  "get",
-  "make",
-  "print",
-  "sign",
-  "register",
-  "return",
-  "schedule",
-  "deploy",
-  "push",
-  "test",
-  "build",
-  "design",
-  "refactor",
-  "install",
-  "upload",
-]);
 
 /** A task verb opens the line, and it isn't "pay": "pay abel tonight 8" stays money. */
 function startsWithTaskVerb(text: string): boolean {

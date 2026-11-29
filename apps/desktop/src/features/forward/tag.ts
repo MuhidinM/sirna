@@ -4,6 +4,7 @@
  * rows both tag through here, so "apply to Kifiya" counts the same either way.
  * Pure: no database, no clock.
  */
+import { interviewTitle, readInterview } from "../career/interview";
 
 export type ForwardKind = "apply" | "reach" | "follow" | "prep" | "learn";
 
@@ -144,8 +145,25 @@ export function tagTask<
     areaKnown?: boolean;
     forwardKind?: ForwardKind;
     lead?: string;
+    dueDate?: string;
+    interview?: string;
   },
 >(task: T, areas: readonly { id: string; name: string }[] = []): T {
+  // `kifiya interview tue 10am` (T-104): an interview needs its day.
+  const met = task.dueDate ? readInterview(task.title) : null;
+  if (met) {
+    const interview: T = {
+      ...task,
+      title: interviewTitle(met.company),
+      interview: met.company,
+      lead: met.lead,
+    };
+    if (!task.area && areas.some((area) => area.id === "jobhunt")) {
+      interview.area = "jobhunt";
+      interview.areaKnown = true;
+    }
+    return interview;
+  }
   const tag = forwardTag(task.title, task.area === "jobhunt");
   if (!tag) return task;
   if (
