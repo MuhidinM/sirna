@@ -664,12 +664,19 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
 pub fn show_break(app: &AppHandle, rest: Rest) {
     let text = break_toast(rest);
     let handle = app.clone();
-    let result = notify::show(app, &text.title, &text.body, &text.buttons, move |action| {
-        if action.as_deref() == Some("extend") {
-            let id = focus::new_id(clock::now_ms());
-            focus::dispatch(&handle, focus::Event::Extend { id });
-        }
-    });
+    let result = notify::show(
+        app,
+        notify::Kind::Normal,
+        &text.title,
+        &text.body,
+        &text.buttons,
+        move |action| {
+            if action.as_deref() == Some("extend") {
+                let id = focus::new_id(clock::now_ms());
+                focus::dispatch(&handle, focus::Event::Extend { id });
+            }
+        },
+    );
     if let Err(error) = result {
         log::warn!("could not show the break toast: {error}");
     }
