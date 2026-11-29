@@ -150,9 +150,10 @@ export function App() {
   }, []);
 
   const home = () => setScreen("today");
-  const go = (page: Page) => {
+  // `addFor`: Money opens its add form on that date (the blank-day question).
+  const go = (page: Page, addFor: string | null = null) => {
     setRebuild(false);
-    setMoneyFor(null);
+    setMoneyFor(addFor);
     // Opening Cheat sheets from the sidebar starts with an empty search.
     if (page === "notes") setNotes((old) => ({ query: "", visit: old.visit + 1 }));
     setScreen(page);
@@ -189,13 +190,7 @@ export function App() {
     page = <Notes key={notes.visit} initialQuery={notes.query} onClose={home} />;
   else
     page = (
-      <Today
-        onOpenMoney={(date) => {
-          setMoneyFor(date ?? null);
-          go("money");
-        }}
-        onOpenPlan={() => go("weekcard")}
-      />
+      <Today onOpenMoney={(date) => go("money", date ?? null)} onOpenPlan={() => go("weekcard")} />
     );
   return (
     <div className="app-shell">
