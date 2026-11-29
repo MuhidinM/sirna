@@ -124,7 +124,7 @@ export function holidayAsk(
   };
 }
 
-/** "Genna on Thu" (with "(about)" when the moon decides). */
+/** "Genna on Thu", or "Eid al-Fitr on Sun (by the moon, ±1 day)" when the moon decides. */
 export function askText(ask: HolidayAsk): string {
   return `${ask.name} on ${weekdayName(ask.date)}${ask.approx ? " (by the moon, ±1 day)" : ""}`;
 }
