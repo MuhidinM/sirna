@@ -192,6 +192,8 @@ export function splitOps(
         deadline_stale: task.deadline_stale ?? 0,
         project_id: task.project_id ?? null,
         estimate_min: step.minutes,
+        // The AI sized each step, so the row says "AI guess", not "your typing".
+        estimate_source: "ai",
         origin: `split:${task.id}`,
         // In order: step 2 is offered once step 1 is done (T-051).
         parent_id: parent,

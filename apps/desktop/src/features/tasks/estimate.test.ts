@@ -202,10 +202,16 @@ describe("captured tasks keep where their time came from", () => {
       `INSERT INTO task_items (id, title, status, area_id, created_at, updated_at, completed_at)
        VALUES ('d1', 'Fix bug', 'done', 'joba', 1, 1, 5), ('o1', 'Open one', 'todo', 'joba', 1, 1, NULL)`,
     );
+    // A done step of d1 is part of it, not a past task of its own.
+    c.run(
+      `INSERT INTO task_items (id, title, status, area_id, parent_id, step_no, created_at, updated_at, completed_at)
+       VALUES ('d1s', 'Outline', 'done', 'joba', 'd1', 1, 1, 1, 4)`,
+    );
     c.run(
       `INSERT INTO focus_sessions (id, kind, task_id, area_id, started_at, planned_min, ended_at, paused_ms)
        VALUES ('s1', 'focus', 'd1', 'joba', 0, 45, 2400000, 0),
-              ('s2', 'focus', 'o1', 'joba', 0, 25, 600000, 0)`,
+              ('s2', 'focus', 'o1', 'joba', 0, 25, 600000, 0),
+              ('s3', 'focus', 'd1s', 'joba', 0, 25, 600000, 0)`,
     );
     expect(c.all(PAST_EFFORT_SQL)).toEqual([{ title: "Fix bug", area_id: "joba", minutes: 40 }]);
   });

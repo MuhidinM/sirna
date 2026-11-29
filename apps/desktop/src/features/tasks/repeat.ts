@@ -23,8 +23,8 @@ export function onOrAfter(rule: Rule, date: string): string | null {
 
 /** Done repeating tasks that have no next copy yet. */
 export const REPEAT_DUE_SQL = `
-  SELECT t.id, t.title, t.area_id, t.project_id, t.estimate_min, t.repeat_json, t.due_date,
-         t.completed_at
+  SELECT t.id, t.title, t.area_id, t.project_id, t.estimate_min, t.estimate_source,
+         t.estimate_basis, t.repeat_json, t.due_date, t.completed_at
   FROM task_items t
   WHERE t.deleted_at IS NULL AND t.status = 'done' AND t.repeat_json IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM task_items n WHERE n.repeat_of = t.id AND n.deleted_at IS NULL)`;
@@ -48,6 +48,9 @@ export interface RepeatRow {
   area_id: string | null;
   project_id: string | null;
   estimate_min: number | null;
+  /** Where the time came from (T-091): the copy keeps it, so "AI guess" stays one. */
+  estimate_source?: string | null;
+  estimate_basis?: string | null;
   repeat_json: string;
   due_date: string | null;
   completed_at: number | null;
@@ -77,6 +80,8 @@ export function nextCopyOps(task: RepeatRow, today: string, id = copyId(task.id)
         area_id: task.area_id,
         project_id: task.project_id,
         estimate_min: task.estimate_min,
+        estimate_source: task.estimate_source ?? null,
+        estimate_basis: task.estimate_basis ?? null,
         due_date: next,
         repeat_json: task.repeat_json,
         repeat_of: task.id,

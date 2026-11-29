@@ -23,12 +23,17 @@ export interface PastTask {
   minutes: number;
 }
 
-/** Done top-level tasks with the focus time they really took, newest first. */
+/**
+ * Done top-level tasks with the focus time they really took, newest first.
+ * Split steps are left out: they are parts of a task, so they would pull the
+ * area's usual time down for the whole tasks you capture.
+ */
 export const PAST_EFFORT_SQL = `
   SELECT t.title, t.area_id, SUM(s.minutes) AS minutes
   FROM task_items AS t
   JOIN v_focus_share AS s ON s.task_id = t.id
   WHERE t.status = 'done' AND t.deleted_at IS NULL AND t.area_id IS NOT NULL
+    AND t.parent_id IS NULL
   GROUP BY t.id
   HAVING SUM(s.minutes) >= 1
   ORDER BY MAX(t.completed_at) DESC
