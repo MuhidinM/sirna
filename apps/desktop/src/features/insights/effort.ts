@@ -1,6 +1,6 @@
 /**
  * Effort against return (T-080; R-PRG-06, R-MON-15): what each job pays per
- * worked hour, how that moves, the job days skipped, areas left under their
+ * worked hour (per focused hour after the switch to open days, #200), how that moves, the job days skipped, areas left under their
  * target week after week, and unused gaps between job blocks. Every number is
  * worked out here and tested; each insight shows only once its data is there.
  * "Worked job hours" are the job's blocks that were not skipped or moved, the
@@ -27,15 +27,28 @@ export interface EffortInsight {
 
 // --- SQL ------------------------------------------------------------------------
 
-/** Minutes of each job's blocks per month between ?1 and ?2; skipped or moved ones and deleted jobs left out. */
+/**
+ * Minutes of each job per month between ?1 and ?2, deleted jobs left out. Days
+ * before ?3 (the switch to open days, `openParam` in rate.ts) count the job's
+ * blocks, skipped or moved ones left out; days from ?3 on count its shared
+ * focus minutes (v_focus_share), as rate.ts does.
+ */
 export const JOB_MONTH_MINUTES_SQL = `
-  SELECT b.area_id, a.name, substr(b.logical_date, 1, 7) AS month,
-         sum((b.end_at - b.start_at) / 60000) AS minutes
-  FROM day_blocks b
-  JOIN area_items a ON a.id = b.area_id AND a.kind = 'work' AND a.deleted_at IS NULL
-  WHERE b.deleted_at IS NULL AND b.status NOT IN ('skipped', 'moved')
-    AND b.logical_date >= ?1 AND b.logical_date <= ?2
-  GROUP BY b.area_id, month`;
+  SELECT area_id, name, month, CAST(ROUND(SUM(minutes)) AS INTEGER) AS minutes FROM (
+    SELECT b.area_id, a.name, substr(b.logical_date, 1, 7) AS month,
+           (b.end_at - b.start_at) / 60000 AS minutes
+    FROM day_blocks b
+    JOIN area_items a ON a.id = b.area_id AND a.kind = 'work' AND a.deleted_at IS NULL
+    WHERE b.deleted_at IS NULL AND b.status NOT IN ('skipped', 'moved')
+      AND b.logical_date >= ?1 AND b.logical_date <= ?2 AND b.logical_date < ?3
+    UNION ALL
+    SELECT s.area_id, a.name, substr(date(s.started_at / 1000, 'unixepoch'), 1, 7) AS month,
+           s.minutes
+    FROM v_focus_share AS s
+    JOIN area_items a ON a.id = s.area_id AND a.kind = 'work' AND a.deleted_at IS NULL
+    WHERE date(s.started_at / 1000, 'unixepoch') >= MAX(?1, ?3)
+      AND date(s.started_at / 1000, 'unixepoch') <= ?2)
+  GROUP BY area_id, month`;
 
 /** Pay received per job, month and currency between ?1 and ?2. */
 export const JOB_MONTH_PAY_SQL = `
@@ -163,9 +176,9 @@ export function compareRates(month: JobRate[]): RateCompare | null {
   return { best, other, ratio: Math.floor(ratio * 10 + 1e-9) / 10 };
 }
 
-/** The Dashboard line: ratio only, no amounts. */
-export function compareText(compare: RateCompare): string {
-  return `${compare.best.name} pays ${compare.ratio}× ${compare.other.name} per hour worked.`;
+/** The Dashboard line: ratio only, no amounts. `hour`: `hourWord` in rate.ts. */
+export function compareText(compare: RateCompare, hour: string = "hour worked"): string {
+  return `${compare.best.name} pays ${compare.ratio}× ${compare.other.name} per ${hour}.`;
 }
 
 // --- The AI's wording of the Dashboard line ---------------------------------------
@@ -204,9 +217,29 @@ export function insightWordingOps(template: string, text: string): Op[] {
 }
 
 /** The Money line: the ratio with each job's birr per hour (rounded down to whole birr). */
-export function compareMoneyText(compare: RateCompare): string {
+export function compareMoneyText(compare: RateCompare, hour: string = "hour worked"): string {
   const birr = (rate: JobRate) => formatAmount(toBirr(exactRate(rate) ?? 0));
-  return `${compare.best.name} pays ${compare.ratio}× ${compare.other.name} per hour worked (about ${birr(compare.best)} against ${birr(compare.other)}).`;
+  return `${compare.best.name} pays ${compare.ratio}× ${compare.other.name} per ${hour} (about ${birr(compare.best)} against ${birr(compare.other)}).`;
+}
+
+// --- After the switch to open days (#200, ADR 0013) -----------------------------
+
+/** Months the rate trend stays quiet after the switch: its usual is still block hours. */
+export const DRIFT_MUTE_MONTHS = 2;
+
+/**
+ * What the switch to open days quiets on `today`: the rate trend for 2 months
+ * (a focused hour is not a block hour, so the change would be the switch),
+ * and the skipped job days for good (there are no job blocks to skip).
+ */
+export function effortMutes(
+  openSince: string | null | undefined,
+  today: string,
+): { drift: boolean; skips: boolean } {
+  if (!openSince || today < openSince) return { drift: false, skips: false };
+  const [y = 0, m = 1, d = 1] = openSince.split("-").map(Number);
+  const until = new Date(Date.UTC(y, m - 1 + DRIFT_MUTE_MONTHS, d)).toISOString().slice(0, 10);
+  return { drift: today < until, skips: true };
 }
 
 // --- 2. Rate trend against your 3-month usual ------------------------------------

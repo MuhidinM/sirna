@@ -1,19 +1,47 @@
 /**
  * Birr per hour for each job (T-073; proposal 2.7): pay received this month
- * ÷ hours of that job's blocks, so a third job can be weighed. Hours come from
- * the days Sirna planned (a day the app never opened has no blocks). Pure.
+ * ÷ that job's hours, so a third job can be weighed. Before the switch to open
+ * days hours come from the days Sirna planned (a day the app never opened has
+ * no blocks); from it on, from your focused minutes in runs (#200). Pure.
  */
 import { type Santim, SANTIM_PER_BIRR } from "../../kernel/money";
 import { convert, newConversion, type Rates, rowCurrencySql } from "./currency";
 
-/** Minutes of each job's blocks between ?1 and ?2, up to now (?3); skipped or moved ones left out. */
+/**
+ * The open-days day (`plan.open_since`) as a parameter: before it, hours are
+ * the job's blocks; from it on, the job's focused minutes in runs (ADR 0013).
+ * Before the switch every day is a block day.
+ */
+export const NOT_OPEN = "9999-12-31";
+export const openParam = (openSince: string | null | undefined): string => openSince ?? NOT_OPEN;
+
+/**
+ * Minutes of each job between ?1 and ?2, up to now (?3). Days before ?4 (the
+ * switch to open days, `openParam`) count the job's blocks, skipped or moved
+ * ones left out; days from ?4 on count its shared focus minutes
+ * (v_focus_share, the same as JOB_SHARE_MINUTES_SQL in focus/share.ts).
+ */
 export const JOB_MINUTES_SQL = `
-  SELECT b.area_id, a.name, sum((MIN(b.end_at, ?3) - b.start_at) / 60000) AS minutes
-  FROM day_blocks b
-  JOIN area_items a ON a.id = b.area_id AND a.kind = 'work'
-  WHERE b.deleted_at IS NULL AND b.status NOT IN ('skipped', 'moved')
-    AND b.logical_date >= ?1 AND b.logical_date <= ?2 AND b.start_at < ?3
-  GROUP BY b.area_id`;
+  SELECT area_id, name, CAST(ROUND(SUM(minutes)) AS INTEGER) AS minutes FROM (
+    SELECT b.area_id, a.name, (MIN(b.end_at, ?3) - b.start_at) / 60000 AS minutes
+    FROM day_blocks b
+    JOIN area_items a ON a.id = b.area_id AND a.kind = 'work'
+    WHERE b.deleted_at IS NULL AND b.status NOT IN ('skipped', 'moved')
+      AND b.logical_date >= ?1 AND b.logical_date <= ?2 AND b.start_at < ?3
+      AND b.logical_date < ?4
+    UNION ALL
+    SELECT s.area_id, a.name, s.minutes
+    FROM v_focus_share AS s
+    JOIN area_items a ON a.id = s.area_id AND a.kind = 'work'
+    WHERE date(s.started_at / 1000, 'unixepoch') >= MAX(?1, ?4)
+      AND date(s.started_at / 1000, 'unixepoch') <= ?2
+      AND s.started_at < ?3)
+  GROUP BY area_id`;
+
+/** How an hour is named: a worked (block) hour before the switch, a focused one after. */
+export function hourWord(openSince: string | null | undefined, to: string): string {
+  return openSince && to >= openSince ? "focused hour" : "hour worked";
+}
 
 /** Pay received per job and currency between ?1 and ?2. */
 export const JOB_PAY_SQL = `
