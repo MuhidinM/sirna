@@ -1605,10 +1605,8 @@ fn dispatch_with(app: &AppHandle, event: Event, run_end_toast: bool) -> Vec<Effe
     let toasts: Vec<Effect> = effects
         .iter()
         .filter(|effect| {
-            matches!(
-                effect,
-                Effect::BreakStarted { .. } | Effect::BreakOver
-            ) || (run_end_toast && matches!(effect, Effect::RunEnded { .. }))
+            matches!(effect, Effect::BreakStarted { .. } | Effect::BreakOver)
+                || (run_end_toast && matches!(effect, Effect::RunEnded { .. }))
         })
         .cloned()
         .collect();

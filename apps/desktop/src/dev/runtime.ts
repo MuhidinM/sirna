@@ -6,7 +6,7 @@
  * World the harness supplies
  * (one shared database and machine), so tests can drive it in node too.
  */
-import { type Conn, inTransaction } from "./conn";
+import { type Conn, first, inTransaction } from "./conn";
 import {
   addOtherBlock,
   afterComplete,
