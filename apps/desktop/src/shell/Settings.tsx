@@ -844,17 +844,20 @@ function Jump() {
         setActive(SECTIONS[SECTIONS.length - 1]?.id ?? "");
         return;
       }
-      // The section across the line 140 px down; in two columns, the first
-      // of the two. Between sections, the last one that started above it.
+      // The section whose top most recently passed the line 140 px down.
+      // Sections in both columns count, so a right-column section you
+      // jumped to is marked; on a tie the left one (first in order) wins.
       let current: string = SECTIONS[0]?.id ?? "";
-      let across: string | null = null;
+      let best = -Infinity;
       for (const section of SECTIONS) {
         const rect = document.getElementById(section.id)?.getBoundingClientRect();
-        if (!rect || rect.top - top > 140) continue;
+        if (!rect) continue;
+        const offset = rect.top - top;
+        if (offset > 140 || offset <= best) continue;
+        best = offset;
         current = section.id;
-        if (across === null && rect.bottom - top > 140) across = section.id;
       }
-      setActive(across ?? current);
+      setActive(current);
     };
     update();
     scroller.addEventListener("scroll", update, { passive: true });
