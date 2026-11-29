@@ -387,3 +387,82 @@ body {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* The check-out (T-088): a card on top of a run sheet, or the whole sheet. */
+.setup-checkout[hidden],
+.setup-checkout-rows[hidden],
+.setup-checkout-ask[hidden] {
+  display: none;
+}
+
+.setup-checkout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--canvas-2);
+}
+
+.setup-checkout-line {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--canvas-ink-2);
+}
+
+/* Check-out mode: only the check-out, the message and the footer show. */
+.setup.checkout-only > :not(.setup-head, .setup-checkout, .setup-message, .setup-foot) {
+  display: none;
+}
+
+.setup.checkout-only .setup-checkout {
+  padding: 0;
+  background: none;
+}
+
+.setup-checkout-rows li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.setup-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-6);
+  font-size: var(--text-sm);
+}
+
+.setup-left-value {
+  font-weight: 600;
+  margin-right: var(--space-1);
+}
+
+.setup-chip {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--canvas-ink-2);
+  background: none;
+  border: 1px solid var(--canvas-ink-3);
+  border-radius: 999px;
+  padding: 0 var(--space-2);
+  cursor: pointer;
+}
+
+.setup-chip[aria-pressed="true"] {
+  color: var(--canvas);
+  background: var(--canvas-ink);
+  border-color: var(--canvas-ink);
+}
+
+.setup-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.setup-step {
+  margin-left: var(--space-6);
+  font-size: var(--text-sm);
+}

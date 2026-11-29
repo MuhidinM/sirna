@@ -344,7 +344,8 @@ pub fn call_off_text(result: &CallOff, today: &str, tomorrow: &str) -> String {
 }
 
 /// Call off the day from anywhere (tray, Today, widget, capture): the run
-/// ends through focus.rs's stop path, then the mark is written. Everything
+/// ends through focus.rs's stop path (no check-out toast; it stays pending),
+/// then the mark is written. Everything
 /// that reads the day is told.
 pub fn call_off_app(app: &AppHandle, reason: &str, raw_id: Option<i64>) -> Result<CallOff, String> {
     let running = app
@@ -354,7 +355,7 @@ pub fn call_off_app(app: &AppHandle, reason: &str, raw_id: Option<i64>) -> Resul
         .current
         .is_some();
     if running {
-        focus::dispatch(app, focus::Event::Stop);
+        focus::dispatch_quiet(app, focus::Event::Stop);
     }
     let result = {
         let db = app.state::<Db>();

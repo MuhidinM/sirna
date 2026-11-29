@@ -31,6 +31,13 @@ import {
 } from "./commands";
 import { emptyMachine, refreshDone, restore, setupInfo, status, type SetupTarget } from "./focus";
 import {
+  answer as checkoutAnswer,
+  checkoutSheet,
+  pending as pendingCheckout,
+  undo as checkoutUndo,
+} from "./checkout";
+import { type TaskAnswer } from "../features/focus/checkout";
+import {
   dayCallOff,
   dayResume,
   focusControl,
@@ -112,8 +119,22 @@ export async function install(): Promise<void> {
     machine: (state.machine ??= emptyMachine()),
     nextCounter: () => state.counter++,
     emit,
-    toast: (toast) => state.toasts.push(toast),
+    // notify::show_tagged: a newer toast with the same tag replaces the older one.
+    toast: (toast) => {
+      if (toast.tag) state.toasts = state.toasts.filter((old) => old.tag !== toast.tag);
+      state.toasts.push(toast);
+    },
   });
+
+  /** windows::spawn_open_checkout: the sheet in check-out mode for `session`. */
+  const openCheckout = (state: SharedState, session: string | null, args: Args) => {
+    const id = session ?? pendingCheckout(store.conn) ?? null;
+    if (id === null) return;
+    state.pendingSetup = null;
+    state.pendingCheckout = id;
+    state.windows.push({ at: now(), command: "checkout_open", page: "setup.html", args });
+  };
+  const CHECKOUT_TABLES = ["task_items", "focus_sessions", "focus_run_tasks"];
 
   /** A Rust command that writes: under the lock, then "data-changed" as Rust emits it. */
   const command =
@@ -239,6 +260,41 @@ export async function install(): Promise<void> {
     focus_setup_open: (a) =>
       windowEvent("focus_setup_open", "setup.html", a, (state) => {
         state.pendingSetup = typeof a.blockId === "string" ? a.blockId : null;
+        state.pendingCheckout = null;
+      }),
+
+    // The check-out (checkout.rs).
+    checkout_info: async () => {
+      await store.sync();
+      return checkoutSheet(store.conn, store.state().pendingCheckout ?? null);
+    },
+    checkout_answer: (a) =>
+      store.write((state, emit) => {
+        const how = String(a.answer);
+        const tasks = (Array.isArray(a.tasks) ? a.tasks : []) as TaskAnswer[];
+        if (how !== "all" && how !== "none" && how !== "some")
+          throw `Unknown check-out answer: ${how}`;
+        checkoutAnswer(
+          store.conn,
+          String(a.sessionId),
+          how === "some" ? { some: tasks } : how,
+          now(),
+        );
+        state.pendingCheckout = null;
+        emit("data-changed", CHECKOUT_TABLES);
+        emit("focus-changed", null);
+        return null;
+      }),
+    checkout_undo: (a) =>
+      store.write((_state, emit) => {
+        checkoutUndo(store.conn, String(a.sessionId), now());
+        emit("data-changed", CHECKOUT_TABLES);
+        return null;
+      }),
+    checkout_open: (a) =>
+      store.write((state) => {
+        openCheckout(state, typeof a.sessionId === "string" ? a.sessionId : null, a);
+        return null;
       }),
     open_notes: (a) => {
       const pending = `notes:${[...String(a.query ?? "")].slice(0, 200).join("")}`;
@@ -371,14 +427,15 @@ export async function install(): Promise<void> {
     get toasts() {
       return store.state().toasts;
     },
-    /** Presses a button on the newest toast that has it ("extend", "start", "done:yes"…). */
+    /** Presses a button on the newest toast that has it ("checkout:all", "keep", "start"…). */
     pressToast: (action: string) =>
       store.write((state, emit) => {
         const toast = [...state.toasts]
           .reverse()
           .find((entry) => entry.buttons.some((button) => button.action === action));
         if (!toast) throw new Error(`No toast with a "${action}" button`);
-        toastAction(world(state, emit), toast, action, now());
+        if (toastAction(world(state, emit), toast, action, now()) === "open-checkout")
+          openCheckout(state, toast.sessionId ?? null, { sessionId: toast.sessionId });
         return null;
       }),
     /** focus_status, synchronously. */

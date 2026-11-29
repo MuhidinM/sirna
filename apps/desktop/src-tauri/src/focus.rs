@@ -17,7 +17,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::clock;
 use crate::db::Db;
-use crate::notify::{self, Button};
 
 const MINUTE_MS: i64 = 60_000;
 /// Sessions less than this apart count as "in a row".
@@ -32,6 +31,14 @@ pub const SLEEP_GRACE_MS: i64 = 30 * MINUTE_MS;
 pub const EXTEND_MIN: i64 = 5;
 /// A run's length when none is given (plan v3: 30 min, Enter to start).
 pub const RUN_MIN: i64 = 30;
+/// The starter: a short run when starting is the hard part. It ends with
+/// "Keep going +20?" (src/features/focus/runPlan.ts STARTER_MIN).
+pub const STARTER_MIN: i64 = 10;
+/// What "Keep going" adds after a starter.
+pub const KEEP_GOING_MIN: i64 = 20;
+/// The timer ticks at least once a minute; a longer gap while a run is on
+/// means the PC slept (T-089): the run closes at the last tick seen.
+pub const SLEEP_JUMP_MS: i64 = 2 * MINUTE_MS;
 /// A task done live teaches its time when at least this share of its effort
 /// was spent while it was the only lane running.
 pub const CLEAN_SHARE: f64 = 0.7;
@@ -136,6 +143,8 @@ pub struct Session {
     pub lanes: Vec<Lane>,
     /// A break or "+5 min": the run it follows.
     pub run_of: Option<String>,
+    /// A 10-minute starter: it ends with "Keep going +20?".
+    pub starter: bool,
 }
 
 impl Session {
@@ -218,6 +227,8 @@ pub struct Context {
     pub break_min: i64,
     /// The run's tasks (a block's task, or the tasks a run was started with).
     pub lanes: Vec<Lane>,
+    /// A 10-minute starter run.
+    pub starter: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -315,6 +326,17 @@ pub enum Effect {
         task_id: String,
         at: i64,
     },
+    /// A run's focus part ended while you were there (it completed or you
+    /// stopped it): the check-out toast (T-088). Not after a sleep.
+    RunEnded {
+        id: String,
+        starter: bool,
+    },
+    /// "+5 min" carried the run's open tasks on: its check-out is not asked.
+    Continued {
+        run_id: String,
+        at: i64,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -323,10 +345,53 @@ pub struct Machine {
     /// Focus sessions completed in the current row.
     pub in_row: u32,
     pub last_focus_end: Option<i64>,
+    /// The caller ticks at least once a minute (the timer thread): a gap of
+    /// more than SLEEP_JUMP_MS between events while a run is on is a sleep.
+    /// Off where time is driven in jumps (tests, the dev harness).
+    pub minute_ticks: bool,
+    /// When the machine last saw an event (with minute_ticks).
+    pub last_tick: Option<i64>,
 }
 
 impl Machine {
     pub fn handle(&mut self, event: Event, now: i64) -> Vec<Effect> {
+        let mut effects = self.slept(now);
+        if self.minute_ticks {
+            self.last_tick = Some(now);
+        }
+        effects.extend(self.handle_awake(event, now));
+        effects
+    }
+
+    /// The PC slept through part of a run (T-089): it closes at the last
+    /// tick seen, its lanes stop there, no break starts and the row is over.
+    /// The check-out stays pending (no toast: you were away).
+    fn slept(&mut self, now: i64) -> Vec<Effect> {
+        let Some(last) = self.last_tick.filter(|_| self.minute_ticks) else {
+            return vec![];
+        };
+        let running = self
+            .current
+            .as_ref()
+            .is_some_and(|s| s.kind == Kind::Focus && s.paused_at.is_none());
+        if now - last <= SLEEP_JUMP_MS || !running {
+            return vec![];
+        }
+        let Some(mut session) = self.current.take() else {
+            return vec![];
+        };
+        let at = last.min(session.ends_at()).max(session.started_at);
+        session.end_lanes(at);
+        self.in_row = 0;
+        self.last_focus_end = Some(at);
+        vec![Effect::Close {
+            id: session.id,
+            at,
+            outcome: Outcome::Interrupted,
+        }]
+    }
+
+    fn handle_awake(&mut self, event: Event, now: i64) -> Vec<Effect> {
         match event {
             Event::Start { context, force, id } => self.start(context, force, id, now),
             Event::Tick => self.tick(now),
@@ -490,6 +555,7 @@ impl Machine {
             distractions: 0,
             lanes: context.lanes,
             run_of: None,
+            starter: context.starter,
         };
         // The first open task's lane starts with the run.
         let opened = session
@@ -546,6 +612,14 @@ impl Machine {
                     at: ended,
                     outcome: Outcome::Completed,
                 }];
+                // Only a run has a check-out; a block, area or "Just focus"
+                // session gets the plain break toast.
+                if !session.lanes.is_empty() {
+                    effects.push(Effect::RunEnded {
+                        id: session.id.clone(),
+                        starter: session.starter,
+                    });
+                }
                 if minutes == 0 {
                     self.current = None;
                     effects.push(Effect::BreakOver);
@@ -567,6 +641,7 @@ impl Machine {
                     distractions: 0,
                     lanes: session.carried_lanes(true),
                     run_of: session.run_of.clone().or_else(|| Some(session.id.clone())),
+                    starter: false,
                 };
                 effects.push(Effect::Save(rest.clone()));
                 effects.push(Effect::BreakStarted {
@@ -625,11 +700,20 @@ impl Machine {
                     effects.push(Effect::Save(session.clone()));
                 }
                 session.end_lanes(now);
+                let focus = session.kind == Kind::Focus;
                 effects.push(Effect::Close {
-                    id: session.id,
+                    id: session.id.clone(),
                     at: now,
                     outcome: Outcome::Stopped,
                 });
+                // A stopped run is checked out, but a stopped starter is not
+                // asked to keep going: you just chose to stop.
+                if focus && !session.lanes.is_empty() {
+                    effects.push(Effect::RunEnded {
+                        id: session.id,
+                        starter: false,
+                    });
+                }
                 effects
             }
             None => vec![],
@@ -659,18 +743,23 @@ impl Machine {
             distractions: 0,
             lanes: current.carried_lanes(false),
             run_of: current.run_of.clone(),
+            starter: false,
         };
         // The extra minutes don't count as another session in the row.
         self.in_row = self.in_row.saturating_sub(1);
         self.current = Some(focus.clone());
-        vec![
+        let mut effects = vec![
             Effect::Close {
                 id: current.id,
                 at: now,
                 outcome: Outcome::Stopped,
             },
             Effect::Save(focus),
-        ]
+        ];
+        if let Some(run_id) = current.run_of {
+            effects.push(Effect::Continued { run_id, at: now });
+        }
+        effects
     }
 }
 
@@ -776,8 +865,9 @@ pub fn new_id(now: i64) -> String {
 fn save(conn: &Connection, session: &Session) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO focus_sessions
-           (id, block_id, area_id, task_id, kind, started_at, planned_min, paused_at, paused_ms, extended, run_of)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           (id, block_id, area_id, task_id, kind, started_at, planned_min, paused_at, paused_ms, extended, run_of,
+            starter)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET planned_min = ?7, paused_at = ?8, paused_ms = ?9, extended = ?10,
            area_id = ?3, task_id = ?4",
         params![
@@ -792,6 +882,7 @@ fn save(conn: &Connection, session: &Session) -> rusqlite::Result<()> {
             session.paused_ms,
             i64::from(session.extended),
             session.run_of,
+            i64::from(session.starter),
         ],
     )?;
     // A break carries its run's lanes only in memory; the rows are the run's.
@@ -932,6 +1023,10 @@ fn apply_db(conn: &Connection, effects: &[Effect]) -> rusqlite::Result<()> {
                     params![id, at],
                 )?;
                 finish_run(conn, id)?;
+                crate::checkout::on_close(conn, id, *at)?;
+            }
+            Effect::Continued { run_id, at } => {
+                crate::checkout::continued(conn, run_id, *at)?;
             }
             Effect::SpanOpen {
                 session_id,
@@ -1022,6 +1117,7 @@ pub fn context_for(conn: &Connection, block_id: Option<&str>) -> rusqlite::Resul
                     focus_min: row.get(3)?,
                     break_min: row.get(4)?,
                     lanes: Vec::new(),
+                    starter: false,
                 })
             },
         )
@@ -1119,6 +1215,7 @@ pub fn context_for_run(
         focus_min: minutes.unwrap_or(RUN_MIN).max(1),
         break_min,
         lanes,
+        starter: false,
     }))
 }
 
@@ -1293,7 +1390,7 @@ pub fn restore(conn: &Connection, now: i64) -> rusqlite::Result<Machine> {
             "SELECT s.id, s.kind, s.started_at, s.planned_min, s.paused_at, s.paused_ms, s.block_id,
                     s.area_id, s.task_id, s.extended,
                     COALESCE(f.intent_text, b.title), COALESCE(a.break_min, 5),
-                    s.distractions, s.run_of, COALESCE(a.name, 'Focus')
+                    s.distractions, s.run_of, COALESCE(a.name, 'Focus'), s.starter
              FROM focus_sessions AS s
              LEFT JOIN day_blocks AS b ON b.id = s.block_id
              LEFT JOIN area_items AS a ON a.id = s.area_id
@@ -1326,6 +1423,7 @@ pub fn restore(conn: &Connection, now: i64) -> rusqlite::Result<Machine> {
                         distractions: row.get(12)?,
                         lanes: Vec::new(),
                         run_of: row.get(13)?,
+                        starter: row.get::<_, i64>(15)? == 1,
                     },
                     named,
                 ))
@@ -1373,6 +1471,7 @@ pub fn restore(conn: &Connection, now: i64) -> rusqlite::Result<Machine> {
         current: open,
         in_row,
         last_focus_end: recent.first().map(|(_, ended)| *ended),
+        ..Machine::default()
     })
 }
 
@@ -1459,6 +1558,10 @@ fn changed_tables(effects: &[Effect]) -> Vec<&'static str> {
                 add("focus_run_tasks");
                 add("task_items");
             }
+            Effect::Continued { .. } => {
+                add("focus_sessions");
+                add("focus_run_tasks");
+            }
             _ => {}
         }
     }
@@ -1467,6 +1570,16 @@ fn changed_tables(effects: &[Effect]) -> Vec<&'static str> {
 
 /// Runs an event through the machine, saves, shows toasts, and wakes the timer thread.
 pub fn dispatch(app: &AppHandle, event: Event) -> Vec<Effect> {
+    dispatch_with(app, event, true)
+}
+
+/// dispatch without the check-out toast: a call-off stops the run and shows
+/// its own toast. The check-out stays pending for the sheet or Today.
+pub fn dispatch_quiet(app: &AppHandle, event: Event) -> Vec<Effect> {
+    dispatch_with(app, event, false)
+}
+
+fn dispatch_with(app: &AppHandle, event: Event, run_end_toast: bool) -> Vec<Effect> {
     let now = clock::now_ms();
     let focus = app.state::<FocusState>();
     let effects = {
@@ -1491,7 +1604,10 @@ pub fn dispatch(app: &AppHandle, event: Event) -> Vec<Effect> {
     // the calling thread (the tray menu and commands must stay responsive).
     let toasts: Vec<Effect> = effects
         .iter()
-        .filter(|effect| matches!(effect, Effect::BreakStarted { .. } | Effect::BreakOver))
+        .filter(|effect| {
+            matches!(effect, Effect::BreakStarted { .. } | Effect::BreakOver)
+                || (run_end_toast && matches!(effect, Effect::RunEnded { .. }))
+        })
         .cloned()
         .collect();
     if changed_session || !toasts.is_empty() {
@@ -1500,9 +1616,7 @@ pub fn dispatch(app: &AppHandle, event: Event) -> Vec<Effect> {
             if changed_session {
                 sync_dnd(&handle);
             }
-            for effect in &toasts {
-                show_toast(&handle, effect);
-            }
+            show_toasts(&handle, &toasts);
         });
     }
     let tables = changed_tables(&effects);
@@ -1525,100 +1639,36 @@ pub fn dispatch(app: &AppHandle, event: Event) -> Vec<Effect> {
     effects
 }
 
-fn show_toast(app: &AppHandle, effect: &Effect) {
-    let result = match effect {
+/// The toasts of a dispatch: the check-out when a run ended (with its break
+/// in the same toast), the plain break toast after a session with no run
+/// tasks, and the next run when a break is over.
+fn show_toasts(app: &AppHandle, effects: &[Effect]) {
+    let rest = effects.iter().find_map(|effect| match effect {
         Effect::BreakStarted {
             minutes,
             long,
             can_extend,
-        } => {
-            let handle = app.clone();
-            let title = if *long {
-                format!("Long break · {minutes} min")
-            } else {
-                format!("Break · {minutes} min")
-            };
-            let body = if *long {
-                "Four sessions done. Walk around, drink water, rest your eyes."
-            } else {
-                "Stand up, drink water, look away from the screen."
-            };
-            let intent = open_intent(&app.state::<Db>().write.lock());
-            let mut buttons: Vec<Button> = Vec::new();
-            if intent.is_some() {
-                buttons.push(Button {
-                    label: "Yes",
-                    action: "done:yes",
-                });
-                buttons.push(Button {
-                    label: "Partly",
-                    action: "done:partly",
-                });
-                buttons.push(Button {
-                    label: "No",
-                    action: "done:no",
-                });
+        } => Some(crate::checkout::Rest {
+            minutes: *minutes,
+            long: *long,
+            can_extend: *can_extend,
+        }),
+        _ => None,
+    });
+    let run_ended = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::RunEnded { .. }));
+    if let (Some(rest), false) = (rest, run_ended) {
+        crate::checkout::show_break(app, rest);
+    }
+    for effect in effects {
+        match effect {
+            Effect::RunEnded { id, starter } => {
+                crate::checkout::show_run_end(app, id, *starter, rest);
             }
-            if *can_extend {
-                buttons.push(Button {
-                    label: "+5 min work, once",
-                    action: "extend",
-                });
-            }
-            let body = match &intent {
-                Some((_, text)) => format!("Done with: {text}? {body}"),
-                None => body.to_string(),
-            };
-            let intent_id = intent.map(|(id, _)| id);
-            notify::show(
-                app,
-                notify::Kind::Normal,
-                &title,
-                &body,
-                &buttons,
-                move |action| match action.as_deref() {
-                    Some("extend") => {
-                        let id = new_id(clock::now_ms());
-                        dispatch(&handle, Event::Extend { id });
-                    }
-                    Some(answer) => {
-                        if let (Some(id), Some(done)) = (&intent_id, answer.strip_prefix("done:")) {
-                            answer_intent(&handle, id, done);
-                        }
-                    }
-                    None => {}
-                },
-            )
+            Effect::BreakOver => crate::checkout::show_break_over(app),
+            _ => {}
         }
-        Effect::BreakOver => {
-            let handle = app.clone();
-            notify::show(
-                app,
-                notify::Kind::Normal,
-                "Break over",
-                "Start the next session?",
-                &[
-                    Button {
-                        label: "Start",
-                        action: "start",
-                    },
-                    Button {
-                        label: "Done for now",
-                        action: "done",
-                    },
-                ],
-                move |action| {
-                    if action.as_deref() == Some("start") {
-                        let (block, area) = last_target_of(&handle);
-                        start_for(&handle, block.as_deref(), area.as_deref(), false);
-                    }
-                },
-            )
-        }
-        _ => Ok(()),
-    };
-    if let Err(error) = result {
-        log::warn!("could not show a focus toast: {error}");
     }
 }
 
@@ -1658,33 +1708,6 @@ pub fn set_intent(app: &AppHandle, intent: &str) {
     let _ = app.emit("focus-changed", ());
 }
 
-/// The intent of the focus session that just ended, if it has one and it is
-/// still unanswered. Only that one session: an older unanswered intent is
-/// never asked about later (it would be judged on the wrong work).
-pub fn open_intent(conn: &Connection) -> Option<(String, String)> {
-    conn.query_row(
-        "SELECT id, intent_text FROM (
-           SELECT id, intent_text, intent_done FROM focus_sessions
-           WHERE kind = 'focus' AND ended_at IS NOT NULL
-           ORDER BY ended_at DESC LIMIT 1
-         ) WHERE intent_text IS NOT NULL AND intent_done IS NULL",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .ok()
-}
-
-fn answer_intent(app: &AppHandle, id: &str, answer: &str) {
-    let db = app.state::<Db>();
-    if let Err(error) = db.write.lock().execute(
-        "UPDATE focus_sessions SET intent_done = ?1 WHERE id = ?2 AND intent_done IS NULL",
-        rusqlite::params![answer, id],
-    ) {
-        log::warn!("could not save the intent answer: {error}");
-    }
-    let _ = app.emit("data-changed", ["focus_sessions"]);
-}
-
 /// What the last focus session was for (its block, else its area), so the
 /// next round after a break counts for the same thing (spec §1 rule 7).
 pub fn last_target(conn: &Connection) -> (Option<String>, Option<String>) {
@@ -1702,12 +1725,6 @@ pub fn last_target(conn: &Connection) -> (Option<String>, Option<String>) {
         },
     )
     .unwrap_or((None, None))
-}
-
-fn last_target_of(app: &AppHandle) -> (Option<String>, Option<String>) {
-    let db = app.state::<Db>();
-    let conn = db.write.lock();
-    last_target(&conn)
 }
 
 /// Starts a session for a block (or a plain 25-minute one).
@@ -1775,7 +1792,9 @@ pub fn start_run(
             .map_err(|error| error.to_string())?;
         context_for_run(&conn, task_ids, Some(capped.minutes)).map_err(|error| error.to_string())?
     };
-    let context = context.ok_or_else(|| "Pick at least one task for the run.".to_string())?;
+    let mut context = context.ok_or_else(|| "Pick at least one task for the run.".to_string())?;
+    // "Just 10 min" and the break-over toast's [10 min]: a starter.
+    context.starter = minutes == Some(STARTER_MIN);
     Ok(start_context(app, context, force))
 }
 
@@ -1796,11 +1815,15 @@ pub fn restore_state(app: &AppHandle) -> FocusState {
     let machine = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
-        restore(&conn, clock::now_ms()).unwrap_or_else(|error| {
+        let mut machine = restore(&conn, clock::now_ms()).unwrap_or_else(|error| {
             log::error!("could not restore the focus timer: {error}");
             Machine::default()
-        })
+        });
+        // The timer thread ticks every minute: a longer gap is a sleep.
+        machine.minute_ticks = true;
+        machine
     };
+
     Arc::new(Focus {
         machine: Mutex::new(machine),
         wake: Condvar::new(),
@@ -1859,6 +1882,7 @@ mod tests {
             focus_min: 25,
             break_min: 5,
             lanes: Vec::new(),
+            starter: false,
         }
     }
 
@@ -2190,38 +2214,25 @@ mod tests {
         assert_eq!(context_for(&conn, None).expect("plain").focus_min, 25);
     }
 
-    fn ended(conn: &Connection, id: &str, ended_at: i64, intent: Option<&str>) {
+    /// Old data stays readable: a session's intent and its Yes/Partly/No
+    /// answer from before the check-out (T-088 retired that toast).
+    #[test]
+    fn an_old_intent_answer_stays_readable() {
+        let conn = conn();
         conn.execute(
-            "INSERT INTO focus_sessions (id, kind, started_at, planned_min, ended_at, outcome, intent_text)
-             VALUES (?1, 'focus', ?2, 25, ?3, 'completed', ?4)",
-            params![id, ended_at - minutes(25), ended_at, intent],
+            "INSERT INTO focus_sessions (id, kind, started_at, planned_min, ended_at, outcome, intent_text, intent_done)
+             VALUES ('a', 'focus', ?1, 25, ?2, 'completed', 'write tests', 'partly')",
+            params![T0 - minutes(25), T0],
         )
         .expect("session");
-    }
-
-    #[test]
-    fn asks_only_about_the_session_that_just_ended() {
-        let conn = conn();
-        ended(&conn, "a", T0, Some("finish the login form"));
-        assert_eq!(
-            open_intent(&conn),
-            Some(("a".into(), "finish the login form".into()))
-        );
-        // A later session without an intent: the old, unanswered one is not asked again.
-        ended(&conn, "b", T0 + minutes(40), None);
-        assert_eq!(open_intent(&conn), None);
-    }
-
-    #[test]
-    fn an_answered_intent_is_not_asked_again() {
-        let conn = conn();
-        ended(&conn, "a", T0, Some("write tests"));
-        conn.execute(
-            "UPDATE focus_sessions SET intent_done = 'yes' WHERE id = 'a'",
-            [],
-        )
-        .expect("answer");
-        assert_eq!(open_intent(&conn), None);
+        let answer: String = conn
+            .query_row(
+                "SELECT intent_done FROM focus_sessions WHERE id = 'a'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("answer");
+        assert_eq!(answer, "partly");
     }
 
     #[test]
@@ -2963,6 +2974,19 @@ mod tests {
             )
             .expect("effort");
         assert!((effort - 5.0).abs() < 1e-6);
+        // "+5 min" carried r1's tasks on: its check-out is not asked, x1's is.
+        let checkout: Option<String> = conn
+            .query_row(
+                "SELECT checkout FROM focus_sessions WHERE id = 'r1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("r1");
+        assert_eq!(checkout.as_deref(), Some("continued"));
+        assert_eq!(
+            crate::checkout::pending(&conn).expect("pending").as_deref(),
+            Some("x1")
+        );
     }
 
     #[test]
@@ -3024,5 +3048,264 @@ mod tests {
         assert_eq!(solo.get("a"), Some(&15));
         assert_eq!(solo.get("b"), None);
         assert_eq!(solo.get("c"), Some(&10));
+    }
+
+    // --- Check-out and sleep (T-088, T-089) ------------------------------------
+
+    fn checkout_of(conn: &Connection, id: &str) -> (Option<i64>, Option<String>) {
+        conn.query_row(
+            "SELECT checked_out_at, checkout FROM focus_sessions WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("session")
+    }
+
+    #[test]
+    fn a_run_with_open_tasks_ends_pending_and_asks() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a", "b"], 25);
+        step(&conn, &mut m, lane("b"), T0 + minutes(5));
+        step(
+            &conn,
+            &mut m,
+            Event::LaneDone {
+                task_id: "b".into(),
+            },
+            T0 + minutes(10),
+        );
+        let effects = step(&conn, &mut m, Event::Tick, T0 + minutes(25));
+        assert!(effects.contains(&Effect::RunEnded {
+            id: "r1".into(),
+            starter: false
+        }));
+        assert_eq!(checkout_of(&conn, "r1"), (None, None));
+        assert_eq!(
+            crate::checkout::pending(&conn).expect("pending").as_deref(),
+            Some("r1")
+        );
+        assert_eq!(
+            crate::checkout::open_tasks(&conn, "r1").expect("open"),
+            [("a".to_string(), "Login bug".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_run_with_every_lane_done_is_checked_out_live() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a"], 25);
+        step(
+            &conn,
+            &mut m,
+            Event::LaneDone {
+                task_id: "a".into(),
+            },
+            T0 + minutes(20),
+        );
+        let effects = step(&conn, &mut m, Event::Tick, T0 + minutes(25));
+        assert!(effects.iter().any(|e| matches!(e, Effect::RunEnded { .. })));
+        assert_eq!(
+            checkout_of(&conn, "r1"),
+            (Some(T0 + minutes(25)), Some("live".into()))
+        );
+        assert_eq!(crate::checkout::pending(&conn).expect("pending"), None);
+    }
+
+    #[test]
+    fn ticks_a_minute_apart_are_not_a_sleep() {
+        let conn = run_db();
+        let mut m = Machine {
+            minute_ticks: true,
+            ..Machine::default()
+        };
+        start_run(&conn, &mut m, &["a"], 25);
+        let mut ended = Vec::new();
+        for minute in 1..=25 {
+            ended.extend(step(&conn, &mut m, Event::Tick, T0 + minutes(minute)));
+        }
+        assert!(ended.contains(&Effect::Close {
+            id: "r1".into(),
+            at: T0 + minutes(25),
+            outcome: Outcome::Completed
+        }));
+        assert_eq!(m.current.as_ref().map(|s| s.kind), Some(Kind::Break));
+    }
+
+    #[test]
+    fn a_sleep_closes_the_run_at_the_last_tick_and_leaves_it_pending() {
+        let conn = run_db();
+        let mut m = Machine {
+            minute_ticks: true,
+            ..Machine::default()
+        };
+        start_run(&conn, &mut m, &["a", "b"], 30);
+        step(&conn, &mut m, lane("b"), T0 + minutes(1));
+        step(&conn, &mut m, Event::Tick, T0 + minutes(2));
+        step(&conn, &mut m, Event::Tick, T0 + minutes(3));
+        // The lid closes; it opens 40 minutes later (past the run's end).
+        let effects = step(&conn, &mut m, Event::Tick, T0 + minutes(43));
+        assert_eq!(
+            effects,
+            [Effect::Close {
+                id: "r1".into(),
+                at: T0 + minutes(3),
+                outcome: Outcome::Interrupted
+            }]
+        );
+        assert!(m.current.is_none(), "no break starts");
+        assert_eq!(m.in_row, 0);
+        let late: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM focus_lane_spans WHERE end_at IS NULL OR end_at > ?1",
+                [T0 + minutes(3)],
+                |r| r.get(0),
+            )
+            .expect("spans");
+        assert_eq!(late, 0, "every span closed at the last tick");
+        let ended: i64 = conn
+            .query_row(
+                "SELECT ended_at FROM focus_sessions WHERE id = 'r1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("ended");
+        assert_eq!(ended, T0 + minutes(3));
+        assert_eq!(
+            crate::checkout::pending(&conn).expect("pending").as_deref(),
+            Some("r1")
+        );
+        // A sleep mid-run is the same, and any event after the gap notices
+        // it, not only a tick.
+        let mut m = Machine {
+            minute_ticks: true,
+            ..Machine::default()
+        };
+        let ids = vec!["c".to_string()];
+        let context = context_for_run(&conn, &ids, Some(30))
+            .expect("ctx")
+            .expect("lanes");
+        step(
+            &conn,
+            &mut m,
+            Event::Start {
+                context,
+                force: false,
+                id: "r2".into(),
+            },
+            T0 + minutes(60),
+        );
+        let effects = step(&conn, &mut m, Event::Pause, T0 + minutes(70));
+        assert_eq!(
+            effects,
+            [Effect::Close {
+                id: "r2".into(),
+                at: T0 + minutes(60),
+                outcome: Outcome::Interrupted
+            }]
+        );
+        // The newer pending check-out replaced r1's.
+        assert_eq!(checkout_of(&conn, "r1").1.as_deref(), Some("unknown"));
+        // A paused run is not closed by a gap.
+        let mut m = Machine {
+            minute_ticks: true,
+            ..Machine::default()
+        };
+        start(&mut m, T0, 1);
+        m.handle(Event::Pause, T0 + minutes(1));
+        assert!(m.handle(Event::Tick, T0 + minutes(30)).is_empty());
+        assert!(m.current.is_some());
+    }
+
+    #[test]
+    fn a_session_with_no_run_tasks_gets_the_plain_break_not_a_check_out() {
+        let mut m = Machine::default();
+        start(&mut m, T0, 1);
+        let effects = m.handle(Event::Tick, T0 + minutes(25));
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::RunEnded { .. })),
+            "{effects:?}"
+        );
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::BreakStarted { .. }))
+        );
+    }
+
+    #[test]
+    fn a_starter_stopped_early_is_not_asked_to_keep_going() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        let ids = vec!["a".to_string()];
+        let mut context = context_for_run(&conn, &ids, Some(STARTER_MIN))
+            .expect("ctx")
+            .expect("lanes");
+        context.starter = true;
+        step(
+            &conn,
+            &mut m,
+            Event::Start {
+                context,
+                force: false,
+                id: "r1".into(),
+            },
+            T0,
+        );
+        let effects = step(&conn, &mut m, Event::Stop, T0 + minutes(3));
+        assert!(effects.contains(&Effect::RunEnded {
+            id: "r1".into(),
+            starter: false
+        }));
+    }
+
+    #[test]
+    fn a_starter_is_saved_and_ends_asking_to_keep_going() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        let ids = vec!["a".to_string(), "b".to_string()];
+        let mut context = context_for_run(&conn, &ids, Some(STARTER_MIN))
+            .expect("ctx")
+            .expect("lanes");
+        context.starter = true;
+        step(
+            &conn,
+            &mut m,
+            Event::Start {
+                context,
+                force: false,
+                id: "r1".into(),
+            },
+            T0,
+        );
+        let restored = restore(&conn, T0 + minutes(5)).expect("restore");
+        assert!(restored.current.expect("open").starter);
+        let effects = step(&conn, &mut m, Event::Tick, T0 + minutes(STARTER_MIN));
+        assert!(effects.contains(&Effect::RunEnded {
+            id: "r1".into(),
+            starter: true
+        }));
+        // Yes: the open tasks go on as a 20-minute run (it ends the break),
+        // and the starter is continued, not asked.
+        let context = context_for_run(&conn, &ids, Some(KEEP_GOING_MIN))
+            .expect("ctx")
+            .expect("lanes");
+        let effects = step(
+            &conn,
+            &mut m,
+            Event::Start {
+                context,
+                force: true,
+                id: "r2".into(),
+            },
+            T0 + minutes(11),
+        );
+        assert!(effects.iter().any(
+            |e| matches!(e, Effect::Save(s) if s.planned_min == KEEP_GOING_MIN && !s.starter)
+        ));
+        crate::checkout::continued(&conn, "r1", T0 + minutes(11)).expect("continued");
+        assert_eq!(crate::checkout::pending(&conn).expect("pending"), None);
+        assert_eq!(checkout_of(&conn, "r1").1.as_deref(), Some("continued"));
     }
 }

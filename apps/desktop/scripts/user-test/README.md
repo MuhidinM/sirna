@@ -63,7 +63,7 @@ Nothing opens a window by itself. When the app asks for one (the rail's +, Today
 - `now()` / `nowText()` – the harness time.
 - `reset()` – back to `dev-data/sirna.db` in every page (the clock stays).
 - `openedWindows` / `windowLog` – window requests, oldest first.
-- `toasts` – toasts Rust would have shown (break started, break over, daily cap); `pressToast("extend" | "start" | "done:yes" …)` presses a button on the newest one that has it.
+- `toasts` – toasts Rust would have shown (the check-out when a run ends, the next run when a break is over, the daily cap); a newer toast with the same tag replaces the older one. `pressToast("checkout:all" | "checkout:some" | "checkout:none" | "keep" | "extend" | "start" | "starter" …)` presses a button on the newest one that has it (`checkout:some` opens the sheet in check-out mode).
 - `focus()` – what `focus_status` returns.
 
 ## How it works

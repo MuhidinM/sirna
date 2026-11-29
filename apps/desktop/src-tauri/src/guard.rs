@@ -1,8 +1,8 @@
 //! The burnout guard (plan §3.7): a daily focus cap and a hard stop. Neither
 //! blocks you; they make stopping the default and continuing a second tap.
 //!
-//! * Cap (default 4 h of focus outside job blocks): one toast when reached;
-//!   later sessions are allowed and marked `overrun`.
+//! * Cap (default 7 h of focus, every run counted, T-089): one toast when
+//!   reached; later sessions are allowed and marked `overrun`.
 //! * Hard stop (default 22:30): one toast; until 03:00 the tray shows
 //!   "Stopped for today" and a new session needs a second tap.
 
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::{clock, db::Db, notify, review, session, tasks};
 
-pub const DEFAULT_CAP_MIN: i64 = 4 * 60;
+pub const DEFAULT_CAP_MIN: i64 = 7 * 60;
 const CAP_TOASTED_KEY: &str = "guard.cap_toasted";
 const STOP_TOASTED_KEY: &str = "guard.stop_toasted";
 
@@ -25,12 +25,12 @@ pub fn at_cap(focused_min: i64, cap_min: i64) -> bool {
     cap_min > 0 && focused_min >= cap_min
 }
 
-/// Focused minutes today, outside job (fixed) blocks. ?1 day start, ?2 now.
+/// Focused minutes today: every run and session, job blocks too (T-089: in
+/// open days job work happens in runs like the rest). ?1 day start, ?2 now.
 pub const FOCUSED_TODAY_SQL: &str = "
   SELECT COALESCE(SUM(MAX(0, (COALESCE(f.ended_at, ?2) - f.started_at - f.paused_ms) / 60000)), 0)
   FROM focus_sessions AS f
-  LEFT JOIN day_blocks AS b ON b.id = f.block_id
-  WHERE f.kind = 'focus' AND f.started_at >= ?1 AND COALESCE(b.kind, '') != 'fixed'";
+  WHERE f.kind = 'focus' AND f.started_at >= ?1";
 
 pub fn focused_today(conn: &Connection, now_ms: i64) -> i64 {
     let (_, day_start) = tasks::logical_day(now_ms);
@@ -161,9 +161,10 @@ mod tests {
     }
 
     #[test]
-    fn cap_at_four_hours() {
-        assert!(!at_cap(239, 240));
-        assert!(at_cap(240, 240));
+    fn cap_at_seven_hours_by_default() {
+        assert_eq!(DEFAULT_CAP_MIN, 420);
+        assert!(!at_cap(419, DEFAULT_CAP_MIN));
+        assert!(at_cap(420, DEFAULT_CAP_MIN));
         assert!(!at_cap(1000, 0), "a cap of 0 means no cap");
     }
 
@@ -175,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_focus_outside_job_blocks() {
+    fn counts_every_run_job_blocks_too() {
         let conn = db();
         // 2026-11-11 12:00 Addis = 09:00 UTC.
         let noon = 1_794_387_600_000_i64;
@@ -199,8 +200,15 @@ mod tests {
             yesterday_end = noon - 24 * 60 * min + 25 * min,
         ))
         .unwrap();
-        // 50 + (30 - 5) = 75; the job-block session, the break and yesterday don't count.
-        assert_eq!(focused_today(&conn, noon), 75);
+        // 50 + (30 - 5) + 30 (the job block) = 105; the break and yesterday don't count.
+        assert_eq!(focused_today(&conn, noon), 105);
+        // A run still going counts up to now.
+        conn.execute(
+            "INSERT INTO focus_sessions (id, kind, started_at, planned_min, paused_ms) VALUES ('f', 'focus', ?1, 30, 0)",
+            [noon - 10 * min],
+        )
+        .unwrap();
+        assert_eq!(focused_today(&conn, noon), 115);
     }
 
     #[test]

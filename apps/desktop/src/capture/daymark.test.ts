@@ -6,7 +6,8 @@ import { openTestDb } from "../test/sqlite";
 import { type Conn, nodeConn } from "../dev/conn";
 import { captureCommit, captureOpsAllowed, captureUndo } from "../dev/commands";
 import { emptyMachine } from "../dev/focus";
-import { dayCallOff, dayResume, runStart, type World } from "../dev/runtime";
+import { pending } from "../dev/checkout";
+import { dayCallOff, dayResume, runStart, type Toast, type World } from "../dev/runtime";
 import { type Op } from "../dev/tx";
 import {
   type DayStatusRow,
@@ -135,14 +136,14 @@ describe("day lines", () => {
 
 describe("a day line saved and undone", () => {
   const T = nowMs;
-  const world = (conn: Conn): World => {
+  const world = (conn: Conn, toasts: Toast[] = []): World => {
     let counter = 0;
     return {
       conn,
       machine: emptyMachine(),
       nextCounter: () => counter++,
       emit: () => {},
-      toast: () => {},
+      toast: (toast) => toasts.push(toast),
     };
   };
   const status = (conn: Conn, date: string) =>
@@ -182,6 +183,20 @@ describe("a day line saved and undone", () => {
     captureUndo(conn, { rawId }, T + 120_000);
     expect(status(conn, "2026-11-28").stopped).toBe(false);
     expect(status(conn, "2026-11-29").mode).toBe("normal");
+  });
+
+  it("a call-off shows no check-out toast and leaves the check-out pending", () => {
+    const conn = nodeConn(openTestDb());
+    conn.run(
+      `INSERT INTO task_items (id, title, created_at, updated_at) VALUES ('a', 'Send report', 0, 0)`,
+    );
+    const toasts: Toast[] = [];
+    const w = world(conn, toasts);
+    runStart(w, { taskIds: ["a"], minutes: 30 }, T);
+    const run = w.machine.current?.id;
+    dayCallOff(w, { reason: "sick" }, T + 60_000);
+    expect(toasts.filter((toast) => toast.tag === "checkout")).toEqual([]);
+    expect(pending(conn)).toBe(run);
   });
 
   it("Resume day only while called off", () => {

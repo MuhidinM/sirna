@@ -206,8 +206,8 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-085 | [#187](https://github.com/MuhidinM/sirna/issues/187) | Lane controls in the widget, tray and sheet                            | R-RUN-02  | L    | done   |
 | T-086 | [#188](https://github.com/MuhidinM/sirna/issues/188) | Up next: one shared order for the tray and Today                       | R-RUN-03  | M    | done   |
 | T-087 | [#189](https://github.com/MuhidinM/sirna/issues/189) | Run sheet: filled by time, add, untick, 10-min starter                 | R-RUN-04  | M    | done   |
-| T-088 | [#190](https://github.com/MuhidinM/sirna/issues/190) | Check-out: what got done, time left, next step                         | R-RUN-05  | L    | todo   |
-| T-089 | [#191](https://github.com/MuhidinM/sirna/issues/191) | Runs: sleep close, cap counts all runs, focus kit for single-area runs | R-RUN-06  | M    | todo   |
+| T-088 | [#190](https://github.com/MuhidinM/sirna/issues/190) | Check-out: what got done, time left, next step                         | R-RUN-05  | L    | done   |
+| T-089 | [#191](https://github.com/MuhidinM/sirna/issues/191) | Runs: sleep close, cap counts all runs, focus kit for single-area runs | R-RUN-06  | M    | done   |
 | T-090 | [#192](https://github.com/MuhidinM/sirna/issues/192) | Smart capture in your own words                                        | R-CAP-01  | L    | todo   |
 | T-091 | [#193](https://github.com/MuhidinM/sirna/issues/193) | Capture learns your words; time guesses with their source              | R-CAP-02  | M    | todo   |
 | T-092 | [#194](https://github.com/MuhidinM/sirna/issues/194) | Prayer times from where you are                                        | R-PRAY-01 | L    | todo   |

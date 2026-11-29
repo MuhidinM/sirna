@@ -4,9 +4,25 @@
 // block, it proposes a run of Up next tasks (T-087): Enter starts it, Up/Down
 // and Space change the ticks, + Add takes the next task, "Just 10 min" starts
 // small. A block, an area, Just focus or Other… stay one pick away in "For".
+// A pending check-out (T-088) shows on top: [All done] [Some…] [None]. Opened
+// from the toast's Some…, the sheet is only the check-out: tick what got
+// finished, fix the big task's time left, Enter saves.
 import { invoke } from "@tauri-apps/api/core";
 
 import "@fontsource-variable/bricolage-grotesque";
+import {
+  type CheckoutInfo,
+  checkoutAnswer,
+  type CheckoutRow,
+  checkoutRows,
+  type CheckoutSheet,
+  LEFT_CHIPS,
+  leftFor,
+  leftRowId,
+  leftText,
+  pendingLine,
+  previousLeft,
+} from "../features/focus/checkout";
 import { endsLine, type RunInfo, STARTER_MIN } from "../features/focus/runPlan";
 import { systemClock } from "../kernel/clock";
 import { applyTheme, cachedTheme } from "../theme/theme";
@@ -60,6 +76,11 @@ const runList = document.querySelector<HTMLUListElement>("#setup-run-rows");
 const runAdd = document.querySelector<HTMLButtonElement>("#setup-run-add");
 const starter = document.querySelector<HTMLButtonElement>("#setup-run-starter");
 const keys = document.querySelector<HTMLElement>("#setup-keys");
+const startButton = document.querySelector<HTMLButtonElement>(".setup-start");
+const checkoutBox = document.querySelector<HTMLElement>("#setup-checkout");
+const checkoutLine = document.querySelector<HTMLElement>("#setup-checkout-line");
+const checkoutAsk = document.querySelector<HTMLElement>("#setup-checkout-ask");
+const checkoutList = document.querySelector<HTMLUListElement>("#setup-checkout-rows");
 
 const close = () => invoke("close_window");
 let force = false;
@@ -71,11 +92,154 @@ let run: RunInfo | undefined;
 let rows: RunRow[] = [];
 /** Whether Do not disturb is on hand; it follows any session, kit or not. */
 let dndOn = false;
+/** The check-out shown on top (the pending one), or the one the sheet is for. */
+let checkout: CheckoutInfo | undefined;
+/** The sheet shows only the check-out (Some…). */
+let checkoutMode = false;
+/** Opened from the toast or Today for the check-out: it closes after saving. */
+let openedForCheckout = false;
+let outRows: CheckoutRow[] = [];
 
 const loadInfo = (target?: Target) => invoke<SetupInfo>("setup_info", { target: target ?? null });
 
 const KEYS = "Enter to start · Esc to cancel";
 const RUN_KEYS = "Enter to start · ↑↓ and Space to tick · Esc to cancel";
+const CHECKOUT_KEYS = "Enter to save · ↑↓ and Space to tick · Esc to close";
+
+/** The check-out card on top, or the whole sheet in check-out mode. */
+function showCheckout(focusIndex?: number) {
+  if (!checkoutBox) return;
+  checkoutBox.hidden = checkout === undefined;
+  form?.classList.toggle("checkout-only", checkoutMode && checkout !== undefined);
+  if (!checkout) return;
+  if (checkoutLine)
+    checkoutLine.textContent = checkoutMode
+      ? `${pendingLine(checkout)}. Tick what got finished.`
+      : `${pendingLine(checkout)}. What got finished?`;
+  if (checkoutAsk) checkoutAsk.hidden = checkoutMode;
+  if (checkoutList) checkoutList.hidden = !checkoutMode;
+  if (!checkoutMode) return;
+  if (title) title.textContent = "What got finished?";
+  if (minutes) minutes.textContent = "";
+  if (keys) keys.textContent = CHECKOUT_KEYS;
+  if (startButton) startButton.textContent = "Save";
+  renderCheckout(focusIndex);
+}
+
+/** One row per open task: its tick, the big task's time left and chips, a next step. */
+function renderCheckout(focusIndex?: number) {
+  if (!checkoutList) return;
+  const leftId = leftRowId(outRows);
+  checkoutList.replaceChildren(
+    ...outRows.map((row, index) => {
+      const item = document.createElement("li");
+      item.className = row.done ? "done" : "";
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = row.done;
+      box.dataset.index = String(index);
+      box.addEventListener("change", () => {
+        outRows = outRows.map((r, i) => (i === index ? { ...r, done: box.checked } : r));
+        renderCheckout(index);
+      });
+      const name = Object.assign(document.createElement("span"), {
+        className: "setup-run-title",
+        textContent: row.task.title,
+      });
+      const meta = Object.assign(document.createElement("span"), {
+        className: "setup-run-meta",
+        textContent: `${row.task.effort_min} min this run`,
+      });
+      label.append(box, name, meta);
+      item.append(label);
+      if (row.task.id === leftId) item.append(leftLine(row, index));
+      if (!row.done) {
+        const step = Object.assign(document.createElement("input"), {
+          className: "setup-field setup-step",
+          type: "text",
+          spellcheck: false,
+          placeholder: "Next step (optional)",
+          value: row.nextStep,
+        });
+        step.setAttribute("aria-label", `Next step for ${row.task.title}`);
+        step.addEventListener("input", () => {
+          outRows = outRows.map((r, i) => (i === index ? { ...r, nextStep: step.value } : r));
+        });
+        item.append(step);
+      }
+      return item;
+    }),
+  );
+  if (focusIndex !== undefined)
+    checkoutList.querySelector<HTMLInputElement>(`input[data-index="${focusIndex}"]`)?.focus();
+}
+
+/** "~1 h 40 min left" and the chips −half · auto · same · +50%. */
+function leftLine(row: CheckoutRow, index: number): HTMLElement {
+  const line = document.createElement("div");
+  line.className = "setup-left";
+  const previous = previousLeft(row.task);
+  const value = Object.assign(document.createElement("span"), {
+    className: "setup-left-value",
+    textContent: leftText(leftFor(row.chip, previous, row.task.effort_min)),
+  });
+  line.append(value);
+  for (const { chip, label } of LEFT_CHIPS) {
+    const button = Object.assign(document.createElement("button"), {
+      type: "button",
+      className: "setup-chip",
+      textContent: label,
+    });
+    button.setAttribute("aria-pressed", String(row.chip === chip));
+    button.addEventListener("click", () => {
+      outRows = outRows.map((r, i) => (i === index ? { ...r, chip } : r));
+      renderCheckout();
+      checkoutList
+        ?.querySelectorAll<HTMLButtonElement>(".setup-chip")
+        [LEFT_CHIPS.findIndex((c) => c.chip === chip)]?.focus();
+    });
+    line.append(button);
+  }
+  return line;
+}
+
+/** Saves an answer; the sheet closes (opened for it) or shows the run again. */
+async function answerCheckout(answer: "all" | "none" | "some") {
+  if (busy || !checkout) return;
+  busy = true;
+  try {
+    const sent = answer === "some" ? checkoutAnswer(outRows) : { answer, tasks: null };
+    await invoke("checkout_answer", {
+      sessionId: checkout.session_id,
+      answer: sent.answer,
+      tasks: sent.tasks,
+    });
+    if (openedForCheckout) {
+      await close();
+      return;
+    }
+    if (checkoutMode) {
+      // Back to the run sheet as it opens.
+      location.reload();
+      return;
+    }
+    checkout = undefined;
+    showCheckout();
+  } catch (error) {
+    if (message) message.textContent = `Couldn't save the check-out: ${String(error)}`;
+  } finally {
+    busy = false;
+  }
+}
+
+/** Some…: the sheet becomes the check-out. */
+function someCheckout() {
+  if (!checkout) return;
+  checkoutMode = true;
+  outRows = checkoutRows(checkout);
+  showCheckout(0);
+}
 
 /** The run's rows, ticks, name and end. Keeps keyboard focus on the same row. */
 function renderRun(focusIndex?: number) {
@@ -264,6 +428,7 @@ function answer(result: string) {
 }
 
 async function start() {
+  if (checkoutMode) return answerCheckout("some");
   if (chosen === RUN) return startRun();
   if (busy) return;
   const problem = chosen ? startProblem(chosen, other?.value ?? "") : undefined;
@@ -318,6 +483,28 @@ runList?.addEventListener("keydown", (event) => {
   }
 });
 
+// The check-out rows: Up/Down move between the ticks.
+checkoutList?.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement;
+  if (target.dataset.index === undefined) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const next = moveRow(Number(target.dataset.index), event.key, outRows.length);
+    checkoutList.querySelector<HTMLInputElement>(`input[data-index="${next}"]`)?.focus();
+  } else if (enterStarts(event)) {
+    event.preventDefault();
+    void answerCheckout("some");
+  }
+});
+
+document
+  .querySelector("#setup-checkout-all")
+  ?.addEventListener("click", () => void answerCheckout("all"));
+document
+  .querySelector("#setup-checkout-none")
+  ?.addEventListener("click", () => void answerCheckout("none"));
+document.querySelector("#setup-checkout-some")?.addEventListener("click", someCheckout);
+
 runAdd?.addEventListener("click", () => {
   if (!run) return;
   rows = addRow(rows, run);
@@ -350,9 +537,28 @@ async function loadRun(info: SetupInfo): Promise<void> {
   }
 }
 
+/** The pending check-out (on top), or the one the sheet was opened for (alone). */
+async function loadCheckout(): Promise<void> {
+  try {
+    const sheet = await invoke<CheckoutSheet>("checkout_info");
+    if (!sheet.info?.pending) return;
+    checkout = sheet.info;
+    if (sheet.mode) {
+      openedForCheckout = true;
+      someCheckout();
+    } else {
+      showCheckout();
+    }
+  } catch {
+    // No check-out: the sheet works as before.
+  }
+}
+
 void loadInfo()
   .then(async (info) => {
     render(info);
+    await loadCheckout();
+    if (openedForCheckout) return;
     await loadRun(info);
     const value = fillChoices(info);
     // Opened with no block: a run, else the block now. Asked for a block: it.
@@ -366,7 +572,9 @@ void loadInfo()
     // Moves keyboard focus into the page (see capture_ready in commands.rs):
     // the first row of a run, else the intent.
     void invoke("capture_ready").then(() => {
-      if (chosen === RUN && rows.length > 0) focusRow(0);
+      if (checkoutMode)
+        checkoutList?.querySelector<HTMLInputElement>('input[data-index="0"]')?.focus();
+      else if (chosen === RUN && rows.length > 0) focusRow(0);
       else intent?.focus();
     });
   });

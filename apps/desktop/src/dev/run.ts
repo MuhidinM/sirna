@@ -10,6 +10,7 @@ import {
   ANCHOR_LEAD_MIN,
   capRun,
   OFFER_ROWS,
+  proposeRun,
   RUN_MIN,
   type RunAnchor,
   type RunInfo,
@@ -80,4 +81,39 @@ export function runInfo(conn: Conn, now: number): RunInfo {
     };
   });
   return { ...cap, tasks };
+}
+
+/**
+ * run_plan::next_run: the last run's open tasks first, then Up next, filled
+ * for a run of `minutes` capped before the next anchor. Worked out when the
+ * break-over toast's button is clicked.
+ */
+export function nextRun(conn: Conn, now: number, minutes: number) {
+  const cap = cappedRun(conn, now, minutes);
+  const rows = conn
+    .all(
+      `SELECT t.id, t.title, t.estimate_min FROM focus_run_tasks AS r
+       JOIN task_items AS t ON t.id = r.task_id
+       WHERE r.session_id = (
+           SELECT s.id FROM focus_sessions AS s
+           WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL
+             AND EXISTS (SELECT 1 FROM focus_run_tasks AS k WHERE k.session_id = s.id)
+           ORDER BY s.ended_at DESC, s.id DESC LIMIT 1)
+         AND t.status != 'done' AND t.deleted_at IS NULL
+       ORDER BY r.position`,
+    )
+    .map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      estimate_min: row.estimate_min === null ? null : Number(row.estimate_min),
+    }));
+  for (const row of conn.all(upNextSql, upNextParams(now, OFFER_ROWS)))
+    if (!rows.some((r) => r.id === String(row.id)))
+      rows.push({
+        id: String(row.id),
+        title: String(row.title),
+        estimate_min: row.estimate_min === null ? null : Number(row.estimate_min),
+      });
+  const ids = proposeRun(rows, cap.minutes);
+  return { tasks: rows.filter((row) => ids.includes(row.id)), cap };
 }
