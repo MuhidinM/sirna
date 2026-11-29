@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { echo, toOps } from "../../capture/ops";
 import { type ParseOptions, parseCapture } from "../../capture/parse";
-import { openTestDb } from "../../test/sqlite";
+import { migrations, openTestDb } from "../../test/sqlite";
 import { ACCOUNTS_SQL, type AccountRow } from "./accounts";
 import {
   balances,
   checkLoan,
+  cleanPerson,
   checkRepayment,
   followUpLines,
   type LoanEvent,
@@ -14,6 +15,8 @@ import {
   loanOps,
   loanPeople,
   LOANS_SQL,
+  named,
+  personKey,
 } from "./loans";
 import { monthSummary, type TxnRow, TXNS_SQL } from "./money";
 
@@ -283,5 +286,85 @@ describe("paying back in the loan's currency, up to what is owed (F24, F27)", ()
       why: expect.stringMatching(/You owe Selam 800 ETB/) as unknown,
     });
     expect(read("abel paid back 1000")).toMatchObject({ kind: "loan", amount: 100_000 });
+  });
+});
+
+describe("a leading to/from is never part of the name (user report 2026-11-29)", () => {
+  const db = openTestDb();
+  const options: ParseOptions = {
+    nowMs: Date.parse("2026-11-29T12:00:00+03:00"),
+    accounts: db.prepare(ACCOUNTS_SQL).all() as unknown as AccountRow[],
+  };
+  const read = (text: string) => parseCapture(text, options);
+
+  it("reads Abebe, not To Abebe, however it is typed", () => {
+    expect(read("lent 500 to abebe")).toMatchObject({ loanKind: "lent", person: "abebe" });
+    expect(read("lent to abebe 500")).toMatchObject({ loanKind: "lent", person: "abebe" });
+    expect(read("loaned to Sara 500")).toMatchObject({ person: "Sara" });
+    expect(read("borrowed from sara 500")).toMatchObject({ person: "sara" });
+    expect(cleanPerson(" to  Abebe ")).toBe("Abebe");
+    expect(cleanPerson("For Abel")).toBe("Abel");
+    // A name that is only the word stays as typed; "Tomas" is no "to".
+    expect(cleanPerson("To")).toBe("To");
+    expect(cleanPerson("Tomas")).toBe("Tomas");
+  });
+
+  it("stores and lists the name alone, from the form too", () => {
+    const ops = loanOps({
+      person: "to abebe",
+      kind: "lent",
+      amount: 3_600_000,
+      date: "2026-11-29",
+      account: "cash",
+      nowMs: 0,
+      id: "l1",
+      txnId: "t1",
+    });
+    expect(ops.map((op) => (op.op === "delete" ? null : op.values))).toMatchObject([
+      { person: "Abebe" },
+      { description: "Lent to Abebe" },
+    ]);
+    // Rows stored the old way show and group as one person.
+    const people = balances([
+      event({ person: "To Abebe", amount_minor: 3_600_000 }),
+      event({ person: "Abebe", kind: "paid_me", amount_minor: 600_000 }),
+    ]);
+    expect(people).toMatchObject([{ person: "Abebe", owedToMe: 3_000_000 }]);
+    expect(named("to sara")).toBe("Sara");
+    expect(personKey("To Sara")).toBe(personKey("sara"));
+  });
+
+  it("repairs names stored with the word (0039_loan_person)", () => {
+    const old = openTestDb({ migrate: false });
+    const list = migrations();
+    for (const migration of list.filter((m) => m.name < "0039")) old.exec(migration.sql);
+    for (const [id, person] of [
+      ["a", "To Abebe"],
+      ["b", "Abel"],
+      ["c", "from Sara Tesfaye"],
+    ] as const)
+      old
+        .prepare(
+          `INSERT INTO money_loans (id, person, kind, amount_minor, local_date, created_at, updated_at)
+           VALUES (?, ?, 'lent', 100, '2026-11-29', 0, 7)`,
+        )
+        .run(id, person);
+    old
+      .prepare(
+        `INSERT INTO money_txns (id, occurred_at, local_date, amount_minor, description, origin, transfer_id, created_at, updated_at)
+         VALUES ('t', 0, '2026-11-29', -100, 'Lent to To Abebe', 'loan', 'loan:a', 0, 7)`,
+      )
+      .run();
+    for (const migration of list.filter((m) => m.name >= "0039")) old.exec(migration.sql);
+    expect(old.prepare("SELECT id, person, updated_at FROM money_loans ORDER BY id").all()).toEqual(
+      [
+        { id: "a", person: "Abebe", updated_at: 7 },
+        { id: "b", person: "Abel", updated_at: 7 },
+        { id: "c", person: "Sara Tesfaye", updated_at: 7 },
+      ],
+    );
+    expect(old.prepare("SELECT description FROM money_txns WHERE id = 't'").get()).toEqual({
+      description: "Lent to Abebe",
+    });
   });
 });

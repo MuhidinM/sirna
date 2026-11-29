@@ -6,6 +6,7 @@ import { type Op } from "../../kernel/db";
 import { logicalDate } from "../../kernel/dates";
 import { type ParseOptions, type Parsed, parseCapture } from "../../capture/parse";
 import { rowCurrencySql } from "../money/currency";
+import { realFlowSql } from "../money/flow";
 import { logicalDayStart } from "../tasks/today";
 
 export const REVIEW_PARSER = "review@1";
@@ -31,7 +32,7 @@ export const SPENT_LIST_SQL = `
   SELECT m.id, m.description, m.amount_minor, ${rowCurrencySql("m")} AS currency
   FROM money_txns m
   LEFT JOIN money_accounts acc ON acc.id = m.account
-  WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL AND m.local_date = ?1 AND m.amount_minor < 0
+  WHERE m.deleted_at IS NULL AND ${realFlowSql("m")} AND m.local_date = ?1 AND m.amount_minor < 0
   ORDER BY m.occurred_at DESC`;
 
 /**
@@ -47,7 +48,7 @@ export const CHIPS_SQL = `
            count(*) AS times, max(m.occurred_at) AS last_at
     FROM money_txns m
     LEFT JOIN money_accounts acc ON acc.id = m.account
-    WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL AND m.amount_minor < 0 AND m.local_date >= ?1
+    WHERE m.deleted_at IS NULL AND ${realFlowSql("m")} AND m.amount_minor < 0 AND m.local_date >= ?1
     GROUP BY lower(m.description), m.amount_minor, m.account, 6
   ), ranked AS (
     SELECT *, sum(times) OVER (PARTITION BY item, account, currency) AS uses,

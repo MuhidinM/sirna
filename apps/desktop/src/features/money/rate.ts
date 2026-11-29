@@ -7,6 +7,7 @@
 import { type Santim, SANTIM_PER_BIRR } from "../../kernel/money";
 import { SESSION_DAY_SQL } from "../focus/share";
 import { convert, newConversion, type Rates, rowCurrencySql } from "./currency";
+import { realFlowSql } from "./flow";
 
 /**
  * The open-days day (`plan.open_since`) as a parameter: before it, hours are
@@ -53,7 +54,7 @@ export function hourWord(openSince: string | null | undefined, from: string, to:
 export const JOB_PAY_SQL = `
   SELECT m.area_id, sum(m.amount_minor) AS minor, ${rowCurrencySql("m")} AS currency
   FROM money_txns m LEFT JOIN money_accounts acc ON acc.id = m.account
-  WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL AND m.amount_minor > 0
+  WHERE m.deleted_at IS NULL AND ${realFlowSql("m")} AND m.amount_minor > 0
     AND m.area_id IS NOT NULL AND m.local_date >= ?1 AND m.local_date <= ?2
   GROUP BY m.area_id, ${rowCurrencySql("m")}`;
 

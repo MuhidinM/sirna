@@ -7,6 +7,7 @@ import { type Op } from "../../kernel/db";
 import { formatAmount, type Santim, SANTIM_PER_BIRR } from "../../kernel/money";
 import { shiftDate } from "../plan/dayplan";
 import { SAVING_FLOW } from "../savings/savings";
+import { isRealFlow, realFlowSql } from "./flow";
 import {
   type Conversion,
   convert,
@@ -92,7 +93,7 @@ export const HISTORY_SQL = `
          ${rowCurrencySql("m")} AS currency
   FROM money_txns m
   LEFT JOIN money_accounts acc ON acc.id = m.account
-  WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL
+  WHERE m.deleted_at IS NULL AND ${realFlowSql("m")}
     AND m.local_date >= ?1 AND m.local_date < ?2
   GROUP BY month, m.category_id, ${rowCurrencySql("m")}`;
 
@@ -216,8 +217,9 @@ export function monthSummary(input: {
   const sources = new Map<string, Santim>();
   const spent = new Map<string, { name: string; amount: Santim }>();
   for (const txn of input.txns) {
-    // Moving money between your own accounts is neither in nor out.
-    if (txn.transfer_id) continue;
+    // Moving money between your own accounts is neither in nor out, nor is
+    // a balance adjustment (flow.ts).
+    if (!isRealFlow(txn)) continue;
     // Converted as a size, then signed: what is left out reads "$20", not "-$20" (F108).
     const size = convert(conversion, rates, Math.abs(txn.amount_minor), txn.currency);
     if (size === null) continue;

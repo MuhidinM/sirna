@@ -44,7 +44,17 @@ export interface PersonBalance {
   currency?: string;
 }
 
-export const personKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+/**
+ * The name alone: "lent to abebe 500" or "to Abebe" typed in the form is
+ * Abebe, never "To Abebe". A leading to/from/for is the sentence's word.
+ */
+export const cleanPerson = (person: string) =>
+  person
+    .trim()
+    .replace(/^(?:to|from|for)\s+(?=\S)/i, "")
+    .trim();
+
+export const personKey = (name: string) => cleanPerson(name).toLowerCase().replace(/\s+/g, " ");
 
 type Lot = { date: string; left: number; mine: boolean; account: string };
 
@@ -137,7 +147,7 @@ export function balances(events: LoanEvent[]): PersonBalance[] {
 
 /** "abel" reads as a name: "Abel" (F108), wherever it shows and as it is stored (reg0-3). */
 export const named = (person: string) => {
-  const name = person.trim();
+  const name = cleanPerson(person);
   return name.charAt(0).toUpperCase() + name.slice(1);
 };
 
@@ -190,7 +200,7 @@ export function loanOps(input: {
         occurred_at: input.nowMs,
         local_date: input.date,
         amount_minor: out ? -input.amount : input.amount,
-        description: VERB[input.kind](input.person.trim()),
+        description: VERB[input.kind](input.person),
         category_id: null,
         origin: "loan",
         transfer_id: `loan:${input.id}`,

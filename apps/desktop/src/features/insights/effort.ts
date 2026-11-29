@@ -9,6 +9,7 @@
 import { type InsightFacts } from "../ai/touchpoints";
 import { hoursLabel } from "../projects/capacity";
 import { type Rates, rowCurrencySql } from "../money/currency";
+import { realFlowSql } from "../money/flow";
 import { type JobRate, jobRates } from "../money/rate";
 import { SESSION_DAY_SQL } from "../focus/share";
 import { type Op } from "../../kernel/db";
@@ -56,7 +57,7 @@ export const JOB_MONTH_PAY_SQL = `
   SELECT m.area_id, substr(m.local_date, 1, 7) AS month, sum(m.amount_minor) AS minor,
          ${rowCurrencySql("m")} AS currency
   FROM money_txns m LEFT JOIN money_accounts acc ON acc.id = m.account
-  WHERE m.deleted_at IS NULL AND m.transfer_id IS NULL AND m.amount_minor > 0
+  WHERE m.deleted_at IS NULL AND ${realFlowSql("m")} AND m.amount_minor > 0
     AND m.area_id IS NOT NULL AND m.local_date >= ?1 AND m.local_date <= ?2
   GROUP BY m.area_id, month, ${rowCurrencySql("m")}`;
 

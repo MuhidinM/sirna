@@ -181,12 +181,17 @@ function SavingQuestion({ monday, nowMs }: { monday: string; nowMs: number }) {
   const [goalId, setGoalId] = useState("");
   const [note, setNote] = useState("");
   if (saved.loading || goals.loading || asked.loading || accounts.loading) return null;
+  // Net of what came back out of savings: out and straight back is nothing.
   const minor = saved.rows[0]?.minor ?? 0;
-  if (minor > 0)
+  if (minor !== 0)
     return (
       <section className="panel pw-saving" aria-labelledby="saving">
-        <PanelHead id="saving" icon={<IconMoney size={18} />} title="Put aside" />
-        <p className="pw-big">{formatAmount(minor)}</p>
+        <PanelHead
+          id="saving"
+          icon={<IconMoney size={18} />}
+          title={minor > 0 ? "Put aside" : "Taken out of savings"}
+        />
+        <p className="pw-big">{formatAmount(Math.abs(minor))}</p>
         <p className="meta">this week.</p>
       </section>
     );

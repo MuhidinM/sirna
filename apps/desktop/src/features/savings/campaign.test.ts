@@ -664,9 +664,11 @@ describe("round 2: a goal never holds below zero in an account", () => {
     // Nothing waits for a goal, and goals count nothing more than it holds.
     expect(db.prepare(WAITING_SQL).all()).toEqual([]);
     expect(overclaimed(accounts(db), heldBy(db), {})).toEqual([]);
-    // Not saving either way, and the repair sync never charges a goal for it later.
-    expect(db.prepare(SAVED_SQL).get("2026-11-01", "2026-11-30")).toEqual({ minor: 0 });
+    // Taken out of savings all the same (the month nets it), and the repair
+    // sync never charges a goal for it later.
+    expect(db.prepare(SAVED_SQL).get("2026-11-01", "2026-11-30")).toEqual({ minor: -50_000 });
     putAside(db, "laptop", 100_000);
+    expect(db.prepare(SAVED_SQL).get("2026-11-01", "2026-11-30")).toEqual({ minor: 50_000 });
     expect(db.prepare(SAVINGS_TRANSFERS_SQL).all()).toEqual([]);
     expect(goal(db, "laptop")).toMatchObject({ saved_minor: 100_000, held_minor: 100_000 });
   });
@@ -924,5 +926,27 @@ describe("leftovers #174: the chip refuses a take-out the save would refuse", ()
     await expect(capture(db, "took 3000 from test")).rejects.toBe(
       "That's more than this goal holds.",
     );
+  });
+});
+
+describe("put aside nets what came back out (user report 2026-11-29)", () => {
+  it("out of savings and straight back is nothing put aside", async () => {
+    const db = fresh();
+    setBalance(db, "cbo-savings", 9_475_740);
+    apply(db, goalStatusOps("test", "paused"));
+    await capture(db, "moved 94757.40 from cbo savings to cbo");
+    await capture(db, "moved 94757.40 from cbo to cbo savings");
+    expect(balance(db, "cbo-savings")).toBe(9_475_740);
+    expect(db.prepare(WEEK_SAVED_SQL).get("2026-11-23", "2026-11-30")).toEqual({ minor: 0 });
+    expect(db.prepare(SAVED_SQL).get("2026-11-01", "2026-11-30")).toEqual({ minor: 0 });
+  });
+
+  it("a move out with nothing back shows as taken out", async () => {
+    const db = fresh();
+    setBalance(db, "cbo-savings", 200_000);
+    await capture(db, "moved 500 from cbo savings to cbo");
+    expect(db.prepare(WEEK_SAVED_SQL).get("2026-11-23", "2026-11-30")).toEqual({
+      minor: -50_000,
+    });
   });
 });

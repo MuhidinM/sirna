@@ -722,7 +722,12 @@ function MonthView({ month, today }: { month: string; today: string }) {
       <div className="money-stats">
         <Stat tone="purple" label="In" value={summary.in} approx={approx} />
         <Stat tone="orange" label="Out" value={summary.out} approx={approx} />
-        <Stat tone="leaf" label="Saved" value={summary.saved} />
+        {/* Money taken out of savings no goal held makes the month's saved negative. */}
+        <Stat
+          tone={summary.saved < 0 ? "cream" : "leaf"}
+          label={summary.saved < 0 ? "Taken out of savings" : "Saved"}
+          value={Math.abs(summary.saved)}
+        />
         <Stat
           tone={summary.left < 0 ? "pink" : "cream"}
           label={summary.left >= 0 ? "Left" : "Over"}

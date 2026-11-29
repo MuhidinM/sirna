@@ -16,6 +16,7 @@ import {
 import { parseRule, type Rule } from "../features/money/regulars";
 import { onOrAfter } from "../features/tasks/repeat";
 import { transferAmounts } from "../features/money/accounts";
+import { cleanPerson } from "../features/money/loans";
 import { type Rates, toEtb } from "../features/money/currency";
 import { transferSaving } from "../features/savings/savings";
 import { type ForwardKind, forwardTag, tagTask } from "../features/forward/tag";
@@ -457,7 +458,7 @@ function readOwes(text: string, options: ParseOptions): Stuck | undefined {
       order === "amount-first" ? [match[1], match[2]] : [match[2], match[1]];
     const amount = parseAmount(amountText ?? "");
     if (amount === null || amount <= 0 || !person || !isPerson(person, options)) continue;
-    const name = person.trim().toLowerCase();
+    const name = cleanPerson(person).toLowerCase();
     const said = formatNumber(amount);
     const line = kind === "lent" ? `lent ${name} ${said}` : `borrowed ${said} from ${name}`;
     return looseEnd(text, `Kept for tonight · for a loan, write “${line}”`);
@@ -487,8 +488,10 @@ function loanIn(
   for (const [pattern, loanKind, order] of LOAN_FORMS) {
     const match = pattern.exec(rest);
     if (!match) continue;
-    const [amountText, person] =
+    const [amountText, said] =
       order === "amount-first" ? [match[1], match[2]] : [match[2], match[1]];
+    // "lent to abebe 500": the "to" is the sentence's, not the name's.
+    const person = said && cleanPerson(said);
     const amount = parseAmount(amountText ?? "");
     if (amount === null || amount <= 0 || !person || !isPerson(person, options)) continue;
     // Being paid back, or paying back, needs a loan that is open that way:
