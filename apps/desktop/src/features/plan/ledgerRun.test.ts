@@ -7,7 +7,16 @@ import { ledgerReplace } from "../../dev/commands";
 import { applyOps, type Op } from "../../dev/tx";
 import { type Query } from "./dayplan";
 import { type LedgerSlot } from "./ledger";
-import { ensureLedger, loadPackInput, runLedger, type WriteLedger } from "./ledgerRun";
+import {
+  ensureLedger,
+  loadPackInput,
+  runLedger,
+  workWeekdays,
+  type WriteLedger,
+} from "./ledgerRun";
+import { switchToOpen } from "./open";
+import { DEFAULT_ANSWERS, type Weekday } from "./routine";
+import { setupOps } from "./setup";
 
 // Monday 30 Nov 2026, 02:30 in Addis: still Sunday's logical day (it starts at 03:00).
 const BEFORE_THREE = Date.parse("2026-11-30T02:30:00+03:00");
@@ -37,6 +46,8 @@ const write: WriteLedger = (slots: LedgerSlot[]) =>
       Date.now(),
     ),
   );
+const WORK_ROUTINE = `SELECT r.id FROM routine_blocks r JOIN area_items a ON a.id = r.area_id
+  WHERE a.kind = 'work' AND r.deleted_at IS NULL`;
 const ops = (list: Op[]) => applyOps(conn, "user", "test", list, Date.now());
 const addTask = (id: string, values: Record<string, SqlScalar> = {}) =>
   ops([{ op: "insert", table: "task_items", id, values: { title: id, ...values } }]);
@@ -85,6 +96,43 @@ describe("loadPackInput", () => {
       leftMin: 30, // no estimate: the default
     });
     expect(byId.get("stale")?.dueDate).toBeNull();
+  });
+
+  it("keeps the saved job days as workdays after the switch to open days", async () => {
+    // Job A Mon–Sat, Job B Mon–Thu, with job hours in the routine.
+    const answers = {
+      ...DEFAULT_ANSWERS,
+      clockStyle: "western" as const,
+      targetsHours: {},
+      jobs: DEFAULT_ANSWERS.jobs.map((job) =>
+        job.areaId === "joba"
+          ? { ...job, days: [1, 2, 3, 4, 5, 6] as Weekday[] }
+          : { ...job, days: [1, 2, 3, 4] as Weekday[] },
+      ),
+    };
+    let n = 0;
+    ops(setupOps(answers, [], DEFAULT_ANSWERS.activeAreas, () => `s${++n}`));
+    const before = (await loadPackInput(query, Date.now())).workWeekdays;
+    expect([...before].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    const transact = (actor: "user" | "system", list: Op[], context: string) =>
+      Promise.resolve(applyOps(conn, actor, context, list, Date.now()));
+    expect(await switchToOpen({ query, transact }, Date.now())).not.toBeNull();
+    expect(conn.all(WORK_ROUTINE)).toEqual([]);
+    const after = (await loadPackInput(query, Date.now())).workWeekdays;
+    expect([...after].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("reads workdays from the active jobs' saved days, then the routine, then Mon–Fri", () => {
+    const saved = JSON.stringify({
+      jobs: [
+        { areaId: "joba", days: [1, 2, 6] },
+        { areaId: "jobb", days: [7] },
+      ],
+    });
+    expect([...workWeekdays(saved, ["joba"], [3])].sort()).toEqual([1, 2, 6]);
+    expect([...workWeekdays(saved, [], [3, 4])].sort()).toEqual([3, 4]);
+    expect([...workWeekdays("not json", ["joba"], [])].sort()).toEqual([1, 2, 3, 4, 5]);
+    expect([...workWeekdays(null, [], [])].sort()).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("uses the good-day setting, away days and time already told", async () => {
