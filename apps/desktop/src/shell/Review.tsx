@@ -19,6 +19,7 @@ import { loadMoneyContext } from "../features/money/parseContext";
 import { ensureDayPlan, replanAround, replanUndoOps } from "../features/plan/dayplan";
 import { replaceLedger, runLedger } from "../features/plan/ledgerRun";
 import { dayOff, type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
+import { shiftDate } from "../features/plan/carry";
 import {
   type BlockRow,
   blockProgress,
@@ -56,12 +57,7 @@ import {
   readLines,
 } from "../features/review/commands";
 import { logicalDayStart, todayParams, todayTopSql } from "../features/tasks/today";
-import {
-  asksAfterRolls,
-  ROLLED_SQL,
-  type RollAnswer,
-  rollAnswerOps,
-} from "../features/tasks/cantNow";
+import { ROLLED_SQL, type RollAnswer, rollAnswerOps } from "../features/tasks/cantNow";
 import { SplitTask } from "./Today";
 import { ask } from "../features/ai/ask";
 import { aiUnavailable } from "../features/ai/codes";
@@ -917,10 +913,13 @@ function RollQuestion({ tomorrow, dayOff }: { tomorrow: string; dayOff: boolean 
     () => new Map(),
   );
   useEffect(() => {
+    // Never on a day off.
+    if (dayOff) return;
     let live = true;
-    void query<RolledRow & Row>(ROLLED_SQL, [tomorrow])
+    const today = shiftDate(tomorrow, -1);
+    void query<RolledRow & Row>(ROLLED_SQL, [tomorrow, logicalDayStart(today)])
       .then((found) => {
-        if (live) setRows(found.filter((row) => asksAfterRolls(row, tomorrow, dayOff)));
+        if (live) setRows(found);
       })
       .catch(() => {
         if (live) setRows([]);
@@ -929,7 +928,7 @@ function RollQuestion({ tomorrow, dayOff }: { tomorrow: string; dayOff: boolean 
       live = false;
     };
   }, [tomorrow, dayOff]);
-  if (!rows || rows.length === 0) return null;
+  if (dayOff || !rows || rows.length === 0) return null;
   const say = (id: string, said: string, undo: Op[] | null) =>
     setAnswered((old) => new Map(old).set(id, { said, undo }));
   const answer = (task: RolledRow, choice: RollAnswer) => {

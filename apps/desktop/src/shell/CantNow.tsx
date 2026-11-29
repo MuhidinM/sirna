@@ -169,9 +169,10 @@ export function CantNow({ taskId, onClose }: { taskId: string; onClose: () => vo
       return { change: waitingChange(task, who, today, workWeekdays(rows), systemClock.now()) };
     });
   const later = (at: number) =>
-    run(() => {
+    run(async () => {
       if (!task) throw new Error("no task");
-      return Promise.resolve({ change: laterChange(task, at, systemClock.now()) });
+      const top = await query<TopRow & Record<string, string | number>>(TOP_ROWS_SQL, [today]);
+      return { change: laterChange(task, at, today, top, systemClock.now()) };
     });
   const notToday = () =>
     run(async () => {

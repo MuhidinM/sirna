@@ -5,10 +5,12 @@
  * - **Waiting on…**: someone or something else has the next move. The task
  *   waits, with a follow-up on the next working day (the 09:00 toast).
  * - **Later…**: not now, but today. A reminder at that time; the task leaves
- *   Up next until then (up_next.sql skips a reminder still ahead).
- * - **Not today**: tomorrow or later. The planned day moves to tomorrow and
- *   the packer places it from then on (ledger.ts `notBefore`). It counts as a
- *   roll, except on a day off.
+ *   Up next until then (up_next.sql skips a reminder still ahead), and
+ *   today's pin goes.
+ * - **Not today**: tomorrow or later. The planned day moves to tomorrow (a
+ *   later day already planned stays) and the packer places it from then on
+ *   (ledger.ts `notBefore`). A time today moves a day. It counts as a roll
+ *   when the task was on today, except on a day off.
  * - **Too big**: split it into steps (the SPLIT touchpoint, or typed) and put
  *   the first step first in Up next (today's pin).
  *
@@ -17,8 +19,8 @@
  */
 import { type Op, type SqlValue } from "../../kernel/db";
 import { logicalDate, showDate } from "../../kernel/dates";
-import { splitOps } from "../ai/facts";
 import { isoWeekday, shiftDate } from "../plan/carry";
+import { manualSplitOps } from "./split";
 import { logicalDayStart } from "./today";
 
 export type CantNowExit = "waiting" | "later" | "not-today" | "too-big";
@@ -74,6 +76,11 @@ export interface CantNowChange {
   ops: Op[];
   undo: Op[];
   context: string;
+  /**
+   * Not today: whether it counted as a roll; "day-off" when today is a day
+   * off, "not-today" when the task wasn't on today (planned for a later day).
+   */
+  roll?: "counted" | "day-off" | "not-today";
 }
 
 /** Only a task still to do has a way out. */
@@ -91,6 +98,29 @@ function before(task: CantNowTask, values: Record<string, SqlValue>): Record<str
   for (const key of Object.keys(values))
     old[key] = (task as unknown as Record<string, SqlValue>)[key] ?? null;
   return old;
+}
+
+/** Today's pins of the task go (Later, Not today); the undo puts them back. */
+function unpinOps(
+  taskId: string,
+  today: string,
+  top: readonly TopRow[],
+): { ops: Op[]; undo: Op[] } {
+  const pins = top.filter((row) => row.task_id === taskId);
+  return {
+    ops: pins.map((row): Op => ({ op: "delete", table: "task_daily_top", id: row.id })),
+    undo: pins.map((row): Op => ({
+      op: "upsert",
+      table: "task_daily_top",
+      id: row.id,
+      values: {
+        logical_date: today,
+        position: row.position,
+        task_id: row.task_id,
+        chosen_by: row.chosen_by,
+      },
+    })),
+  };
 }
 
 function taskChange(
@@ -162,14 +192,20 @@ export interface LaterChoice {
 }
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 /** "At 15:00" and "This evening" (18:00): the chips besides "In 1 h". */
 export const LATER_AT_MIN = 15 * 60;
 export const EVENING_MIN = 18 * 60;
 
-/** The chips: In 1 h, At 15:00 and This evening (18:00), the clock ones while still ahead today. */
+/**
+ * The chips: In 1 h, At 15:00 and This evening (18:00), each while it is
+ * still ahead today (In 1 h after 02:00 would be tomorrow's logical day).
+ */
 export function laterChoices(nowMs: number): LaterChoice[] {
   const today = logicalDate(nowMs);
-  const choices: LaterChoice[] = [{ label: "In 1 h", at: nowMs + HOUR_MS }];
+  const choices: LaterChoice[] = [];
+  if (logicalDate(nowMs + HOUR_MS) === today)
+    choices.push({ label: "In 1 h", at: nowMs + HOUR_MS });
   const three = atClockOn(today, LATER_AT_MIN);
   if (three > nowMs) choices.push({ label: "At 15:00", at: three });
   const evening = atClockOn(today, EVENING_MIN);
@@ -188,19 +224,32 @@ export function laterAt(text: string, nowMs: number): number | null {
   return at > nowMs ? at : null;
 }
 
-/** A reminder at `at`; the task leaves Up next until then. */
-export function laterChange(task: CantNowTask, at: number, nowMs: number): CantNowChange {
-  return taskChange("later", task, { remind_at: at }, nowMs);
+/**
+ * A reminder at `at`; the task leaves Up next until then. Today's pin goes
+ * too, so a pinned task leaves Today's top 3 (today_top.sql reads no reminders).
+ */
+export function laterChange(
+  task: CantNowTask,
+  at: number,
+  today: string,
+  top: readonly TopRow[],
+  nowMs: number,
+): CantNowChange {
+  return taskChange("later", task, { remind_at: at }, nowMs, unpinOps(task.id, today, top));
 }
 
 // --- Not today -------------------------------------------------------------------------
 
 /**
- * Tomorrow, or later: the planned day moves to tomorrow. Who planned it stays
- * as it was, so the packer still places a task it planned (from tomorrow on:
- * ledger.ts `notBefore`), and a day you chose stays yours. A reminder still
- * ahead today goes, and today's pin with it. It counts as a roll (`carries`)
- * unless today is a day off (`countsRolls`).
+ * Tomorrow, or later: the planned day moves to tomorrow, or stays on a later
+ * day it already had. Who planned it stays as it was, so the packer still
+ * places a task it planned (from tomorrow on: ledger.ts `notBefore`), and a
+ * day you chose stays yours. A task with a time today keeps its appointment a
+ * day later, as the night carry does (review.ts carryOps: deadline, time and
+ * reminder move a day); otherwise a reminder still ahead today goes. Today's
+ * pin goes too. It counts as a roll (`carries`) only when the task was on
+ * today (pinned, timed today, planned or due today or before, or undated) and
+ * today is not a day off (`countRoll`).
  */
 export function notTodayChange(
   task: CantNowTask,
@@ -209,26 +258,30 @@ export function notTodayChange(
   top: readonly TopRow[],
   nowMs: number,
 ): CantNowChange {
+  const tomorrow = shiftDate(today, 1);
+  const unpin = unpinOps(task.id, today, top);
+  const dueAt = task.due_at !== null && logicalDate(task.due_at) === today ? task.due_at : null;
+  const day = task.planned_date ?? task.due_date;
+  const onToday = unpin.ops.length > 0 || dueAt !== null || day === null || day <= today;
+  const counted = countRoll && onToday;
   const values: Record<string, SqlValue> = {
-    planned_date: shiftDate(today, 1),
-    carries: task.carries + (countRoll ? 1 : 0),
+    planned_date:
+      task.planned_date !== null && task.planned_date > tomorrow ? task.planned_date : tomorrow,
+    carries: task.carries + (counted ? 1 : 0),
   };
-  if (task.remind_at !== null && logicalDate(task.remind_at) <= today) values.remind_at = null;
-  const pins = top.filter((row) => row.task_id === task.id);
-  return taskChange("not-today", task, values, nowMs, {
-    ops: pins.map((row): Op => ({ op: "delete", table: "task_daily_top", id: row.id })),
-    undo: pins.map((row): Op => ({
-      op: "upsert",
-      table: "task_daily_top",
-      id: row.id,
-      values: {
-        logical_date: today,
-        position: row.position,
-        task_id: row.task_id,
-        chosen_by: row.chosen_by,
-      },
-    })),
-  });
+  if (dueAt !== null) {
+    values.due_date = tomorrow;
+    values.due_at = dueAt + DAY_MS;
+  }
+  if (task.remind_at !== null) {
+    const remindDay = logicalDate(task.remind_at);
+    if (dueAt !== null && remindDay === today) values.remind_at = task.remind_at + DAY_MS;
+    else if (remindDay <= today) values.remind_at = null;
+  }
+  return {
+    ...taskChange("not-today", task, values, nowMs, unpin),
+    roll: counted ? "counted" : onToday ? "day-off" : "not-today",
+  };
 }
 
 // --- Too big ---------------------------------------------------------------------------
@@ -283,7 +336,7 @@ export function pinFirstOps(
 }
 
 /**
- * The task becomes its steps (as any split: splitOps, under this exit's
+ * The task becomes its steps (as any split: manualSplitOps, under this exit's
  * context) and the first step is pinned first in Up next. Undo deletes the
  * steps, brings the task back and puts the pins back.
  */
@@ -302,17 +355,7 @@ export function tooBigChange(
     ids.push(id);
     return id;
   };
-  const split = splitOps(
-    task,
-    steps.map((step) => ({ title: step.title, minutes: step.minutes ?? 0 })),
-    made,
-    later,
-  ).map((op, index) =>
-    // A step with no time keeps no estimate instead of a made-up one (manualSplitOps).
-    op.op === "insert" && steps[index]?.minutes === null
-      ? { ...op, values: { ...op.values, estimate_min: null } }
-      : op,
-  );
+  const split = manualSplitOps(task, steps, made, later);
   const first = ids[0] ?? "";
   const pin = pinFirstOps(today, top, task.id, first);
   // The task's own update (dropped, out of its step order) is the last op of a split.
@@ -346,29 +389,24 @@ export function tooBigChange(
 export const ROLLS_TO_ASK = 3;
 
 /**
- * Asked once: on the night a task's third roll moved it to tomorrow (a roll
- * always sets tomorrow; a fourth roll is past it). Never on a day off.
+ * Tasks to ask about tonight: still to do, planned for tomorrow (?1), whose
+ * third roll was made today (?2 = start of today's logical day): a change
+ * logged today took `carries` from 2 to 3. So it is asked the night of that
+ * roll only, not again when something later plans it for tomorrow. The
+ * review doesn't ask on a day off.
  */
-export function asksAfterRolls(
-  task: { carries: number; planned_date: string | null; status: string },
-  tomorrow: string,
-  dayOff: boolean,
-): boolean {
-  return (
-    !dayOff &&
-    task.status === "todo" &&
-    task.carries === ROLLS_TO_ASK &&
-    task.planned_date === tomorrow
-  );
-}
-
-/** Tasks rolled to tomorrow (?1) for the third time: the review's question. */
 export const ROLLED_SQL = `
   SELECT t.id, t.title, t.status, t.carries, t.planned_date, t.area_id, t.estimate_min,
          t.due_date, t.project_id, t.deadline_stale
   FROM task_items AS t
   WHERE t.deleted_at IS NULL AND t.status = 'todo' AND t.carries = ${ROLLS_TO_ASK}
     AND t.planned_date = ?1
+    AND EXISTS (
+      SELECT 1 FROM core_activity AS a
+      WHERE a.entity_type = 'task_items' AND a.entity_id = t.id AND a.action = 'update'
+        AND a.at >= ?2
+        AND json_extract(a.before_json, '$.carries') = ${ROLLS_TO_ASK - 1}
+        AND json_extract(a.after_json, '$.carries') = ${ROLLS_TO_ASK})
   ORDER BY t.created_at`;
 
 export type RollAnswer = "someday" | "dropped";
@@ -462,12 +500,12 @@ export function cantNowLine(change: CantNowChange, today: string, steps = 0): st
       ? `Back in Up next at ${clockFmt.format(values.remind_at)}.`
       : "Later today.";
   if (change.exit === "not-today") {
-    const undoValues = change.undo[change.undo.length - 1];
-    const counted =
-      undoValues?.op === "update" && typeof values.carries === "number"
-        ? values.carries !== undoValues.values.carries
-        : true;
-    return counted ? "Moved to tomorrow." : "Moved to tomorrow. A day off: not counted as a roll.";
+    const date = typeof values.planned_date === "string" ? values.planned_date : null;
+    const moved =
+      date !== null && date > shiftDate(today, 1)
+        ? `Stays on ${showDate(date, today, { weekday: true })}.`
+        : "Moved to tomorrow.";
+    return change.roll === "day-off" ? `${moved} A day off: not counted as a roll.` : moved;
   }
   return `Split into ${steps} steps: the first one is up next.`;
 }

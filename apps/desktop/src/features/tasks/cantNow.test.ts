@@ -10,7 +10,6 @@ import { packWeek, type PackInput, type PackTask } from "../plan/ledger";
 import { shiftDate } from "../plan/carry";
 import {
   applyCantNow,
-  asksAfterRolls,
   atClockOn,
   CANT_NOW_TASK_SQL,
   cantNowLine,
@@ -31,6 +30,7 @@ import {
   waitingChange,
   waitingPrefill,
 } from "./cantNow";
+import { logicalDayStart, todayParams, todayTopSql } from "./today";
 import { upNextParams, upNextSql } from "./upNext";
 
 // Monday 30 Nov 2026, 10:00 in Addis Ababa.
@@ -145,6 +145,10 @@ describe("Later…", () => {
     expect(laterChoices(late).map((c) => c.label)).toEqual(["In 1 h", "This evening"]);
     const night = Date.parse("2026-11-30T21:00:00+03:00");
     expect(laterChoices(night).map((c) => c.label)).toEqual(["In 1 h"]);
+    // After 02:00 an hour on is past 03:00, the next logical day: no chip.
+    const small = Date.parse("2026-12-01T02:15:00+03:00");
+    expect(logicalDate(small)).toBe(TODAY);
+    expect(laterChoices(small)).toEqual([]);
   });
 
   it("reads a typed time later today; 01:00 is the night after, a past time is none", () => {
@@ -161,7 +165,11 @@ describe("Later…", () => {
   it("leaves Up next until the reminder, and fires then", async () => {
     addTask("call", { planned_date: TODAY });
     const at = Date.parse("2026-11-30T15:00:00+03:00");
-    const done = await applyCantNow(lanesDeps([]), laterChange(load("call"), at, NOW), "call");
+    const done = await applyCantNow(
+      lanesDeps([]),
+      laterChange(load("call"), at, TODAY, [], NOW),
+      "call",
+    );
     expect(upNext()).not.toContain("call");
     expect(conn.all("SELECT fire_at FROM v_reminders_task WHERE entity_id = 'call'")).toEqual([
       { fire_at: at },
@@ -175,10 +183,39 @@ describe("Later…", () => {
     ]);
   });
 
+  it("takes the task off today's top 3 (its pin goes), and undo pins it back", async () => {
+    addTask("call", { planned_date: TUE });
+    change([
+      {
+        op: "insert",
+        table: "task_daily_top",
+        id: `${TODAY}:2`,
+        values: { logical_date: TODAY, position: 2, task_id: "call", chosen_by: "user" },
+      },
+    ]);
+    const top3 = () => conn.all(todayTopSql, todayParams(NOW) as SqlScalar[]).map((row) => row.id);
+    expect(top3()).toContain("call");
+    const at = Date.parse("2026-11-30T15:00:00+03:00");
+    const done = await applyCantNow(
+      lanesDeps([]),
+      laterChange(load("call"), at, TODAY, topRows(), NOW),
+      "call",
+    );
+    expect(top3()).not.toContain("call");
+    await undoCantNow(lanesDeps([]), done);
+    expect(topRows()).toEqual([
+      { id: `${TODAY}:2`, position: 2, task_id: "call", chosen_by: "user" },
+    ]);
+  });
+
   it("takes the task's lane out of a running run, and undo puts it back", async () => {
     addTask("call");
     const deps = lanesDeps(["call", "other"]);
-    const done = await applyCantNow(deps, laterChange(load("call"), NOW + 3_600_000, NOW), "call");
+    const done = await applyCantNow(
+      deps,
+      laterChange(load("call"), NOW + 3_600_000, TODAY, [], NOW),
+      "call",
+    );
     expect(done.removed).toBe("call");
     await undoCantNow(deps, done);
     expect(deps.calls).toEqual(["remove:call", "add:call"]);
@@ -187,7 +224,7 @@ describe("Later…", () => {
   it("leaves the run alone when the task is not in it", async () => {
     addTask("call");
     const deps = lanesDeps(["other"]);
-    await applyCantNow(deps, laterChange(load("call"), NOW + 3_600_000, NOW), "call");
+    await applyCantNow(deps, laterChange(load("call"), NOW + 3_600_000, TODAY, [], NOW), "call");
     expect(deps.calls).toEqual([]);
   });
 });
@@ -241,6 +278,69 @@ describe("Not today", () => {
       id: "gym",
       values: { planned_date: TUE, carries: 1 },
     });
+  });
+
+  it("never pulls a task planned for a later day earlier, and counts no roll for it", () => {
+    const fri = "2026-12-04";
+    addTask("mine", { planned_date: fri, planned_by: "user", carries: 1 });
+    addTask("packed", { planned_date: "2026-12-03", carries: 0 });
+    const mine = notTodayChange(load("mine"), TODAY, true, [], NOW);
+    expect(mine.ops[0]).toEqual({
+      op: "update",
+      table: "task_items",
+      id: "mine",
+      values: { planned_date: fri, carries: 1 },
+    });
+    expect(mine.roll).toBe("not-today");
+    expect(cantNowLine(mine, TODAY)).toBe("Stays on Fri 4 Dec.");
+    const packed = notTodayChange(load("packed"), TODAY, true, [], NOW);
+    expect(packed.ops[0]).toMatchObject({ values: { planned_date: "2026-12-03", carries: 0 } });
+    // Planned for tomorrow already: stays, no roll.
+    addTask("tue", { planned_date: TUE, carries: 2 });
+    expect(notTodayChange(load("tue"), TODAY, true, [], NOW).ops[0]).toMatchObject({
+      values: { planned_date: TUE, carries: 2 },
+    });
+    // Pinned today, though planned later: it was on today, so it counts.
+    const pin: TopRow = { id: `${TODAY}:1`, position: 1, task_id: "mine", chosen_by: "user" };
+    expect(notTodayChange(load("mine"), TODAY, true, [pin], NOW).ops[0]).toMatchObject({
+      values: { planned_date: fri, carries: 2 },
+    });
+    // Due today with no planned day, or undated: on today, counted.
+    addTask("due", { due_date: TODAY });
+    addTask("loose");
+    for (const id of ["due", "loose"])
+      expect(notTodayChange(load(id), TODAY, true, [], NOW).roll).toBe("counted");
+  });
+
+  it("keeps an appointment today a day later: deadline, time and reminder move", async () => {
+    const at = Date.parse("2026-11-30T14:00:00+03:00");
+    const remind = Date.parse("2026-11-30T13:45:00+03:00");
+    addTask("bank", { due_date: TODAY, due_at: at, remind_at: remind, carries: 0 });
+    const done = await applyCantNow(
+      lanesDeps([]),
+      notTodayChange(load("bank"), TODAY, true, [], NOW),
+      "bank",
+    );
+    const day = 24 * 3_600_000;
+    expect(
+      conn.all(
+        "SELECT planned_date, due_date, due_at, remind_at, carries FROM task_items WHERE id = 'bank'",
+      ),
+    ).toEqual([
+      { planned_date: TUE, due_date: TUE, due_at: at + day, remind_at: remind + day, carries: 1 },
+    ]);
+    // Not overdue tomorrow: Up next tomorrow morning doesn't rank it as due.
+    expect(logicalDate(at + day)).toBe(TUE);
+    await undoCantNow(lanesDeps([]), done);
+    expect(
+      conn.all(
+        "SELECT planned_date, due_date, due_at, remind_at, carries FROM task_items WHERE id = 'bank'",
+      ),
+    ).toEqual([{ planned_date: null, due_date: TODAY, due_at: at, remind_at: remind, carries: 0 }]);
+    // A deadline time on a later day stays.
+    addTask("later", { due_date: "2026-12-03", due_at: Date.parse("2026-12-03T10:00:00+03:00") });
+    const [op] = notTodayChange(load("later"), TODAY, true, [], NOW).ops;
+    expect(op?.op === "update" && Object.keys(op.values)).toEqual(["planned_date", "carries"]);
   });
 
   it("counts no roll on a day off", () => {
@@ -467,28 +567,60 @@ describe("Too big", () => {
 });
 
 describe("The 3-roll question", () => {
-  it("asks once: the night the third roll moved it to tomorrow, never on a day off", () => {
-    const task = { carries: 3, planned_date: TUE, status: "todo" };
-    expect(asksAfterRolls(task, TUE, false)).toBe(true);
-    expect(asksAfterRolls(task, TUE, true)).toBe(false);
-    expect(asksAfterRolls({ ...task, carries: 2 }, TUE, false)).toBe(false);
-    expect(asksAfterRolls({ ...task, carries: 4 }, TUE, false)).toBe(false);
-    // The next night it is planned for today, not tomorrow: not asked again.
-    expect(asksAfterRolls(task, shiftDate(TUE, 1), false)).toBe(false);
-    expect(asksAfterRolls({ ...task, status: "someday" }, TUE, false)).toBe(false);
+  const dayStart = (date: string) => logicalDayStart(date);
+  const asked = (tomorrow: string) =>
+    conn.all(ROLLED_SQL, [tomorrow, dayStart(shiftDate(tomorrow, -1))]).map((row) => row.id);
+
+  it("Not today on three days brings the question the night of the third", async () => {
+    addTask("gym", { planned_date: TODAY });
+    let day = TODAY;
+    for (let roll = 0; roll < 3; roll++) {
+      if (roll > 0) {
+        day = shiftDate(day, 1);
+        clock = logicalDayStart(day) + 7 * 3_600_000;
+      }
+      await applyCantNow(lanesDeps([]), notTodayChange(load("gym"), day, true, [], clock), "gym");
+      expect(asked(shiftDate(day, 1))).toEqual(roll === 2 ? ["gym"] : []);
+    }
+    // A second Not today the same day moves nothing on and counts no roll.
+    const again = notTodayChange(load("gym"), day, true, [], clock);
+    expect(again.roll).toBe("not-today");
   });
 
-  it("three Not todays bring the question; the query finds the task", async () => {
-    addTask("gym", { planned_date: TODAY });
-    for (let roll = 0; roll < 3; roll++)
-      await applyCantNow(lanesDeps([]), notTodayChange(load("gym"), TODAY, true, [], NOW), "gym");
-    expect(conn.all(ROLLED_SQL, [TUE]).map((row) => row.id)).toEqual(["gym"]);
-    const row = conn.all(ROLLED_SQL, [TUE])[0] as {
-      carries: number;
-      planned_date: string;
-      status: string;
-    };
-    expect(asksAfterRolls(row, TUE, false)).toBe(true);
+  it("asks once: not again when something later plans it for tomorrow", async () => {
+    addTask("gym", { planned_date: TODAY, carries: 2 });
+    await applyCantNow(lanesDeps([]), notTodayChange(load("gym"), TODAY, true, [], NOW), "gym");
+    expect(asked(TUE)).toEqual(["gym"]);
+    // Tuesday: you replan it for Wednesday by hand; carries stays 3.
+    vi.setSystemTime(Date.parse("2026-12-01T10:00:00+03:00"));
+    clock = Date.now();
+    const wed = shiftDate(TUE, 1);
+    change([
+      {
+        op: "update",
+        table: "task_items",
+        id: "gym",
+        values: { planned_date: wed, planned_by: "user" },
+      },
+    ]);
+    expect(asked(wed)).toEqual([]);
+  });
+
+  it("an uncounted move (a day off) to tomorrow at 3 rolls asks nothing", async () => {
+    addTask("gym", { planned_date: TODAY, carries: 3 });
+    await applyCantNow(lanesDeps([]), notTodayChange(load("gym"), TODAY, false, [], NOW), "gym");
+    expect(asked(TUE)).toEqual([]);
+  });
+
+  it("a roll undone takes the question away", async () => {
+    addTask("gym", { planned_date: TODAY, carries: 2 });
+    const done = await applyCantNow(
+      lanesDeps([]),
+      notTodayChange(load("gym"), TODAY, true, [], NOW),
+      "gym",
+    );
+    await undoCantNow(lanesDeps([]), done);
+    expect(asked(TUE)).toEqual([]);
   });
 
   it("Someday and Drop come with their undo", () => {
@@ -519,7 +651,9 @@ describe("cantNowLine", () => {
       "Waiting · follow up Tue 1 Dec.",
     );
     const at = Date.parse("2026-11-30T15:00:00+03:00");
-    expect(cantNowLine(laterChange(task, at, NOW), TODAY)).toBe("Back in Up next at 15:00.");
+    expect(cantNowLine(laterChange(task, at, TODAY, [], NOW), TODAY)).toBe(
+      "Back in Up next at 15:00.",
+    );
     expect(cantNowLine(notTodayChange(task, TODAY, true, [], NOW), TODAY)).toBe(
       "Moved to tomorrow.",
     );
