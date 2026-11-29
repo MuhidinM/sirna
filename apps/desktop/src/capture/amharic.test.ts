@@ -35,18 +35,44 @@ describe("Amharic day words, offline (T-091)", () => {
   });
 
   it.each([
-    ["ehud", "2026-11-29"],
     ["segno", "2026-11-30"],
     ["sanyo", "2026-11-30"],
     ["maksegno", "2026-12-01"],
-    ["rob", "2026-12-02"],
     ["irob", "2026-12-02"],
     ["hamus", "2026-12-03"],
-    ["arb", "2026-12-04"],
     ["kidame", "2026-12-05"],
   ])("Latin %s, as an English weekday is read", (day, date) => {
     expect(read(`call abel ${day}`)).toMatchObject({ date, rest: "call abel" });
     expect(read(`call abel on ${day}`)).toMatchObject({ date });
+  });
+
+  it.each([
+    ["ehud", "2026-11-29"],
+    ["rob", "2026-12-02"],
+    ["arb", "2026-12-04"],
+  ])("Latin %s is also a name: a day only after on/next/this", (day, date) => {
+    expect(read(`call abel on ${day}`)).toMatchObject({ date, rest: "call abel" });
+    expect(read(`call abel next ${day}`)).toMatchObject({ date });
+    expect(read(`call abel on ${day} morning`)).toMatchObject({ date, window: "morning" });
+  });
+
+  it.each([
+    ["call rob", "rob"],
+    ["PR reviewed by rob", "rob"],
+    ["lunch with ehud", "ehud"],
+    ["ping arb", "arb"],
+  ])("%s keeps the name and gets no date", (text, name) => {
+    const when = readWhen(text, nowMs, "western", { taskLine: true });
+    expect(when.date).toBeUndefined();
+    expect(when.rest).toContain(name);
+  });
+
+  it("call rob morning: this morning, not Wednesday's", () => {
+    expect(readWhen("call rob morning", nowMs, "western", { taskLine: true })).toMatchObject({
+      date: "2026-11-28",
+      window: "morning",
+      rest: "call rob",
+    });
   });
 
   it("a Latin word mid-line stays text, as English weekdays do", () => {
