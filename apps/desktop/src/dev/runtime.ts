@@ -345,7 +345,8 @@ export function dayCallOff(
   const reason = callOffReason(args.reason);
   if (world.machine.current) dispatch(world, { type: "stop" }, now);
   const rawId = args.rawId === null || args.rawId === undefined ? null : Number(args.rawId);
-  const context = rawId === null ? "day" : `capture:${rawId}`;
+  // daymark.rs day_context: one change set per call-off.
+  const context = rawId === null ? `day:call-off:${now}` : `capture:${rawId}`;
   const [today, dayStart] = logicalDay(now);
   const [tomorrow] = logicalDay(dayStart + 25 * 60 * 60 * 1000);
   const { conn } = world;
@@ -373,7 +374,13 @@ export function dayResume(world: World, args: { rawId?: unknown }, now: number):
   if (row?.stopped !== 1) throw "Today isn't called off";
   const rawId = args.rawId === null || args.rawId === undefined ? null : Number(args.rawId);
   inTransaction(conn, () => {
-    applyOps(conn, "user", rawId === null ? "day" : `capture:${rawId}`, resumeOps(today, now), now);
+    applyOps(
+      conn,
+      "user",
+      rawId === null ? `day:resume:${now}` : `capture:${rawId}`,
+      resumeOps(today, now),
+      now,
+    );
     if (rawId !== null) markParsed(conn, rawId, "day", now);
   });
   world.emit("data-changed", rawId === null ? ["day_marks"] : ["day_marks", "core_raw_items"]);

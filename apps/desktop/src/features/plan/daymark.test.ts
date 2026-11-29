@@ -5,12 +5,12 @@ import { openTestDb } from "../../test/sqlite";
 import { type Conn, nodeConn } from "../../dev/conn";
 import { applyOps, type Op } from "../../dev/tx";
 import {
-  blankDays,
   blankDaysSql,
   callOffLine,
   callOffOps,
   callOffReason,
   countsRolls,
+  dayOff,
   type DayStatus,
   type DayStatusRow,
   dayBanner,
@@ -20,7 +20,6 @@ import {
   markOps,
   packMode,
   readDayStatus,
-  resolveMode,
   resumeOps,
   reviewAt,
   targetRuns,
@@ -56,27 +55,32 @@ const day = (part: Partial<DayStatus> = {}): DayStatus => ({
 });
 
 describe("mode resolution", () => {
-  it("takes a mark, then away, then the rest day, then normal", () => {
-    expect(resolveMode({})).toEqual({ mode: "normal", source: "default" });
-    expect(resolveMode({ rest: true })).toEqual({ mode: "off", source: "rest" });
-    expect(resolveMode({ away: true, rest: true })).toEqual({ mode: "off", source: "away" });
-    expect(resolveMode({ mark: { mode: "light" }, away: true })).toEqual({
-      mode: "light",
-      source: "mark",
-    });
-    expect(resolveMode({ mark: { mode: "light", deleted: true }, rest: true }).source).toBe("rest");
-  });
-
-  it("day_status.sql gives the same answer as resolveMode, case by case", () => {
-    const cases: { date: string; mark?: "light" | "off"; away?: boolean; rest?: boolean }[] = [
-      { date: "2026-11-11" },
-      { date: "2026-11-11", rest: true },
-      { date: "2026-11-12", away: true },
-      { date: "2026-11-11", rest: true, away: true },
-      { date: "2026-11-12", mark: "light", away: true },
-      { date: "2026-11-11", mark: "off", rest: true },
+  it("day_status.sql takes a mark, then away, then the rest day, then normal", () => {
+    type Case = { date: string; mark?: "light" | "off"; away?: boolean; rest?: boolean };
+    const cases: [Case, { mode: string; source: string }][] = [
+      [{ date: "2026-11-11" }, { mode: "normal", source: "default" }],
+      [
+        { date: "2026-11-11", rest: true },
+        { mode: "off", source: "rest" },
+      ],
+      [
+        { date: "2026-11-12", away: true },
+        { mode: "off", source: "away" },
+      ],
+      [
+        { date: "2026-11-11", rest: true, away: true },
+        { mode: "off", source: "away" },
+      ],
+      [
+        { date: "2026-11-12", mark: "light", away: true },
+        { mode: "light", source: "mark" },
+      ],
+      [
+        { date: "2026-11-11", mark: "off", rest: true },
+        { mode: "off", source: "mark" },
+      ],
     ];
-    for (const c of cases) {
+    for (const [c, expected] of cases) {
       conn = nodeConn(openTestDb());
       // Wednesday (3) is the rest day in setup's answers.
       if (c.rest)
@@ -91,13 +95,25 @@ describe("mode resolution", () => {
         );
       if (c.mark) ops(markOps(c.date, c.mark));
       const status = statusOf(c.date);
-      const expected = resolveMode({
-        ...(c.mark ? { mark: { mode: c.mark } } : {}),
-        away: c.away === true,
-        rest: c.rest === true,
-      });
       expect({ mode: status.mode, source: status.source }, JSON.stringify(c)).toEqual(expected);
     }
+    // A removed mark falls through to the rule below it.
+    ops([{ op: "delete", table: "day_marks", id: "2026-11-11" }]);
+    expect(statusOf("2026-11-11").source).toBe("rest");
+  });
+
+  it("counts a rest day as a working day for the review, rolls and Call off", () => {
+    const rest = day({ mode: "off", source: "rest" });
+    expect(dayOff(rest)).toBe(false);
+    expect(countsRolls(rest)).toBe(true);
+    expect(targetRuns(rest)).toBe(0);
+    expect(packMode(rest)).toBe("off");
+    for (const source of ["mark", "away"] as const) {
+      expect(dayOff(day({ mode: "off", source }))).toBe(true);
+      expect(countsRolls(day({ mode: "off", source }))).toBe(false);
+    }
+    expect(dayOff(day({ mode: "light", source: "mark" }))).toBe(false);
+    expect(dayOff(day({ mode: "off", source: "mark", stopped: true }))).toBe(true);
   });
 
   it("reads a routine's long Rest block as the rest day, and malformed settings as nothing", () => {
@@ -225,37 +241,51 @@ describe("Call off the day and Resume day", () => {
 });
 
 describe("blank days", () => {
-  it("are the days since the first logged one with no unlock and no mark", () => {
-    expect(blankDays("2026-11-06", [], [])).toEqual([]);
-    expect(blankDays("2026-11-06", ["2026-11-01", "2026-11-03"], ["2026-11-04"])).toEqual([
-      "2026-11-02",
-      "2026-11-05",
-    ]);
-    // 14 days back at most.
-    expect(blankDays("2026-12-01", ["2026-11-01"], [])).toHaveLength(14);
+  const blank = (today: string) =>
+    conn.all(blankDaysSql, [today]).map((row) => row.logical_date as string);
+  const log = (...dates: string[]) => {
+    for (const date of dates)
+      conn.run("INSERT INTO day_log (logical_date, first_unlock_at) VALUES (?, 0)", [date]);
+  };
+  // Monday 2 Nov 2026, 12:00: before the days in these tests.
+  const BEFORE = Date.parse("2026-11-02T12:00:00+03:00");
+
+  it("are the days since the first logged one with no unlock, 14 back at most", () => {
+    expect(blank("2026-11-06")).toEqual([]);
+    log("2026-11-01", "2026-11-03");
+    expect(blank("2026-11-06")).toEqual(["2026-11-02", "2026-11-04", "2026-11-05"]);
+    conn = nodeConn(openTestDb());
+    log("2026-11-01");
+    expect(blank("2026-12-01")).toHaveLength(14);
   });
 
-  it("blank_days.sql finds the same days as the pure rule (and as daymark.rs)", () => {
-    conn.run(
-      "INSERT INTO day_log (logical_date, first_unlock_at) VALUES ('2026-11-01', 0), ('2026-11-03', 0)",
-    );
-    ops(markOps("2026-11-04", "light"));
-    const rows = conn.all(blankDaysSql, ["2026-11-06"]).map((row) => row.logical_date);
-    expect(rows).toEqual(blankDays("2026-11-06", ["2026-11-01", "2026-11-03"], ["2026-11-04"]));
-    expect(rows).toEqual(["2026-11-02", "2026-11-05"]);
-    // A removed mark still counts as an answer: the blank mark doesn't come back.
-    ops([{ op: "delete", table: "day_marks", id: "2026-11-04" }]);
-    expect(conn.all(blankDaysSql, ["2026-11-06"]).map((row) => row.logical_date)).toEqual([
-      "2026-11-02",
-      "2026-11-05",
-    ]);
+  it("include a day marked in advance, even one undone (no PC means off)", () => {
+    log("2026-11-01", "2026-11-03");
+    // `light wed`, set on Monday, and `off thu`, set and undone on Monday.
+    ops(markOps("2026-11-04", "light"), BEFORE);
+    ops(markOps("2026-11-05", "off", "user"), BEFORE);
+    ops([{ op: "delete", table: "day_marks", id: "2026-11-05" }], BEFORE + HOUR);
+    expect(blank("2026-11-06")).toEqual(["2026-11-02", "2026-11-04", "2026-11-05"]);
+    // The same rows daymark.rs checks (the_shared_sql_matches_the_typescript_tests_fixture).
+  });
+
+  it("leave alone a blank mark you removed, and a mark written after the day", () => {
+    log("2026-11-01", "2026-11-03");
+    ops(markOps("2026-11-02", "off", "blank"), BEFORE);
+    ops([{ op: "delete", table: "day_marks", id: "2026-11-02" }], BEFORE + HOUR);
+    // Wednesday ends at 03:00 Thursday: a mark written from then on is
+    // your answer for that day; one written a minute before is not.
+    ops(markOps("2026-11-04", "light"), Date.parse("2026-11-05T02:59:00+03:00"));
+    ops(markOps("2026-11-05", "light"), Date.parse("2026-11-06T03:00:00+03:00"));
+    expect(blank("2026-11-06")).toEqual(["2026-11-04"]);
   });
 
   it("start at 03:00: the day of an unlock at 02:30 is the evening before", () => {
     const late = Date.parse("2026-11-12T02:30:00+03:00");
     const early = Date.parse("2026-11-12T03:00:00+03:00");
     expect(logicalDate(late)).toBe("2026-11-11");
-    expect(blankDays(logicalDate(early), [logicalDate(late)], [])).toEqual([]);
-    expect(blankDays("2026-11-13", [logicalDate(late)], [])).toEqual(["2026-11-12"]);
+    log(logicalDate(late));
+    expect(blank(logicalDate(early))).toEqual([]);
+    expect(blank("2026-11-13")).toEqual(["2026-11-12"]);
   });
 });

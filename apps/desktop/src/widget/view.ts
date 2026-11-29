@@ -4,6 +4,7 @@
  * it rows and draws what it returns.
  */
 import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
+import { dayOff, type DayStatus } from "../features/plan/daymark";
 import { type BlockRow, firstStep, nowAndNext } from "../features/plan/now";
 
 export interface WidgetFocus {
@@ -131,14 +132,13 @@ export function widgetView(input: {
 
 /**
  * The day button (T-094): Call off the day, or Resume day while it is called
- * off; none on a day that is off anyway.
+ * off; none on a day off anyway (the rest day still has Call off).
  */
-export function dayButton(day: {
-  mode: string;
-  stopped: boolean;
-}): { label: string; action: "call-off" | "resume" } | null {
+export function dayButton(
+  day: Pick<DayStatus, "mode" | "source" | "stopped">,
+): { label: string; action: "call-off" | "resume" } | null {
   if (day.stopped) return { label: "Resume day", action: "resume" };
-  if (day.mode === "off") return null;
+  if (dayOff(day)) return null;
   return { label: "Call off the day", action: "call-off" };
 }
 

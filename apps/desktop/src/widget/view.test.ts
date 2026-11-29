@@ -177,15 +177,18 @@ describe("the desktop widget", () => {
 
 describe("the widget's day button (T-094)", () => {
   it("calls off a working day, resumes a called-off one, hides on a day off", () => {
-    expect(dayButton({ mode: "normal", stopped: false })).toEqual({
+    expect(dayButton({ mode: "normal", source: "default", stopped: false })).toEqual({
       label: "Call off the day",
       action: "call-off",
     });
-    expect(dayButton({ mode: "light", stopped: false })?.action).toBe("call-off");
-    expect(dayButton({ mode: "off", stopped: true })).toEqual({
+    expect(dayButton({ mode: "light", source: "mark", stopped: false })?.action).toBe("call-off");
+    expect(dayButton({ mode: "off", source: "mark", stopped: true })).toEqual({
       label: "Resume day",
       action: "resume",
     });
-    expect(dayButton({ mode: "off", stopped: false })).toBeNull();
+    expect(dayButton({ mode: "off", source: "mark", stopped: false })).toBeNull();
+    expect(dayButton({ mode: "off", source: "away", stopped: false })).toBeNull();
+    // The rest day is not a day off: you can still call it off.
+    expect(dayButton({ mode: "off", source: "rest", stopped: false })?.action).toBe("call-off");
   });
 });

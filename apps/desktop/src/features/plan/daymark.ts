@@ -4,7 +4,7 @@
  * A logical day is normal, light, off or crunch. The mode comes from, first
  * match winning: a day_marks row, away mode (off), the rest day (off), else
  * normal. That order lives in queries/day_status.sql, shared with the tray
- * (Rust include_str!); `resolveMode` is the same rule as a pure function.
+ * (Rust include_str!); daymark.test.ts runs it case by case.
  *
  * Calling off the day (tray, Today, widget, `call off today`, `sick`) goes
  * through Rust (day_call_off): it ends the run, writes the mark and lists what
@@ -68,21 +68,6 @@ export interface DayStatus {
   goodHours: number;
   /** The night review, local minutes after midnight. */
   reviewMin: number;
-}
-
-/**
- * The mode rule as a pure function (day_status.sql does the same in SQL):
- * a live mark, then away (off), then the rest day (off), then normal.
- */
-export function resolveMode(input: {
-  mark?: { mode: DayMode; deleted?: boolean } | null;
-  away?: boolean;
-  rest?: boolean;
-}): { mode: DayMode; source: ModeSource } {
-  if (input.mark && !input.mark.deleted) return { mode: input.mark.mode, source: "mark" };
-  if (input.away) return { mode: "off", source: "away" };
-  if (input.rest) return { mode: "off", source: "rest" };
-  return { mode: "normal", source: "default" };
 }
 
 const asMode = (text: string | null | undefined): DayMode =>
@@ -159,11 +144,20 @@ export function targetRuns(status: DayStatus): number {
 }
 
 /**
- * Whether work left on this day counts as a roll (a carry): never on an off
- * or called-off day. A day resumed after a call-off counts again.
+ * A day you are off: called off, marked off (`off tue`, sick, blank) or away.
+ * The rest day is not one: it holds no packed work and has no finish line,
+ * but its review, its carries and Call off the day stay as on any day.
  */
-export function countsRolls(status: Pick<DayStatus, "mode" | "stopped">): boolean {
-  return status.mode !== "off" && !status.stopped;
+export function dayOff(status: Pick<DayStatus, "mode" | "source" | "stopped">): boolean {
+  return status.stopped || (status.mode === "off" && status.source !== "rest");
+}
+
+/**
+ * Whether work left on this day counts as a roll (a carry): never on a day
+ * off (`dayOff`). A day resumed after a call-off counts again.
+ */
+export function countsRolls(status: Pick<DayStatus, "mode" | "source" | "stopped">): boolean {
+  return !dayOff(status);
 }
 
 /**
@@ -172,26 +166,6 @@ export function countsRolls(status: Pick<DayStatus, "mode" | "stopped">): boolea
  */
 export function packMode(status: Pick<DayStatus, "mode" | "stopped">): DayMode {
   return status.stopped ? "off" : status.mode;
-}
-
-/**
- * Blank days, as blank_days.sql finds them: days before `today` (14 at most)
- * since the first logged day, with no unlock logged and no mark at all.
- */
-export function blankDays(
-  today: string,
-  logged: readonly string[],
-  marked: readonly string[],
-): string[] {
-  if (logged.length === 0) return [];
-  const first = [...logged].sort()[0] ?? today;
-  const seen = new Set([...logged, ...marked]);
-  const out: string[] = [];
-  for (let n = 14; n >= 1; n -= 1) {
-    const date = shiftDate(today, -n);
-    if (date >= first && !seen.has(date)) out.push(date);
-  }
-  return out;
 }
 
 /** A reason a call-off may carry; "other" or nothing is a plain `user` (daymark.rs). */

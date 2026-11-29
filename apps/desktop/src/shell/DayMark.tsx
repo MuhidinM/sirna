@@ -15,6 +15,7 @@ import {
   type CallOffResult,
   callOffLine,
   dayBanner,
+  dayOff,
   type DayReason,
   type DayStatusRow,
   dayStatusSql,
@@ -64,7 +65,7 @@ export function DayMark({
       .finally(() => setBusy(false));
   };
   const asked = (open: boolean) => {
-    void transact("user", blankAskedOps(yesterday), "day").then(() => {
+    void transact("user", blankAskedOps(yesterday), `day:blank-asked:${yesterday}`).then(() => {
       if (open) onOpenMoney?.(yesterday);
     });
   };
@@ -102,7 +103,7 @@ export function DayMark({
               </Button>
             </span>
           ) : (
-            status.mode !== "off" && (
+            !dayOff(status) && (
               <Button className="btn-ghost" onClick={() => setChoosing(true)}>
                 Call off the day
               </Button>

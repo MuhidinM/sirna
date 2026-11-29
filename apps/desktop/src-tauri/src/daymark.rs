@@ -45,6 +45,17 @@ pub fn call_off_reason(text: Option<&str>) -> Result<&'static str, String> {
     }
 }
 
+/// Pure: the change set a call-off or resume is logged under. A capture's
+/// own (`capture:{id}`, so undoing the capture undoes it); otherwise one per
+/// action, so undoing one call-off never reverts an earlier one, a resume or
+/// another tray change.
+pub fn day_context(action: &str, now_ms: i64, raw_id: Option<i64>) -> String {
+    raw_id.map_or_else(
+        || format!("day:{action}:{now_ms}"),
+        |id| format!("capture:{id}"),
+    )
+}
+
 /// One day as day_status.sql resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DayStatus {
@@ -214,10 +225,20 @@ pub fn resume(
     txn.commit().map_err(|error| error.to_string())
 }
 
+/// What an unlock or tick logged.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unlock {
+    /// The first unlock of this logical day: what the tray shows may differ
+    /// from yesterday's (a call-off that has ended), so it is rebuilt.
+    pub first: bool,
+    /// The days before it marked off (reason blank).
+    pub blank: Vec<String>,
+}
+
 /// The first unlock (or logon) of a logical day: logs it, and marks the days
-/// before it the PC never saw as off (reason blank). Returns the blank days
-/// marked; nothing the second time on the same day.
-pub fn record_unlock(conn: &mut Connection, now_ms: i64) -> Result<Vec<String>, String> {
+/// before it the PC never saw as off (reason blank). Nothing the second time
+/// on the same day.
+pub fn record_unlock(conn: &mut Connection, now_ms: i64) -> Result<Unlock, String> {
     let (today, _) = tasks::logical_day(now_ms);
     let txn = conn.transaction().map_err(|error| error.to_string())?;
     let first = txn
@@ -252,13 +273,13 @@ pub fn record_unlock(conn: &mut Connection, now_ms: i64) -> Result<Vec<String>, 
         }
     }
     txn.commit().map_err(|error| error.to_string())?;
-    Ok(blank)
+    Ok(Unlock { first, blank })
 }
 
 /// The minute tick while unlocked: one more minute at the PC, and the first
 /// run of the day once there is one. Logs the unlock first if it wasn't.
-pub fn record_tick(conn: &mut Connection, now_ms: i64) -> Result<Vec<String>, String> {
-    let blank = record_unlock(conn, now_ms)?;
+pub fn record_tick(conn: &mut Connection, now_ms: i64) -> Result<Unlock, String> {
+    let unlock = record_unlock(conn, now_ms)?;
     let (today, day_start) = tasks::logical_day(now_ms);
     conn.execute(
         "UPDATE day_log SET input_min = input_min + 1,
@@ -269,7 +290,7 @@ pub fn record_tick(conn: &mut Connection, now_ms: i64) -> Result<Vec<String>, St
         params![today, day_start, now_ms],
     )
     .map_err(|error| error.to_string())?;
-    Ok(blank)
+    Ok(unlock)
 }
 
 /// The day log of one date: (first unlock, first run, minutes unlocked).
@@ -325,12 +346,7 @@ pub fn call_off_text(result: &CallOff, today: &str, tomorrow: &str) -> String {
 /// Call off the day from anywhere (tray, Today, widget, capture): the run
 /// ends through focus.rs's stop path, then the mark is written. Everything
 /// that reads the day is told.
-pub fn call_off_app(
-    app: &AppHandle,
-    reason: &str,
-    context: &str,
-    raw_id: Option<i64>,
-) -> Result<CallOff, String> {
+pub fn call_off_app(app: &AppHandle, reason: &str, raw_id: Option<i64>) -> Result<CallOff, String> {
     let running = app
         .state::<focus::FocusState>()
         .machine
@@ -343,21 +359,28 @@ pub fn call_off_app(
     let result = {
         let db = app.state::<Db>();
         let mut conn = db.write.lock();
-        call_off(&mut conn, reason, context, clock::now_ms(), raw_id)?
+        let now = clock::now_ms();
+        let context = day_context("call-off", now, raw_id);
+        call_off(&mut conn, reason, &context, now, raw_id)?
     };
     changed(app, raw_id.is_some());
     Ok(result)
 }
 
-/// Resume day from anywhere.
-pub fn resume_app(app: &AppHandle, context: &str, raw_id: Option<i64>) -> Result<(), String> {
-    {
+/// Resume day from anywhere. When it fails (the call-off already ended, say
+/// at 03:00), the tray is rebuilt anyway, so a stale Resume day goes away.
+pub fn resume_app(app: &AppHandle, raw_id: Option<i64>) -> Result<(), String> {
+    let result = {
         let db = app.state::<Db>();
         let mut conn = db.write.lock();
-        resume(&mut conn, context, clock::now_ms(), raw_id)?;
+        let now = clock::now_ms();
+        resume(&mut conn, &day_context("resume", now, raw_id), now, raw_id)
+    };
+    match result {
+        Ok(()) => changed(app, raw_id.is_some()),
+        Err(_) => crate::tray::rebuild(app),
     }
-    changed(app, raw_id.is_some());
-    Ok(())
+    result
 }
 
 fn changed(app: &AppHandle, capture: bool) {
@@ -365,15 +388,15 @@ fn changed(app: &AppHandle, capture: bool) {
     if capture {
         tables.push("core_raw_items");
     }
+    // lib.rs rebuilds the tray on every data-changed.
     if let Err(error) = app.emit("data-changed", tables) {
         log::warn!("could not emit data-changed: {error}");
     }
-    crate::tray::rebuild(app);
 }
 
 /// The tray's Call off the day: one tap, then a toast with what is due.
 pub fn call_off_from_tray(app: &AppHandle, reason: &str) {
-    match call_off_app(app, reason, "tray", None) {
+    match call_off_app(app, reason, None) {
         Ok(result) => {
             let (today, day_start) = tasks::logical_day(clock::now_ms());
             let text = call_off_text(&result, &today, &next_day(day_start));
@@ -385,10 +408,11 @@ pub fn call_off_from_tray(app: &AppHandle, reason: &str) {
     }
 }
 
-/// The session thread's unlock and tick: log the day, mark blank days.
+/// The session thread's unlock and tick: log the day, mark blank days. A
+/// new day's first unlock rebuilds the tray (a call-off from yesterday ends).
 pub fn on_session(app: &AppHandle, tick: bool) {
     let now = clock::now_ms();
-    let blank = {
+    let unlock = {
         let db = app.state::<Db>();
         let mut conn = db.write.lock();
         if tick {
@@ -397,11 +421,12 @@ pub fn on_session(app: &AppHandle, tick: bool) {
             record_unlock(&mut conn, now)
         }
     };
-    match blank {
-        Ok(days) if !days.is_empty() => {
-            log::info!("day: {} blank day(s) marked off", days.len());
+    match unlock {
+        Ok(unlock) if !unlock.blank.is_empty() => {
+            log::info!("day: {} blank day(s) marked off", unlock.blank.len());
             changed(app, false);
         }
+        Ok(unlock) if unlock.first => crate::tray::rebuild(app),
         Ok(_) => {}
         Err(error) => log::warn!("could not log the day: {error}"),
     }
@@ -501,7 +526,27 @@ mod tests {
         insert_task(&conn, "b", "Invoice", Some("2026-11-13"));
         insert_task(&conn, "c", "Later", Some("2026-11-14"));
         insert_task(&conn, "d", "Overdue", Some("2026-11-10"));
-        let result = call_off(&mut conn, "sick", "tray", NOON, None).unwrap();
+        let context = day_context("call-off", NOON, None);
+        assert_eq!(context, format!("day:call-off:{NOON}"));
+        assert_eq!(day_context("resume", NOON, Some(7)), "capture:7");
+        // An earlier call-off and resume, in change sets of their own.
+        let earlier = NOON - 2 * HOUR;
+        call_off(
+            &mut conn,
+            "user",
+            &day_context("call-off", earlier, None),
+            earlier,
+            None,
+        )
+        .unwrap();
+        resume(
+            &mut conn,
+            &day_context("resume", earlier + 1, None),
+            earlier + 1,
+            None,
+        )
+        .unwrap();
+        let result = call_off(&mut conn, "sick", &context, NOON, None).unwrap();
         let titles: Vec<&str> = result.deadlines.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, ["Send report", "Invoice"]);
         assert!(result.tomorrow_light);
@@ -520,19 +565,23 @@ mod tests {
             call_off_text(&result, "2026-11-11", "2026-11-12"),
             "Tomorrow is light. Due soon: Send report (tomorrow), Invoice (Fri)."
         );
-        // Logged, so the tray's call-off can be undone as one change set.
+        // Logged, so this call-off can be undone as one change set.
         let logged: i64 = conn
             .query_row(
-                "SELECT count(*) FROM core_activity WHERE entity_type = 'day_marks' AND context = 'tray'",
-                [],
+                "SELECT count(*) FROM core_activity WHERE entity_type = 'day_marks' AND context = ?1",
+                [&context],
                 |row| row.get(0),
             )
             .unwrap();
         assert_eq!(logged, 2);
         let txn = conn.transaction().unwrap();
-        tx::undo_context(&txn, "user", "tray", NOON + 1).unwrap();
+        tx::undo_context(&txn, "user", &context, NOON + 1).unwrap();
         txn.commit().unwrap();
-        assert!(!status(&conn, "2026-11-11").unwrap().stopped);
+        // Back to the earlier resume, not past it: today is normal, resumed.
+        let today = status(&conn, "2026-11-11").unwrap();
+        assert!(!today.stopped);
+        assert_eq!(today.mode, "normal");
+        assert_eq!(today.resumed_at, Some(earlier + 1));
         assert_eq!(status(&conn, "2026-11-12").unwrap().mode, "normal");
     }
 
@@ -581,8 +630,15 @@ mod tests {
     #[test]
     fn the_day_log_records_the_first_unlock_minutes_and_first_run() {
         let mut conn = conn();
-        assert!(record_unlock(&mut conn, NOON).unwrap().is_empty());
-        record_unlock(&mut conn, NOON + HOUR).unwrap();
+        let first = record_unlock(&mut conn, NOON).unwrap();
+        assert_eq!(
+            first,
+            Unlock {
+                first: true,
+                blank: vec![]
+            }
+        );
+        assert!(!record_unlock(&mut conn, NOON + HOUR).unwrap().first);
         assert_eq!(log_of(&conn, "2026-11-11"), Some((NOON, None, 0)));
         record_tick(&mut conn, NOON + HOUR).unwrap();
         conn.execute(
@@ -612,9 +668,11 @@ mod tests {
     fn a_day_with_no_unlock_becomes_off_blank_at_the_next_first_unlock() {
         let mut conn = conn();
         // The first day ever: nothing before it is blank.
-        assert!(record_unlock(&mut conn, NOON).unwrap().is_empty());
+        assert!(record_unlock(&mut conn, NOON).unwrap().blank.is_empty());
         // The 12th and 13th pass without an unlock; the 14th is unlocked.
-        let blank = record_unlock(&mut conn, NOON + 3 * 24 * HOUR).unwrap();
+        let blank = record_unlock(&mut conn, NOON + 3 * 24 * HOUR)
+            .unwrap()
+            .blank;
         assert_eq!(blank, ["2026-11-12", "2026-11-13"]);
         let day = status(&conn, "2026-11-12").unwrap();
         assert_eq!(
@@ -625,6 +683,7 @@ mod tests {
         assert!(
             record_unlock(&mut conn, NOON + 3 * 24 * HOUR + HOUR)
                 .unwrap()
+                .blank
                 .is_empty()
         );
         // A blank mark you removed doesn't come back.
@@ -638,6 +697,7 @@ mod tests {
         assert!(
             record_unlock(&mut conn, NOON + 3 * 24 * HOUR)
                 .unwrap()
+                .blank
                 .is_empty()
         );
     }
@@ -648,7 +708,11 @@ mod tests {
         let conn = conn();
         conn.execute_batch(
             "INSERT INTO day_log (logical_date, first_unlock_at) VALUES ('2026-11-01', 0), ('2026-11-03', 0);
-             INSERT INTO day_marks (logical_date, mode, created_at, updated_at) VALUES ('2026-11-04', 'light', 0, 0);",
+             INSERT INTO day_marks (logical_date, mode, created_at, updated_at) VALUES ('2026-11-04', 'light', 0, 0);
+             INSERT INTO day_marks (logical_date, mode, reason, created_at, updated_at, deleted_at)
+               VALUES ('2026-11-02', 'off', 'blank', 0, 0, 1);
+             INSERT INTO day_marks (logical_date, mode, created_at, updated_at)
+               VALUES ('2026-11-05', 'light', 1793923200000, 1793923200000);",
         )
         .unwrap();
         let mut statement = conn.prepare(BLANK_DAYS_SQL).unwrap();
@@ -657,6 +721,8 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(blank, ["2026-11-02", "2026-11-05"]);
+        // A mark set before the day is no answer (the 4th); a removed blank
+        // mark (the 2nd) and one written once the day was over (the 5th) are.
+        assert_eq!(blank, ["2026-11-04"]);
     }
 }

@@ -1890,14 +1890,12 @@ pub fn day_call_off(
     app: AppHandle,
 ) -> Result<crate::daymark::CallOff, String> {
     let reason = crate::daymark::call_off_reason(reason.as_deref())?;
-    let context = raw_id.map_or_else(|| "day".to_string(), |id| format!("capture:{id}"));
-    crate::daymark::call_off_app(&app, reason, &context, raw_id)
+    crate::daymark::call_off_app(&app, reason, raw_id)
 }
 
 /// Resume day (T-094): today is normal again, with the finish line cut to
 /// the time left before the night review.
 #[tauri::command]
 pub fn day_resume(raw_id: Option<i64>, app: AppHandle) -> Result<(), String> {
-    let context = raw_id.map_or_else(|| "day".to_string(), |id| format!("capture:{id}"));
-    crate::daymark::resume_app(&app, &context, raw_id)
+    crate::daymark::resume_app(&app, raw_id)
 }

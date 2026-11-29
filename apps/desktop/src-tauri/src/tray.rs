@@ -603,7 +603,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         OPEN_ID => windows::spawn_open_main(app.clone()),
         REVIEW_ID => review::open(app),
         DAY_RESUME_ID => {
-            if let Err(error) = crate::daymark::resume_app(app, "tray", None) {
+            if let Err(error) = crate::daymark::resume_app(app, None) {
                 log::warn!("could not resume the day: {error}");
             }
         }

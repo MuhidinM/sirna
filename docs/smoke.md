@@ -87,7 +87,8 @@ Against the installed build (`pnpm ship`):
 - Tray → Day called off · Resume day: Today says "Resumed: the finish line is N runs" (the runs left before the review). Tomorrow shows "Tomorrow is light (sick yesterday)".
 - On Today press Call off the day → Emergency: same as the tray, the line lists what is due in 2 days.
 - Capture `off tue` with a task due Tuesday: the echo says "Tue off. Due Tue: <task>". `light fri` → "Fri light". `call off today` and `sick` call off the day from the capture bar.
-- Night review on a called-off day: three steps (Spending, Energy, Tomorrow), no Today step.
+- Night review on a called-off day: three steps (Spending, Energy, Tomorrow), no Today step, and "Move N open tasks to tomorrow" when tasks are left: they move, their roll count stays. On the rest day the review has all four steps and Today still offers Call off the day.
+- After calling off at 22:00, the tray at 08:00 the next day shows Call off the day again, not Resume day.
 - Leave the PC locked or off for a whole day (03:00 to 03:00). At the next unlock that day is off (reason blank); the next morning Today asks "Yesterday: no PC. Anything spent or earned?" and Add money opens Money's add form on that date. Nothing asks again after Add money or Nothing.
 
 ## Restore a backup (T-032)
