@@ -7,6 +7,7 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
 import { type LaneStatus, pausedNote, wallText } from "../features/focus/runPlan";
 import { systemClock } from "../kernel/clock";
+import { CantNow } from "./CantNow";
 import { Button } from "./ui";
 
 export interface FocusStatus {
@@ -104,6 +105,7 @@ const quietly = (sent: Promise<unknown>) => void sent.catch(() => undefined);
  */
 export function LaneList({ lanes }: { lanes: LaneStatus[] }) {
   const [empty, setEmpty] = useState(false);
+  const [cantNow, setCantNow] = useState<string | null>(null);
   return (
     <div className="focus-lanes">
       <ul aria-label="Tasks in this run">
@@ -152,8 +154,17 @@ export function LaneList({ lanes }: { lanes: LaneStatus[] }) {
                   >
                     ✕
                   </button>
+                  <button
+                    type="button"
+                    aria-label={`Can't do ${lane.title} now`}
+                    title="Can't now"
+                    onClick={() => setCantNow(cantNow === lane.id ? null : lane.id)}
+                  >
+                    …
+                  </button>
                 </>
               )}
+              {cantNow === lane.id && <CantNow taskId={lane.id} onClose={() => setCantNow(null)} />}
               {note && (
                 <p className="focus-lane-note">
                   {note}

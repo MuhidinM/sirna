@@ -44,6 +44,7 @@ import {
   viewParams,
   VIEWS,
 } from "../features/tasks/list";
+import { CantNow } from "./CantNow";
 import { Estimate } from "./Estimate";
 import { FinishBy } from "./FinishBy";
 import { IconPlus, IconSearch } from "./icons";
@@ -455,6 +456,7 @@ function TaskItem({
   const [editing, setEditing] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [cantNow, setCantNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const move = (to: "done" | "todo" | "someday" | "dropped") =>
     void transact("user", statusOps(row, to, systemClock.now()), `task:${row.id}`).catch(
@@ -587,6 +589,15 @@ function TaskItem({
                   Finish by…
                 </Button>
               )}
+              {view === "open" && row.status === "todo" && !cantNow && (
+                <Button
+                  className="btn-ghost"
+                  {...returnsFocus(`task-cant:${row.id}`)}
+                  onClick={() => setCantNow(true)}
+                >
+                  Can&apos;t now
+                </Button>
+              )}
               {view === "open" && (
                 <Button className="btn-ghost" onClick={() => move("someday")}>
                   Someday
@@ -610,6 +621,7 @@ function TaskItem({
       {finishing && (
         <FinishBy taskId={row.id} defaultDate={row.due_date} onClose={() => setFinishing(false)} />
       )}
+      {cantNow && <CantNow taskId={row.id} onClose={() => setCantNow(false)} />}
       {error && (
         <p role="alert" className="error task-error">
           {error}

@@ -148,7 +148,7 @@ const button = (text: string, action: string, id: string, label: string) => {
   return element;
 };
 
-/** One lane: ▶/⏸, title and area, wall minutes, ✓ and ✕; the reminder under it. */
+/** One lane: ▶/⏸, title and area, wall minutes, ✓, ✕ and … (Can't now); the reminder under it. */
 function laneRow(lane: WidgetLane): HTMLLIElement {
   const item = document.createElement("li");
   item.className = ["widget-lane", lane.running ? "running" : "", lane.done ? "done" : ""]
@@ -183,6 +183,8 @@ function laneRow(lane: WidgetLane): HTMLLIElement {
     wall,
     button("✓", "done", lane.id, `Done: ${lane.title}`),
     button("✕", "remove", lane.id, `Take ${lane.title} out of the run`),
+    // Can't now (T-100): its menu opens in the main window.
+    button("…", "cant-now", lane.id, `Can't do ${lane.title} now`),
   );
   if (lane.note) {
     const note = Object.assign(document.createElement("p"), {
@@ -201,9 +203,11 @@ laneList?.addEventListener("click", (event) => {
   if (!target || !id) return;
   const action = target.dataset.action;
   const sent =
-    action === "start" || action === "pause"
-      ? toggleLane({ id, running: action === "pause" })
-      : laneCommand(action === "done" ? "lane_done" : "lane_remove", id);
+    action === "cant-now"
+      ? invoke("open_cant_now", { taskId: id })
+      : action === "start" || action === "pause"
+        ? toggleLane({ id, running: action === "pause" })
+        : laneCommand(action === "done" ? "lane_done" : "lane_remove", id);
   void sent.catch(() => undefined);
 });
 

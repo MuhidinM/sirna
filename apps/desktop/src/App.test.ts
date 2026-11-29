@@ -10,6 +10,15 @@ describe("readPending", () => {
     expect(readPending("money")).toEqual({ screen: "money", notesQuery: "" });
   });
 
+  it("opens Today with a task's Can't now (widget lane, run sheet)", () => {
+    expect(readPending("cantnow:01ABC")).toEqual({
+      screen: "today",
+      notesQuery: "",
+      cantNow: "01ABC",
+    });
+    expect(readPending("cantnow:")).toEqual({ notesQuery: "" });
+  });
+
   it("ignores nothing or anything unknown", () => {
     expect(readPending(null)).toEqual({ notesQuery: "" });
     expect(readPending("something")).toEqual({ notesQuery: "" });

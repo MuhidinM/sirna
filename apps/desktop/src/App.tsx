@@ -16,6 +16,7 @@ import { Money } from "./shell/Money";
 import { isPlanPage, Nav, type Page, PlanTabs } from "./shell/Nav";
 import { Dashboard } from "./shell/Dashboard";
 import { DayPlan } from "./shell/DayPlan";
+import { CantNow, CantNowUndo } from "./shell/CantNow";
 import { Notes } from "./shell/Notes";
 import { Projects } from "./shell/Projects";
 import { Review } from "./shell/Review";
@@ -31,10 +32,17 @@ type Screen = "loading" | "setup" | Page;
 
 /**
  * A screen Rust asked for (tray, toast, capture box): "review", or
- * "notes:<query>" from `? query` in the capture box.
+ * "notes:<query>" from `? query` in the capture box, or "cantnow:<task>" from
+ * a widget lane or the run sheet (T-100): Today with that task's Can't now.
  */
-export function readPending(pending: string | null): { screen?: Screen; notesQuery: string } {
+export function readPending(pending: string | null): {
+  screen?: Screen;
+  notesQuery: string;
+  cantNow?: string;
+} {
   if (pending === "review") return { screen: "review", notesQuery: "" };
+  if (pending?.startsWith("cantnow:") && pending.length > 8)
+    return { screen: "today", notesQuery: "", cantNow: pending.slice(8) };
   if (pending === "money") return { screen: "money", notesQuery: "" };
   if (pending?.startsWith("notes:")) return { screen: "notes", notesQuery: pending.slice(6) };
   return { notesQuery: "" };
@@ -119,6 +127,8 @@ export function App() {
   const [day, setDay] = useState(() => logicalDate(systemClock.now()));
   // Money opened from Today's blank-day question: its add form on that date.
   const [moneyFor, setMoneyFor] = useState<string | null>(null);
+  // A task's Can't now asked for from the widget or the run sheet.
+  const [cantNow, setCantNow] = useState<{ taskId: string; visit: number } | null>(null);
   useCalendarSync();
   usePlanHealing(screen !== "loading" && screen !== "setup");
   useLedgerFollow(screen !== "loading" && screen !== "setup");
@@ -145,8 +155,9 @@ export function App() {
 
   useEffect(() => {
     const open = (pending: string | null) => {
-      const { screen: next, notesQuery } = readPending(pending);
+      const { screen: next, notesQuery, cantNow: taskId } = readPending(pending);
       if (next === "notes") setNotes((old) => ({ query: notesQuery, visit: old.visit + 1 }));
+      if (taskId) setCantNow((old) => ({ taskId, visit: (old?.visit ?? 0) + 1 }));
       return next;
     };
     Promise.all([
@@ -220,6 +231,16 @@ export function App() {
       {/* Keyed by page, so each page opens at the top. */}
       <div className="app-page" key={screen}>
         {isPlanPage(screen) && <PlanTabs current={screen} onGo={go} />}
+        <CantNowUndo />
+        {cantNow && (
+          <section className="panel cant-now-panel" aria-label="Can't now">
+            <CantNow
+              key={`${cantNow.taskId}:${cantNow.visit}`}
+              taskId={cantNow.taskId}
+              onClose={() => setCantNow(null)}
+            />
+          </section>
+        )}
         {page}
       </div>
     </div>

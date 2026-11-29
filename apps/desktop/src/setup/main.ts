@@ -272,11 +272,36 @@ function renderRun(focusIndex?: number) {
         textContent: rowMeta(row.task),
       });
       label.append(box, name, meta);
-      item.append(label);
+      item.append(label, cantNowButton(row.task.id, row.task.title));
       return item;
     }),
   );
   if (focusIndex !== undefined) focusRow(focusIndex);
+}
+
+/**
+ * Can't now (T-100) on a proposed task: its menu opens in the main window,
+ * and the task leaves this run's rows.
+ */
+function cantNowButton(taskId: string, taskTitle: string): HTMLButtonElement {
+  const button = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "setup-run-cant",
+    textContent: "Can't now",
+  });
+  button.setAttribute("aria-label", `Can't do ${taskTitle} now`);
+  button.addEventListener("click", () => {
+    void invoke("open_cant_now", { taskId })
+      .then(() => {
+        rows = rows.filter((row) => row.task.id !== taskId);
+        renderRun();
+        void showRunKit();
+      })
+      .catch((error: unknown) => {
+        if (message) message.textContent = `Couldn't open Can't now: ${String(error)}`;
+      });
+  });
+  return button;
 }
 
 function focusRow(index: number) {

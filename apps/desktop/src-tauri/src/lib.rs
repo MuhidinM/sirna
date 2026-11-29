@@ -138,6 +138,7 @@ pub fn run() {
             commands::focus_status,
             commands::notes_undo,
             commands::open_notes,
+            commands::open_cant_now,
             commands::prayer_times,
             commands::capture_ready,
             commands::capture_replace,
