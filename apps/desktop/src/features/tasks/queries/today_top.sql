@@ -11,7 +11,8 @@
 SELECT t.id, t.title, t.status, CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date, t.due_at, t.estimate_min,
        t.area_id, t.planned_date, t.deadline_stale, t.step_no,
        (SELECT count(*) FROM task_items AS step
-          WHERE step.parent_id = t.parent_id AND step.deleted_at IS NULL) AS step_total
+          WHERE step.parent_id = t.parent_id AND step.deleted_at IS NULL) AS step_total,
+       t.estimate_source, t.estimate_basis
 FROM task_items AS t
 LEFT JOIN task_daily_top AS top ON top.task_id = t.id AND top.logical_date = ?1
 WHERE t.deleted_at IS NULL

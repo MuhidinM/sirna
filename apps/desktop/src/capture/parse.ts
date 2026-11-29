@@ -39,6 +39,8 @@ export type Parsed =
       title: string;
       /** `~3h`: how long it takes, so the day plan can give it more than one block. */
       estimateMin?: number;
+      /** `estimateMin` is the AI's size, not typed (smart capture): your past wins over it. */
+      estimateBy?: "ai";
       dueDate?: string;
       dueAt?: number;
       /** `tomorrow morning`, `tonight`: a part of the day instead of a time. */
@@ -223,8 +225,12 @@ export interface ParseOptions {
     currency?: string;
     is_savings?: number;
   }[];
-  /** Your areas and jobs, so `for job a` and `#joba` name one (time-first §1 rule 3). */
-  areas?: { id: string; name: string }[];
+  /**
+   * Your areas and jobs, so `for job a` and `#joba` name one (time-first §1
+   * rule 3). An `alias` entry is a phrase you taught the capture box ("the
+   * client" → Job B, T-091): it also names the area anywhere in a task.
+   */
+  areas?: { id: string; name: string; alias?: boolean }[];
   /** People with an open loan, so "abel paid back 400" is read only when Abel owes you. */
   loanPeople?: {
     name: string;
@@ -1575,8 +1581,22 @@ export function areaNamed(words: string, areas: AreaOption[]): AreaOption | unde
   if (!key) return undefined;
   const exact = areas.find((area) => area.id === key || squash(area.name) === key);
   if (exact) return exact;
-  const first = areas.filter((area) => squash(area.name.split(/\s+/)[0] ?? "") === key);
+  const first = areas.filter(
+    (area) => !area.alias && squash(area.name.split(/\s+/)[0] ?? "") === key,
+  );
   return first.length === 1 ? first[0] : undefined;
+}
+
+/**
+ * `send the report to the client`: a phrase you taught (an alias) said
+ * anywhere in the title names its area. The longest phrase wins.
+ */
+export function phraseArea(title: string, areas: AreaOption[]): string | undefined {
+  const padded = ` ${title.toLowerCase().replace(/\s+/g, " ")} `;
+  const said = areas
+    .filter((area) => area.alias && area.name.trim() && padded.includes(` ${area.name} `))
+    .sort((a, b) => b.name.length - a.name.length);
+  return said[0]?.id;
 }
 
 /** `update CV for job hunt`: a trailing `for <area or job>` names the area and leaves the title. */
@@ -1648,5 +1668,9 @@ function readTask(
   if (when.window) task.plannedWindow = when.window;
   if (when.tonight) task.tonight = true;
   if (named.area) task.area = named.area;
+  else {
+    const said = phraseArea(title, areas);
+    if (said) task.area = said;
+  }
   return task;
 }

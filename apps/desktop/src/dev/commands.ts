@@ -129,11 +129,26 @@ export function dbTx(
 
 // --- Captures (commands.rs, db.rs) ------------------------------------------------
 
+/** commands::alias_values_allowed: an area, a hit count, who taught it. */
+function aliasValuesAllowed(values: Record<string, unknown>): boolean {
+  const { kind, target_id, hits, origin } = values;
+  return (
+    Object.keys(values).length === 4 &&
+    kind === "area" &&
+    typeof target_id === "string" &&
+    target_id !== "" &&
+    Number.isInteger(hits) &&
+    Number(hits) >= 0 &&
+    (origin === "user" || origin === "ai")
+  );
+}
+
 /**
  * capture_ops_allowed: a capture may only insert tasks, notes, money and
  * ideas, set a block's status to done or skipped (`gym done`), move a
  * task's day and its due and reminder instants (ADR-0014), set the
- * prayer city (T-092) and mark a day off or light (T-094).
+ * prayer city (T-092), mark a day off or light (T-094) and learn or
+ * forget a phrase for an area (T-091).
  */
 export function captureOpsAllowed(ops: readonly Op[]): boolean {
   return ops.every((op) => {
@@ -161,6 +176,9 @@ export function captureOpsAllowed(ops: readonly Op[]): boolean {
         )
       );
     }
+    // Your words for an area (T-091), learned with the capture that taught them.
+    if (op.op === "upsert" && op.table === "capture_aliases") return aliasValuesAllowed(op.values);
+    if (op.op === "delete") return op.table === "capture_aliases";
     // `I'm in Adama` (T-092): only the prayer city, only a known one.
     if (op.op === "upsert")
       return (
@@ -286,6 +304,7 @@ const CAPTURE_TABLES = [
   "note_items",
   "money_txns",
   "day_blocks",
+  "capture_aliases",
 ];
 
 export function captureReplace(

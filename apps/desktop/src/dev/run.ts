@@ -78,6 +78,8 @@ export function runInfo(conn: Conn, now: number): RunInfo {
       area_id: typeof row.area_id === "string" ? row.area_id : null,
       area: area ? String(area.name) : null,
       estimate_min: row.estimate_min === null ? null : Number(row.estimate_min),
+      estimate_source: typeof row.estimate_source === "string" ? row.estimate_source : null,
+      estimate_basis: typeof row.estimate_basis === "string" ? row.estimate_basis : null,
     };
   });
   return { ...cap, tasks };

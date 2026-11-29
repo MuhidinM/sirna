@@ -387,6 +387,8 @@ export interface CommandFacts {
   nowMs: number;
   areas: { id: string; name: string }[];
   open: { id: string; title: string; kind: "task" | "project" }[];
+  /** Words the user taught for an area (capture_aliases, T-091), most used first. */
+  known?: { phrase: string; area: string }[];
 }
 
 export interface CommandItem {
@@ -465,6 +467,9 @@ export const COMMAND: AiTask<CommandFacts, { items: CommandItem[] }> = {
     [
       `today: ${f.today} (${f.weekday})`,
       `area ids: ${f.areas.map((a) => `${a.id} (${a.name})`).join("; ") || "none"}`,
+      ...(f.known?.length
+        ? [`known phrases: ${f.known.map((k) => `"${k.phrase}" = ${k.area}`).join("; ")}`]
+        : []),
       "open tasks and projects:",
       ...(f.open.length ? f.open.map((o) => `- ${o.id} (${o.kind}): ${o.title}`) : ["- none"]),
       `places: ${PLACES.join(", ")}`,

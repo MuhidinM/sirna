@@ -52,6 +52,7 @@ pub const TABLES: &[TableSpec] = &[
             "planned_window",
             "planned_by",
             "estimate_source",
+            "estimate_basis",
             "left_min",
             "left_at",
             "finish_by",
@@ -228,6 +229,15 @@ pub const TABLES: &[TableSpec] = &[
         name: "money_learned",
         id_column: "id",
         columns: &["category_id"],
+        has_created_at: true,
+        soft_delete: true,
+        has_user_edited_at: false,
+    },
+    // Your words for an area, learned in the capture box (T-091).
+    TableSpec {
+        name: "capture_aliases",
+        id_column: "phrase",
+        columns: &["kind", "target_id", "hits", "origin"],
         has_created_at: true,
         soft_delete: true,
         has_user_edited_at: false,

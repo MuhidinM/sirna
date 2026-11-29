@@ -57,6 +57,56 @@ const WEEKDAY_WORDS: Record<string, number> = {
   friday: 5,
   sat: 6,
   saturday: 6,
+  // Amharic day names in Latin letters (T-091): as English weekdays, they count
+  // after on/next/this/by or ending the line, so "rob a bank" stays text. The
+  // ones that are also names (NAME_DAYS) need on/next/this.
+  ehud: 0,
+  segno: 1,
+  sanyo: 1,
+  maksegno: 2,
+  rob: 3,
+  irob: 3,
+  hamus: 4,
+  arb: 5,
+  kidame: 6,
+};
+/**
+ * Latin Amharic day words that are also people's names: `call rob` and
+ * `reviewed by rob` keep Rob, so these count only after on/next/this.
+ */
+const NAME_DAYS = new Set(["rob", "ehud", "arb"]);
+/** Weekday words that count ending the line or before a part of the day. */
+const PLAIN_DAY_WORDS = Object.keys(WEEKDAY_WORDS)
+  .filter((word) => !NAME_DAYS.has(word))
+  .join("|");
+/** A name-like day word with the lead it needs: `on rob`, `next ehud`. */
+const LED_NAME_DAY = String.raw`(?:on|next|this)\s+(?:${[...NAME_DAYS].join("|")})`;
+
+/**
+ * Amharic day words in Ethiopic script (T-091). No English word looks like
+ * them, so they count anywhere in the line: `ሰኞ ዶክተር ቀጠሮ` is Monday.
+ */
+const ETHIOPIC_WEEKDAYS: Record<string, number> = {
+  እሁድ: 0,
+  እሑድ: 0,
+  ሰኞ: 1,
+  ማክሰኞ: 2,
+  ረቡዕ: 3,
+  ሐሙስ: 4,
+  ዓርብ: 5,
+  አርብ: 5,
+  ቅዳሜ: 6,
+};
+/** ከነገ ወዲያ (the day after tomorrow), ዛሬ / zare (today), ነገ / nege (tomorrow). */
+const AMHARIC_DAY = /\s(ከነገ\s+ወዲያ|ዛሬ|zare|ነገ|nege)(?=\s)/i;
+/** ጠዋት (morning), ከሰዓት (afternoon), ማታ / ምሽት (evening). */
+const AMHARIC_WINDOW = /\s(ጠዋት|ከሰዓት|ከሰአት|ማታ|ምሽት)(?=\s)/;
+const AMHARIC_WINDOWS: Record<string, DayWindow> = {
+  ጠዋት: "morning",
+  ከሰዓት: "afternoon",
+  ከሰአት: "afternoon",
+  ማታ: "evening",
+  ምሽት: "evening",
 };
 const MONTHS: Record<string, number> = {
   jan: 1,
@@ -202,8 +252,10 @@ const WINDOW_WORD = new RegExp(
 );
 const NOON_WORD = /\s(?:noon|midday)(?=\s)/i;
 const IS_TOMORROW = new RegExp(String.raw`^(?:${TOMORROW})$`, "i");
-const ENDS_WITH_WEEKDAY =
-  /(?:^|\s)(?:sun|sunday|mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\s*$/i;
+const ENDS_WITH_WEEKDAY = new RegExp(
+  String.raw`(?:^|\s)(?:${PLAIN_DAY_WORDS}|${LED_NAME_DAY})\s*$`,
+  "i",
+);
 
 /** Minutes from `start` to `end`, past midnight when `end` is earlier. */
 const spanOf = ([start, end]: [number, number]) =>
@@ -291,7 +343,7 @@ export function hasTonightHour(text: string): boolean {
 }
 
 const NAMES_A_DAY = new RegExp(
-  String.raw`\b\d{4}-\d{2}-\d{2}\b|\b(?:today|tdy|${TOMORROW}|yesterday|yday|${Object.keys(WEEKDAY_WORDS).join("|")})\b|\bin\s+\d{1,3}\s+(?:days?|weeks?)\b|\b\d{1,2}\/\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:${MONTH_NAMES})\b|\b(?:${MONTH_NAMES})\s+\d{1,2}\b`,
+  String.raw`\b\d{4}-\d{2}-\d{2}\b|\b(?:today|tdy|${TOMORROW}|yesterday|yday|${PLAIN_DAY_WORDS})\b|\b${LED_NAME_DAY}\b|\bin\s+\d{1,3}\s+(?:days?|weeks?)\b|\b\d{1,2}\/\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:${MONTH_NAMES})\b|\b(?:${MONTH_NAMES})\s+\d{1,2}\b`,
   "i",
 );
 
@@ -498,6 +550,34 @@ export function readWhen(
   });
   if (dropNoon) rest = rest.replace(NOON_WORD, " ");
 
+  // Amharic: `ነገ ጠዋት` is tomorrow morning; a time you gave wins over the part of the day.
+  take(AMHARIC_WINDOW, (m) => {
+    const part = AMHARIC_WINDOWS[m[1] ?? ""];
+    if (!part) return false;
+    if (minutes === undefined && window === undefined) window = part;
+    return true;
+  });
+  if (!date)
+    take(AMHARIC_DAY, (m) => {
+      const word = m[1]?.toLowerCase() ?? "";
+      date = addDays(today, word.startsWith("ከነገ") ? 2 : word === "ዛሬ" || word === "zare" ? 0 : 1);
+      dayAt = m.index;
+      return true;
+    });
+  if (!date)
+    take(/\s(\p{Script=Ethiopic}+)(?=\s)/u, (m) => {
+      const target = ETHIOPIC_WEEKDAYS[m[1] ?? ""];
+      if (target === undefined) return false;
+      dayAt = m.index;
+      if (past) {
+        date = addDays(today, -((weekday(today) - target + 7) % 7));
+        return true;
+      }
+      const ahead = (target - weekday(today) + 7) % 7;
+      date = addDays(today, ahead === 0 ? 7 : ahead);
+      return true;
+    });
+
   if (!date)
     take(/\s(today|tdy)(?=\s)/i, (m) => {
       date = today;
@@ -549,6 +629,7 @@ export function readWhen(
         after === "" ||
         (hourNext && (/^\d{1,2}$/.test(after) || rest.slice(0, m.index).trim() === ""));
       const prefix = m[1]?.toLowerCase();
+      if (NAME_DAYS.has(m[2]?.toLowerCase() ?? "") && (!prefix || prefix === "by")) return false;
       const beforeWindow = windowAfterDayAt === m.index + m[0].length;
       if (!prefix && !isLast && !beforeWindow) return false;
       dayAt = m.index;

@@ -44,6 +44,7 @@ import {
   viewParams,
   VIEWS,
 } from "../features/tasks/list";
+import { Estimate } from "./Estimate";
 import { IconPlus, IconSearch } from "./icons";
 import { returnsFocus, useEscapeToCancel } from "./keys";
 import { PanelHead } from "./kit";
@@ -490,7 +491,13 @@ function TaskItem({
       </span>
     ),
     row.project_title && <span key="project">{row.project_title}</span>,
-    row.estimate_min && <span key="estimate">{formatEstimate(row.estimate_min)}</span>,
+    done
+      ? row.estimate_min && <span key="estimate">{formatEstimate(row.estimate_min)}</span>
+      : view !== "dropped" && (
+          <span key="estimate">
+            <Estimate task={row} />
+          </span>
+        ),
     row.planned_date && row.planned_date !== row.due_date && (
       <span key="planned">on {showDate(row.planned_date, today)}</span>
     ),

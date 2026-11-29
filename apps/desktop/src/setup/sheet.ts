@@ -1,5 +1,7 @@
 /** Pure helpers for the focus set-up sheet, so they can be tested. */
 import { proposeRun, type RunInfo, type RunTask } from "../features/focus/runPlan";
+import { formatEstimate } from "../features/plan/now";
+import { shownEstimate } from "../features/tasks/estimate";
 import { HOME_TIME_ZONE } from "../kernel/dates";
 
 export interface Kit {
@@ -221,10 +223,13 @@ export function runName(rows: readonly RunRow[]): string {
   return ticked.length > 1 ? `${head.task.title} +${ticked.length - 1}` : head.task.title;
 }
 
-/** "Job A · ~45 min" under a row; a task with no estimate counts 30 min. */
+/**
+ * "Job A · ~45 min · AI guess" under a row: the time guess and where it came
+ * from (T-091); a task with no estimate counts the default 30 min.
+ */
 export function rowMeta(task: RunTask): string {
-  const time =
-    task.estimate_min && task.estimate_min > 0 ? `~${task.estimate_min} min` : "~30 min?";
+  const shown = shownEstimate(task);
+  const time = `${formatEstimate(shown.minutes)} · ${shown.note}`;
   return task.area ? `${task.area} · ${time}` : time;
 }
 

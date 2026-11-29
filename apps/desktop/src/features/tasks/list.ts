@@ -39,6 +39,9 @@ export interface TaskListRow {
   step_total: number | null;
   repeat_json: string | null;
   estimate_min: number | null;
+  /** Where the time guess came from (T-091), and its words for a guess from your past. */
+  estimate_source?: string | null;
+  estimate_basis?: string | null;
   area_id: string | null;
   area_name: string | null;
   area_color: string | null;
@@ -68,7 +71,7 @@ SELECT t.id, t.title, t.status, t.notes, t.due_date, t.planned_date, t.planned_w
        t.deadline_stale, t.due_at, t.remind_at, t.parent_id,
        t.step_no, t.repeat_json, (SELECT count(*) FROM task_items AS step
                    WHERE step.parent_id = t.parent_id AND step.deleted_at IS NULL) AS step_total,
-       t.estimate_min, t.area_id,
+       t.estimate_min, t.estimate_source, t.estimate_basis, t.area_id,
        a.name AS area_name, a.color AS area_color, t.project_id, p.title AS project_title,
        t.waiting_on, t.follow_up_date, t.completed_at, t.updated_at,
        CASE WHEN t.status = 'dropped' THEN (SELECT count(*) FROM task_items AS s
@@ -216,6 +219,11 @@ export function taskEditOps(row: TaskListRow, draft: TaskDraft, nowMs: number): 
     deadline_stale: 0,
     repeat_json: draft.repeat.trim() ? JSON.stringify(parseRule(draft.repeat)) : null,
   };
+  // A time you set here is yours: the guess and its source give way (T-091).
+  if (values.estimate_min !== row.estimate_min) {
+    values.estimate_source = values.estimate_min === null ? null : "typed";
+    values.estimate_basis = null;
+  }
   const due = orNull(draft.due);
   if (due !== row.due_date) values.planned_date = null;
   const minutes = due && draft.time.trim() ? readClock(draft.time) : null;

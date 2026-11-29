@@ -633,3 +633,61 @@ input[type="range"] {
   scrollbar-width: thin;
   scrollbar-color: var(--chip) transparent;
 }
+
+/* --- A task's time guess (T-091): "~45 min · AI guess", click for chips ------------- */
+
+.estimate {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.estimate-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.estimate-time:hover {
+  text-decoration: underline;
+}
+
+.estimate-source {
+  opacity: 0.75;
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.estimate-source::before {
+  content: "· ";
+}
+
+.estimate-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.estimate-chip {
+  padding: 1px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.estimate-chip:hover,
+.estimate-chip[aria-pressed="true"] {
+  background: var(--chip);
+}

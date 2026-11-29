@@ -13,6 +13,7 @@ import { ulid } from "../kernel/ulid";
 import { LATER_STEPS_SQL, stepLabel } from "../features/tasks/list";
 import { TODAY_PARSER_ID, todayTask } from "../capture/today";
 import { toOps } from "../capture/ops";
+import { Estimate } from "./Estimate";
 import { ensureRepeats } from "../features/tasks/repeat";
 import { AWAY_SQL, awayUntil, returnLabel } from "../features/plan/away";
 import { ensureDayPlan, weekStart } from "../features/plan/dayplan";
@@ -58,6 +59,8 @@ interface TaskRow extends Record<string, string | number | null> {
   due_date: string | null;
   due_at: number | null;
   estimate_min: number | null;
+  estimate_source: string | null;
+  estimate_basis: string | null;
   area_id: string | null;
   planned_date: string | null;
   deadline_stale: number;
@@ -191,6 +194,9 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
     task.status === "todo" &&
     (task.estimate_min ?? 0) >= SPLIT_FROM_MIN &&
     (task.estimate_min ?? 0) <= SPLIT_MAX_MIN;
+  // An open task shows its time guess and where it came from; a done one just its time.
+  const open = task.status !== "done";
+  const rest = taskMeta(task, today, { estimate: !open });
   return (
     <li className="task">
       <label>
@@ -203,7 +209,9 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
         </span>
       </label>
       <span className="meta">
-        {taskMeta(task, today)}
+        {open && <Estimate task={task} />}
+        {open && rest && " · "}
+        {rest}
         {big && !splitting && (
           <Button className="split-button" onClick={() => setSplitting(true)}>
             Split
