@@ -117,6 +117,17 @@ describe("carries", () => {
       },
     ]);
   });
+
+  it("moves tasks on an off or called-off day without counting a roll (T-094)", () => {
+    expect(carryOps([{ id: "t1", carries: 2 }], "2026-11-12", { countRolls: false })).toEqual([
+      {
+        op: "update",
+        table: "task_items",
+        id: "t1",
+        values: { planned_date: "2026-11-12", planned_by: "auto", remind_at: null, carries: 2 },
+      },
+    ]);
+  });
 });
 
 describe("sortInboxOps", () => {

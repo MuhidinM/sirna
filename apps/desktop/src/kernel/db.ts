@@ -28,6 +28,7 @@ export type WritableTable =
   | "day_blocks"
   | "task_daily_top"
   | "day_reviews"
+  | "day_marks"
   | "focus_kits"
   | "core_settings";
 

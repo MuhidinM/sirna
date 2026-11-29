@@ -7,6 +7,7 @@ mod bills;
 mod calendar;
 mod clock;
 mod commands;
+mod daymark;
 mod db;
 mod dnd;
 mod focus;
@@ -159,6 +160,8 @@ pub fn run() {
             commands::lane_start,
             commands::run_info,
             commands::ledger_replace,
+            commands::day_call_off,
+            commands::day_resume,
             commands::run_start,
             commands::secret_status,
             commands::set_away,

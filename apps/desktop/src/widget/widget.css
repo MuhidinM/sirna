@@ -314,6 +314,15 @@ body {
   cursor: pointer;
 }
 
+.widget-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.widget-day {
+  padding: 0 var(--space-2);
+}
+
 .widget-lane button:hover,
 .widget-add:hover {
   background: var(--raised);

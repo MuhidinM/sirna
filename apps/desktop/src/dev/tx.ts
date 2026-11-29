@@ -211,6 +211,7 @@ export const TABLES: readonly TableSpec[] = [
     id: "logical_date",
     soft: false,
   }),
+  spec_("day_marks", ["mode", "reason", "stopped_at", "resumed_at"], { id: "logical_date" }),
   spec_("core_settings", ["value_json"], { id: "key", created: false, soft: false }),
 ];
 

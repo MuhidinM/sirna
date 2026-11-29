@@ -8,8 +8,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { logicalDate } from "../../kernel/dates";
-import { AWAY_SQL, awayUntil } from "./away";
 import { shiftDate } from "./carry";
+import { type DayStatusRow, dayStatusSql, packMode, readDayStatus } from "./daymark";
 import { CHOSEN_TOP_SQL, type Query } from "./dayplan";
 import {
   dayCapacity,
@@ -133,27 +133,24 @@ function goodHours(valueJson: string | null | undefined): number {
 /** Everything the packer needs for the week from `nowMs`'s logical day. */
 export async function loadPackInput(query: Query, nowMs: number): Promise<PackInput> {
   const today = logicalDate(nowMs);
-  const [tasks, top, report, weekdays, hours, away, previous] = await Promise.all([
+  const dates = Array.from({ length: LEDGER_DAYS }, (_, n) => shiftDate(today, n));
+  const [tasks, top, report, weekdays, hours, previous, statuses] = await Promise.all([
     query<LedgerTaskRow>(LEDGER_TASKS_SQL),
     query<{ task_id: string }>(CHOSEN_TOP_SQL, [today]),
     query<{ id: string }>(REPORT_DAILY_SQL),
     query<{ weekday: number }>(WORK_WEEKDAYS_SQL),
     query<{ value_json: string | null }>(GOOD_HOURS_SQL),
-    query<{ value_json: string }>(AWAY_SQL),
     query<LedgerRow>(LEDGER_SQL),
+    // Each day's mode (day_status.sql): a mark, away, the rest day, or normal.
+    Promise.all(dates.map((date) => query<DayStatusRow>(dayStatusSql, [date]))),
   ]);
   const pinned = new Set(top.map((row) => row.task_id));
   const good = goodHours(hours[0]?.value_json);
-  // Day marks (off, light; #196) and free time after anchors join here.
-  const days = Array.from({ length: LEDGER_DAYS }, (_, n) => {
-    const date = shiftDate(today, n);
-    return {
-      date,
-      capacityMin: dayCapacity({
-        goodHours: good,
-        away: awayUntil(away[0]?.value_json, date) !== undefined,
-      }),
-    };
+  // Day marks (T-094): off and called-off days hold nothing, a light day
+  // half. Free time after anchors joins here later.
+  const days = dates.map((date, n) => {
+    const status = readDayStatus(date, statuses[n]?.[0]);
+    return { date, capacityMin: dayCapacity({ goodHours: good, mode: packMode(status) }) };
   });
   const ranAt = previous.reduce((at, row) => Math.max(at, row.computed_at), 0);
   return {

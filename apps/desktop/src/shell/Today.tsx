@@ -30,6 +30,7 @@ import {
 import { type BlockRow, lightDayTop, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
+import { DayMark } from "./DayMark";
 import { Missed } from "./Missed";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
@@ -251,7 +252,7 @@ function useMinute(): number {
 export function Today({
   onOpenMoney,
   onOpenPlan,
-}: { onOpenMoney?: () => void; onOpenPlan?: () => void } = {}) {
+}: { onOpenMoney?: (date?: string) => void; onOpenPlan?: () => void } = {}) {
   const nowMs = useNow();
   const [today, dayStart] = todayParams(nowMs);
 
@@ -364,6 +365,8 @@ export function Today({
                 <Button onClick={() => void invoke("clear_away")}>I&apos;m back</Button>
               </p>
             )}
+            {/* Call off the day, Resume day, an off or light day (T-094). */}
+            {!backOn && <DayMark today={today} onOpenMoney={onOpenMoney} />}
             {error && (
               <p role="alert" className="error">
                 Couldn&apos;t load today: {error}
@@ -434,7 +437,7 @@ export function Today({
             <FocusWeek today={today} nowMs={minuteNow} />
             <section className="panel" aria-labelledby="money">
               <PanelHead id="money" title="Money today" sub="Safe to spend and what is due" />
-              <TodayMoney today={today} spentToday={spent.rows} onOpen={onOpenMoney} />
+              <TodayMoney today={today} spentToday={spent.rows} onOpen={() => onOpenMoney?.()} />
             </section>
           </div>
         </div>

@@ -31,6 +31,8 @@ import {
 } from "./commands";
 import { emptyMachine, refreshDone, restore, setupInfo, status, type SetupTarget } from "./focus";
 import {
+  dayCallOff,
+  dayResume,
   focusControl,
   focusStart,
   laneCommand,
@@ -195,6 +197,8 @@ export async function install(): Promise<void> {
     },
     focus_start: (a) => store.write((state, emit) => focusStart(world(state, emit), a, now())),
     focus_control: (a) => store.write((state, emit) => focusControl(world(state, emit), a, now())),
+    day_call_off: (a) => store.write((state, emit) => dayCallOff(world(state, emit), a, now())),
+    day_resume: (a) => store.write((state, emit) => dayResume(world(state, emit), a, now())),
     run_start: (a) => store.write((state, emit) => runStart(world(state, emit), a, now())),
     run_info: async () => {
       await store.sync();

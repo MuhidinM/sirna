@@ -73,14 +73,13 @@ const previous = (result: PackResult, computedFor = TODAY) => ({
 const inkOf = (slots: LedgerSlot[]) => slots.filter((slot) => slot.date <= TOMORROW);
 
 describe("dayCapacity", () => {
-  it("is the good day at the cold-start factor, cut by free time, a light day, off and away", () => {
+  it("is the good day at the cold-start factor, cut by free time, a light day and off", () => {
     expect(dayCapacity({})).toBe(144); // 4 h × 60 × 0.6
     expect(dayCapacity({ goodHours: 5 })).toBe(180);
     expect(dayCapacity({ freeMin: 100 })).toBe(60);
     expect(dayCapacity({ freeMin: 600 })).toBe(144);
     expect(dayCapacity({ mode: "light" })).toBe(72);
     expect(dayCapacity({ mode: "off" })).toBe(0);
-    expect(dayCapacity({ away: true })).toBe(0);
     expect(dayCapacity({ goodHours: Number.NaN })).toBe(144);
   });
 });

@@ -81,8 +81,11 @@ describe("needsAi", () => {
     ["push the report to monday", true],
     ["reschedule dentist", true],
     ["finish the payroll report by wed", true],
-    ["off tue", true],
-    ["light day tomorrow", true],
+    // Day marks the rules read (T-094) stay local; loose ones go out.
+    ["off tue", false],
+    ["light day tomorrow", false],
+    ["sick", false],
+    ["off for the rest of the week after tuesday", true],
     ["i'm in adama", true],
     ["working from adama this week", true],
   ])("%s → %s", (text, expected) => {
@@ -402,17 +405,13 @@ describe("intents become ops (the model decides nothing)", () => {
     expect(made?.label).toBe("Finish by Wed 2 Dec: Send the deck · Wed 2 Dec");
   });
 
-  it("day_mode: off today sets away till tomorrow; another day is kept as a note", () => {
+  it("day_mode: off today calls off the day; another day gets its mark (T-094)", () => {
     expect(
       proposal(
         { intent: "day_mode", title: "Day off", mode: "off", confidence: "high" },
         context(),
       ),
-    ).toEqual({
-      label: "Day off · Today",
-      ops: [],
-      effect: { kind: "away", until: "2026-11-29" },
-    });
+    ).toEqual({ label: "Call off today", ops: [], effect: { kind: "calloff" } });
     const later = proposal(
       {
         intent: "day_mode",
@@ -423,10 +422,45 @@ describe("intents become ops (the model decides nothing)", () => {
       },
       context(),
     );
-    expect(later?.ops[0]).toMatchObject({
-      table: "note_items",
-      values: { body: "Off on Tuesday" },
+    expect(later).toEqual({
+      label: "Tue off",
+      ops: [
+        {
+          op: "upsert",
+          table: "day_marks",
+          id: "2026-12-01",
+          values: { mode: "off", reason: "user" },
+        },
+      ],
     });
+    expect(captureOpsAllowed(later?.ops as Op[])).toBe(true);
+    const light = proposal(
+      {
+        intent: "day_mode",
+        title: "Light Fri",
+        mode: "light",
+        when_text: "fri",
+        confidence: "high",
+      },
+      context(),
+    );
+    expect(light?.ops[0]).toMatchObject({
+      id: "2026-12-04",
+      values: { mode: "light", reason: null },
+    });
+    // A day already over can't be marked: the row is left out.
+    expect(
+      proposal(
+        {
+          intent: "day_mode",
+          title: "Off",
+          mode: "off",
+          when_text: "yesterday",
+          confidence: "high",
+        },
+        context(),
+      ),
+    ).toBeNull();
   });
 
   it("place: the prayer-times city", () => {

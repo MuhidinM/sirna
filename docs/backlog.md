@@ -212,7 +212,7 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-091 | [#193](https://github.com/MuhidinM/sirna/issues/193) | Capture learns your words; time guesses with their source              | R-CAP-02  | M    | todo   |
 | T-092 | [#194](https://github.com/MuhidinM/sirna/issues/194) | Prayer times from where you are                                        | R-PRAY-01 | L    | todo   |
 | T-093 | [#195](https://github.com/MuhidinM/sirna/issues/195) | Important notifications through Do not disturb                         | R-NOT-04  | M    | todo   |
-| T-094 | [#196](https://github.com/MuhidinM/sirna/issues/196) | Day marks: call off the day, resume, off/light/sick/blank              | R-DAY-01  | L    | todo   |
+| T-094 | [#196](https://github.com/MuhidinM/sirna/issues/196) | Day marks: call off the day, resume, off/light/sick/blank              | R-DAY-01  | L    | done   |
 | T-095 | [#197](https://github.com/MuhidinM/sirna/issues/197) | A week of days: ink and pencil packer with a daily job mix             | R-DAY-02  | L    | done   |
 | T-096 | [#198](https://github.com/MuhidinM/sirna/issues/198) | Finish by: make room with a preview and undo                           | R-DAY-03  | M    | todo   |
 | T-097 | [#199](https://github.com/MuhidinM/sirna/issues/199) | Forward bars and shots                                                 | R-FWD-01  | L    | todo   |

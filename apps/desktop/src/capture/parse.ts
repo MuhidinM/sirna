@@ -98,6 +98,19 @@ export type Parsed =
   | { kind: "city"; city: City }
   | SavingItem
   | { kind: "focus" }
+  /**
+   * A day's mode (T-094): `off tue`, `off tue errands`, `light fri`; `call off
+   * today`, `off today` and `sick` call off today (callOff: Rust ends the run
+   * and writes the mark). note: words after the day (`errands`), only echoed.
+   */
+  | {
+      kind: "day";
+      date: string;
+      mode: "off" | "light" | "normal";
+      reason?: "user" | "sick";
+      callOff?: boolean;
+      note?: string;
+    }
   /** `gym done`, `skipped gym` (plan §3.5): one of today's blocks, ticked or skipped. */
   | { kind: "block"; blockId: string; title: string; status: "done" | "skipped" };
 
@@ -1282,6 +1295,41 @@ function readAway(text: string, nowMs: number, clockStyle: ClockStyle): Parsed {
   return { kind: "away", until: when.date };
 }
 
+/**
+ * `off tue`, `light fri`, `call off today`, `sick` (T-094). The day words must
+ * come right after the mode (`off to the bank tomorrow` is not a day off);
+ * anything after them is a note. A day already over is refused.
+ */
+function readDay(text: string, nowMs: number, clockStyle: ClockStyle): Parsed | undefined {
+  const lower = text.toLowerCase().replace(/[.!]+$/, "");
+  const today = logicalDate(nowMs);
+  if (/^call(?:ing)? (?:it |the day )?off(?: the day| today| for today)?$/.test(lower))
+    return { kind: "day", date: today, mode: "off", reason: "user", callOff: true };
+  if (/^(?:i'?m |i am |feeling )?sick(?: today)?$/.test(lower))
+    return { kind: "day", date: today, mode: "off", reason: "sick", callOff: true };
+  const head =
+    /^(off|light|normal)(?:\s+day)?\s+(.+)$/i.exec(text) ?? /^day\s+(off)\s+(.+)$/i.exec(text);
+  if (!head?.[1] || !head[2]) return undefined;
+  const mode = head[1].toLowerCase() as "off" | "light" | "normal";
+  const words = head[2].trim().split(" ");
+  // `off next week`, `light this weekend`: readWhen gives the span's first
+  // day, but a mark is one day. Nothing is saved; the box says so.
+  if (/^(?:(?:this|next|the)\s+)?(?:week|weekend|month)\b/i.test(head[2].trim()))
+    return { kind: "inbox", body: "", why: "A mark is one day: say which (off mon)" };
+  for (let n = Math.min(3, words.length); n >= 1; n -= 1) {
+    const when = readWhen(words.slice(0, n).join(" "), nowMs, clockStyle);
+    if (!when.date || when.rest.trim() || when.minutes !== undefined || when.window) continue;
+    if (when.date < today) return { kind: "inbox", body: "", why: "That day is over" };
+    const note = words.slice(n).join(" ").trim();
+    const day: Extract<Parsed, { kind: "day" }> = { kind: "day", date: when.date, mode };
+    if (mode === "off") day.reason = "user";
+    if (mode === "off" && when.date === today) day.callOff = true;
+    if (note) day.note = note;
+    return day;
+  }
+  return undefined;
+}
+
 function parseOne(raw: string, options: ParseOptions): Parsed {
   const { nowMs, clockStyle = "western" } = options;
   const text = raw.trim().replace(/\s+/g, " ");
@@ -1294,6 +1342,8 @@ function parseOne(raw: string, options: ParseOptions): Parsed {
   if (block) return block;
   if (/^away\b/.test(lower)) return readAway(text, nowMs, clockStyle);
   if (/^(?:i'?m |i am )?back(?: now)?[.!]?$/.test(lower)) return { kind: "back" };
+  const day = readDay(text, nowMs, clockStyle);
+  if (day) return day;
   const city = readCity(lower);
   if (city) return { kind: "city", city };
 

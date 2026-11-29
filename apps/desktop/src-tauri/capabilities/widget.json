@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget",
-  "description": "The desktop widget: read today's plan and the timer, start, pause, finish, add and remove a run's lanes, be dragged, open the main window. No db_tx, no secrets.",
+  "description": "The desktop widget: read today's plan and the timer, start, pause, finish, add and remove a run's lanes, call off and resume the day, be dragged, open the main window. No db_tx, no secrets.",
   "windows": ["widget"],
   "permissions": [
     "core:event:default",
@@ -13,6 +13,8 @@
     "allow-lane-done",
     "allow-lane-add",
     "allow-lane-remove",
-    "allow-open-main"
+    "allow-open-main",
+    "allow-day-call-off",
+    "allow-day-resume"
   ]
 }

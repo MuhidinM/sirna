@@ -5,8 +5,8 @@
 {"ref": "m05", "text": "move the payroll report to fri", "intents": ["move"]}
 {"ref": "m06", "text": "push the payroll report to monday", "intents": ["move"]}
 {"ref": "m07", "text": "finish the payroll report by wed", "intents": ["finish_by"]}
-{"ref": "m08", "text": "off today", "intents": ["day_mode"]}
-{"ref": "m09", "text": "light day tomorrow", "intents": ["day_mode"]}
+{"ref": "m08", "text": "off for the rest of the week after tuesday", "intents": ["day_mode"]}
+{"ref": "m09", "text": "light stuff only on friday, still tired", "intents": ["day_mode"]}
 {"ref": "m10", "text": "i'm in adama", "intents": ["place"]}
 {"ref": "m11", "text": "working from adama this week", "intents": ["place"]}
 {"ref": "m12", "text": "አዳማ ነኝ", "intents": ["place"]}

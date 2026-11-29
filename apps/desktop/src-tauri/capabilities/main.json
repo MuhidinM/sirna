@@ -39,6 +39,8 @@
     "allow-calendar-fetch",
     "allow-widget-apply",
     "allow-prayer-times",
-    "allow-ledger-replace"
+    "allow-ledger-replace",
+    "allow-day-call-off",
+    "allow-day-resume"
   ]
 }

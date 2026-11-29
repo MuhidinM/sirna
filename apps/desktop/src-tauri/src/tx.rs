@@ -329,6 +329,16 @@ pub const TABLES: &[TableSpec] = &[
         soft_delete: false,
         has_user_edited_at: false,
     },
+    // Day marks (T-094): off, light, called off. The webview writes them
+    // through db_tx and the tray through apply_ops (daymark.rs), both logged.
+    TableSpec {
+        name: "day_marks",
+        id_column: "logical_date",
+        columns: &["mode", "reason", "stopped_at", "resumed_at"],
+        has_created_at: true,
+        soft_delete: true,
+        has_user_edited_at: false,
+    },
     TableSpec {
         name: "core_settings",
         id_column: "key",
@@ -835,6 +845,9 @@ mod tests {
         // (ledger.rs); never in core_activity or undo (T-095).
         "ledger_slots",
         "plan_calib",
+        // What the PC saw of each day: written by the session thread
+        // (session.rs, daymark.rs), never by the webview (T-094).
+        "day_log",
     ];
 
     #[test]

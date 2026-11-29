@@ -132,8 +132,8 @@ export function dbTx(
 /**
  * capture_ops_allowed: a capture may only insert tasks, notes, money and
  * ideas, set a block's status to done or skipped (`gym done`), move a
- * task's day and its due and reminder instants (ADR-0014), and set the
- * prayer city (T-092).
+ * task's day and its due and reminder instants (ADR-0014), set the
+ * prayer city (T-092) and mark a day off or light (T-094).
  */
 export function captureOpsAllowed(ops: readonly Op[]): boolean {
   return ops.every((op) => {
@@ -146,6 +146,21 @@ export function captureOpsAllowed(ops: readonly Op[]): boolean {
         "project_items",
         "savings_entries",
       ].includes(op.table);
+    // `off tue`, `light fri` (T-094): a day's mode and reason, nothing else.
+    if (op.op === "upsert" && op.table === "day_marks") {
+      const entries = Object.entries(op.values);
+      return (
+        /^\d{4}-\d{2}-\d{2}$/.test(op.id) &&
+        entries.length > 0 &&
+        entries.every(
+          ([key, value]) =>
+            (key === "mode" && ["normal", "light", "off", "crunch"].includes(String(value))) ||
+            (key === "reason" &&
+              (value === null ||
+                ["user", "sick", "emergency", "family", "holiday"].includes(String(value)))),
+        )
+      );
+    }
     // `I'm in Adama` (T-092): only the prayer city, only a known one.
     if (op.op === "upsert")
       return (
@@ -195,7 +210,7 @@ function insertCapture(conn: Conn, body: string, receivedAt: number): number {
 }
 
 /** db::mark_parsed */
-function markParsed(conn: Conn, rawId: number, parser: string | null, at: number) {
+export function markParsed(conn: Conn, rawId: number, parser: string | null, at: number) {
   const split = parser?.indexOf("@") ?? -1;
   let parserId: string | null = parser;
   let version: number | null = null;

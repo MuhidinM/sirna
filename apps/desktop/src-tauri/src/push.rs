@@ -1075,16 +1075,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_day_marks_when_the_table_exists() {
+    fn reads_day_marks() {
         let conn = open_db();
-        conn.execute_batch(
-            "CREATE TABLE day_marks (logical_date TEXT PRIMARY KEY, mode TEXT NOT NULL,
-               reason TEXT, stopped_at INTEGER, resumed_at INTEGER);
-             CREATE TABLE day_log (logical_date TEXT PRIMARY KEY, first_unlock_at INTEGER NOT NULL);",
-        )
-        .unwrap();
         conn.execute(
-            "INSERT INTO day_log VALUES ('2026-11-11', ?1)",
+            "INSERT INTO day_log (logical_date, first_unlock_at) VALUES ('2026-11-11', ?1)",
             [TEN - 30 * MINUTE_MS],
         )
         .unwrap();
@@ -1093,7 +1087,7 @@ mod tests {
             Some(TEN - 30 * MINUTE_MS)
         );
         conn.execute(
-            "INSERT INTO day_marks VALUES ('2026-11-11', 'light', 'user', NULL, NULL)",
+            "INSERT INTO day_marks (logical_date, mode, reason, created_at, updated_at) VALUES ('2026-11-11', 'light', 'user', 0, 0)",
             [],
         )
         .unwrap();

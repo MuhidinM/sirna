@@ -18,6 +18,7 @@ import {
 import { loadMoneyContext } from "../features/money/parseContext";
 import { ensureDayPlan, replanAround, replanUndoOps } from "../features/plan/dayplan";
 import { replaceLedger, runLedger } from "../features/plan/ledgerRun";
+import { dayOff, type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
 import {
   type BlockRow,
   blockProgress,
@@ -96,7 +97,16 @@ export function Review({ onClose }: { onClose: () => void }) {
   const [nowMs] = useState(() => systemClock.now());
   const [today, dayStart] = todayParams(nowMs);
   const tomorrow = nextDate(today);
-  const [step, setStep] = useState<Step>(1);
+  const [chosen, setStep] = useState<Step>(1);
+  // A day off (T-094: called off, marked off, away; not the rest day) gets
+  // the short form: money, energy, tomorrow's start. Its open tasks still
+  // move on (ShortCarry), but that doesn't count as a roll.
+  const dayRows = useLiveQuery<DayStatusRow>(dayStatusSql, [today]);
+  const day = readDayStatus(today, dayRows.rows[0]);
+  const short = !dayRows.loading && dayOff(day);
+  const steps = short ? STEPS.filter(([n]) => n !== 1) : STEPS;
+  // The short form starts at money: step 1 is not one of its steps.
+  const step = short && chosen === 1 ? 2 : chosen;
 
   // Opening it starts tonight's row; reopening a finished review keeps its status.
   useEffect(() => {
@@ -136,7 +146,7 @@ export function Review({ onClose }: { onClose: () => void }) {
             Night <span className="soft">review</span>
           </h1>
           <ol className="rv-steps" aria-label="Steps">
-            {STEPS.map(([n, label]) => (
+            {steps.map(([n, label], index) => (
               <li key={n}>
                 <button
                   type="button"
@@ -144,7 +154,7 @@ export function Review({ onClose }: { onClose: () => void }) {
                   aria-current={n === step ? "step" : undefined}
                   onClick={() => setStep(n)}
                 >
-                  <span className="rv-step-n">{n}</span> {label}
+                  <span className="rv-step-n">{index + 1}</span> {label}
                 </button>
               </li>
             ))}
@@ -155,7 +165,15 @@ export function Review({ onClose }: { onClose: () => void }) {
           </Button>
         </header>
 
-        {step === 1 && (
+        {short && (
+          <>
+            <p className="meta rv-short" role="status">
+              {day.stopped ? "Called off today" : "A day off"}: just money, energy and tomorrow.
+            </p>
+            <ShortCarry today={today} tomorrow={tomorrow} />
+          </>
+        )}
+        {step === 1 && !dayRows.loading && (
           <TodayStep
             today={today}
             dayStart={dayStart}
@@ -204,6 +222,29 @@ export function Review({ onClose }: { onClose: () => void }) {
         )}
       </section>
     </main>
+  );
+}
+
+/**
+ * The short form's one task step (T-094): the day's open tasks move to
+ * tomorrow in one tap. A day off is not a roll, so `carries` stays.
+ */
+function ShortCarry({ today, tomorrow }: { today: string; tomorrow: string }) {
+  const open = useLiveQuery<{ id: string; carries: number; due_at: number | null }>(OPEN_DUE_SQL, [
+    today,
+  ]);
+  if (open.rows.length === 0) return null;
+  const count = open.rows.length;
+  return (
+    <p className="rv-short-carry">
+      <Button
+        onClick={() =>
+          void transact("user", carryOps(open.rows, tomorrow, { countRolls: false }), "review")
+        }
+      >
+        Move {count} open {count === 1 ? "task" : "tasks"} to tomorrow
+      </Button>
+    </p>
   );
 }
 

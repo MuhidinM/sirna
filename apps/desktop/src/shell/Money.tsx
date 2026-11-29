@@ -1551,10 +1551,13 @@ function LedgerView({
   month,
   today,
   adding,
+  addDate,
   onCloseAdd,
 }: {
   month: string;
   today: string;
+  /** The add form's date when it was opened for a day (a blank day, T-094). */
+  addDate?: string | null;
   /** The add form, opened by the page's Add entry button. */
   adding: boolean;
   /** Closes the add form (Escape in it). */
@@ -1628,7 +1631,9 @@ function LedgerView({
       {adding && (
         <AddEntry onClose={onCloseAdd}>
           <TxnForm
-            initial={emptyDraft(month === monthOf(today).from ? today : monthOf(month).to)}
+            initial={emptyDraft(
+              addDate ?? (month === monthOf(today).from ? today : monthOf(month).to),
+            )}
             categories={categories.rows}
             accounts={accounts.rows}
             submitLabel="Add"
@@ -3236,11 +3241,12 @@ function AccountsView({ today }: { today: string }) {
 const TITLE_MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" });
 
 /** Money (proposal 1.1): the month at a glance, and every entry to find, fix or export. */
-export function Money() {
+/** `addFor`: open the ledger's add form on that date (Today's blank-day question, T-094). */
+export function Money({ addFor = null }: { addFor?: string | null } = {}) {
   const [today] = useState(() => logicalDate(systemClock.now()));
-  const [month, setMonth] = useState(() => monthOf(today).from);
-  const [tab, setTab] = useState<keyof typeof TAB_NAMES>("month");
-  const [adding, setAdding] = useState(false);
+  const [month, setMonth] = useState(() => monthOf(addFor ?? today).from);
+  const [tab, setTab] = useState<keyof typeof TAB_NAMES>(addFor ? "ledger" : "month");
+  const [adding, setAdding] = useState(addFor !== null);
   const isCurrent = month === monthOf(today).from;
   const [year = 1970, monthNo = 1] = month.split("-").map(Number);
   const openAccounts = () => setTab("accounts");
@@ -3321,6 +3327,7 @@ export function Money() {
                 month={month}
                 today={today}
                 adding={adding}
+                addDate={addFor}
                 onCloseAdd={() => setAdding(false)}
               />
             )}

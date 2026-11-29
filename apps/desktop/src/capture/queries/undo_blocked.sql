@@ -70,5 +70,6 @@ SELECT CASE WHEN a.entity_type = 'note_items' AND json_extract(a.after_json, '$.
 FROM core_activity a
 WHERE a.context = ?1 AND a.action != 'undo'
   -- `skipped quran` changes a block: a later move of it counts too (reg2-1).
-  AND (a.action = 'insert' OR a.entity_type IN ('core_settings', 'day_blocks'))
+  -- `off tue` may change a day's mark that was already there (T-094).
+  AND (a.action = 'insert' OR a.entity_type IN ('core_settings', 'day_blocks', 'day_marks'))
 ORDER BY a.id
