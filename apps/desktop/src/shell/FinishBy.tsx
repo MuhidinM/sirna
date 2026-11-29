@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { systemClock } from "../kernel/clock";
 import { logicalDate } from "../kernel/dates";
@@ -9,6 +9,7 @@ import {
   dayWord,
   type FinishByDeps,
   finishByLines,
+  type FinishByMake,
   finishByPreview,
   type FinishByUndo,
   newPackTask,
@@ -37,18 +38,21 @@ const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 /**
  * Finish by… (T-096): pick a day, see what making room for the task does to
  * the week, then [Do it ⏎] or [Cancel]. One Undo puts it all back. With
- * `make`, the task is made first (a calendar item with no task: "Prepare: …").
+ * `make`, the task is made first (a calendar item with no task: "Prepare: …")
+ * and linked to its block; `onMade` hears it made (the id) and undone (null).
  */
 export function FinishBy({
   taskId,
   make,
   defaultDate,
   onClose,
+  onMade,
 }: {
   taskId: string;
-  make?: { title: string; dueDate: string; areaId?: string | null };
+  make?: { title: string; dueDate: string; areaId?: string | null; blockId?: string };
   defaultDate?: string | null;
   onClose: () => void;
+  onMade?: (taskId: string | null) => void;
 }) {
   const [nowMs] = useState(() => systemClock.now());
   const today = logicalDate(nowMs);
@@ -88,19 +92,22 @@ export function FinishBy({
     if (!preview || state !== "ready" || done) return;
     setState("saving");
     setError(null);
-    const insert: Record<string, SqlValue> | undefined = make
-      ? {
-          title: make.title,
-          status: "todo",
-          due_date: make.dueDate,
-          area_id: make.areaId ?? null,
-          origin: "finish-by",
-        }
-      : undefined;
-    applyFinishBy(deps, { id: taskId, finishBy: current }, date, systemClock.now(), insert)
+    const values: Record<string, SqlValue> | undefined = make && {
+      title: make.title,
+      status: "todo",
+      due_date: make.dueDate,
+      area_id: make.areaId ?? null,
+      origin: "finish-by",
+    };
+    const toMake: FinishByMake | undefined = values && {
+      values,
+      ...(make?.blockId ? { blockId: make.blockId } : {}),
+    };
+    applyFinishBy(deps, { id: taskId, finishBy: current }, date, systemClock.now(), toMake)
       .then((undo) => {
         setDone(undo);
         setState("ready");
+        if (make) onMade?.(taskId);
       })
       .catch((failure: unknown) => {
         setState("ready");
@@ -110,18 +117,36 @@ export function FinishBy({
   const undo = () => {
     if (!done || state !== "ready") return;
     setState("undoing");
-    undoFinishBy(deps, done)
-      .then(onClose)
+    undoFinishBy(deps, done, systemClock.now())
+      .then(() => {
+        if (make) onMade?.(null);
+        onClose();
+      })
       .catch((failure: unknown) => {
         setState("ready");
         setError(`Couldn't undo: ${failure instanceof Error ? failure.message : String(failure)}`);
       });
   };
-  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
+  // Escape closes only this popover. A native listener, so it stops the key
+  // before a native one on a form around it (the block editor's) sees it.
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
       event.stopPropagation();
-      onClose();
-    } else if (event.key === "Enter" && !done && !(event.target instanceof HTMLButtonElement)) {
+      close.current();
+    };
+    node.addEventListener("keydown", onEscape);
+    return () => node.removeEventListener("keydown", onEscape);
+  }, []);
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && !done && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       doIt();
     }
@@ -131,6 +156,7 @@ export function FinishBy({
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Enter and Escape for the whole popover
     <div
+      ref={box}
       className="split finish-by"
       role="dialog"
       aria-label={`Finish ${title} by`}
@@ -139,6 +165,7 @@ export function FinishBy({
       {done ? (
         <p className="finish-by-done" role="status">
           Finish by {dayWord(date, today)}: {title}.{" "}
+          {done.packedAt === null && "The week is packed again on the next change. "}
           <Button className="btn-ghost" disabled={state !== "ready"} onClick={undo}>
             Undo
           </Button>

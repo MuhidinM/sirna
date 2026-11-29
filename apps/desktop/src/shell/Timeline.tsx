@@ -709,8 +709,11 @@ function BlockEditor({
   const [error, setError] = useState<string | null>(null);
   // Finish by… on a set-time item (a calendar event): its task, or a new
   // "Prepare: …" task due that day (T-096).
+  // The task Finish by… made for it is linked to the block in the same
+  // change; `linked` holds it while this editor's `block` is the old row.
   const [finishing, setFinishing] = useState(false);
-  const [prepareId] = useState(() => ulid());
+  const [prepareId, setPrepareId] = useState(() => ulid());
+  const [linked, setLinked] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -864,7 +867,14 @@ function BlockEditor({
           </Button>
         )}
         {block?.kind === "fixed" && !finishing && (
-          <Button onClick={() => setFinishing(true)}>Finish by…</Button>
+          <Button
+            onClick={() => {
+              setPrepareId(ulid());
+              setFinishing(true);
+            }}
+          >
+            Finish by…
+          </Button>
         )}
         {block && (
           <Button
@@ -877,12 +887,20 @@ function BlockEditor({
       </div>
       {block && finishing && (
         <FinishBy
-          taskId={block.task_id ?? prepareId}
-          {...(block.task_id
+          taskId={block.task_id ?? linked ?? prepareId}
+          {...(block.task_id || linked
             ? {}
-            : { make: { title: `Prepare: ${block.title}`, dueDate: date, areaId: block.area_id } })}
+            : {
+                make: {
+                  title: `Prepare: ${block.title}`,
+                  dueDate: date,
+                  areaId: block.area_id,
+                  blockId: block.id,
+                },
+              })}
           defaultDate={date}
           onClose={() => setFinishing(false)}
+          onMade={setLinked}
         />
       )}
     </form>

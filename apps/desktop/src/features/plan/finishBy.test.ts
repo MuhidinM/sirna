@@ -4,7 +4,7 @@ import { type Row, type SqlValue } from "../../kernel/db";
 import { openTestDb } from "../../test/sqlite";
 import { type Conn, nodeConn, type SqlScalar } from "../../dev/conn";
 import { ledgerReplace } from "../../dev/commands";
-import { applyOps, type Op } from "../../dev/tx";
+import { applyOps, type Op, undoContext } from "../../dev/tx";
 import { shiftDate } from "./carry";
 import { type Query } from "./dayplan";
 import {
@@ -20,7 +20,7 @@ import {
   weekdayLabel,
 } from "./finishBy";
 import { type LedgerSlot, type PackInput, type PackTask } from "./ledger";
-import { followLedger, runLedger, type WriteLedger } from "./ledgerRun";
+import { followLedger, resetLedgerFollow, runLedger, type WriteLedger } from "./ledgerRun";
 
 // Monday 30 Nov 2026; the week runs to Sunday 6 Dec.
 const TODAY = "2026-11-30";
@@ -196,6 +196,7 @@ describe("applyFinishBy and undoFinishBy", () => {
     vi.useFakeTimers();
     vi.setSystemTime(MONDAY);
     conn = nodeConn(openTestDb());
+    resetLedgerFollow();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -223,7 +224,7 @@ describe("applyFinishBy and undoFinishBy", () => {
     expect(await followLedger(query, write, Date.now())).toBeNull();
 
     vi.setSystemTime(MONDAY + 120_000);
-    await undoFinishBy(deps, undo);
+    await undoFinishBy(deps, undo, Date.now());
     expect(finishByOf("pay")).toBeNull();
     expect(ledger()).toEqual(before);
     expect(await followLedger(query, write, Date.now())).toBeNull();
@@ -234,16 +235,14 @@ describe("applyFinishBy and undoFinishBy", () => {
     await runLedger(query, write, Date.now());
     vi.setSystemTime(MONDAY + 60_000);
     const undo = await applyFinishBy(deps, { id: "prep", finishBy: null }, TUE, Date.now(), {
-      title: "Prepare: Board meeting",
-      status: "todo",
-      due_date: TUE,
+      values: { title: "Prepare: Board meeting", status: "todo", due_date: TUE },
     });
     expect(conn.all("SELECT title, finish_by, due_date FROM task_items WHERE id = 'prep'")).toEqual(
       [{ title: "Prepare: Board meeting", finish_by: TUE, due_date: TUE }],
     );
     expect(ledger().some((row) => row.task_id === "prep")).toBe(true);
     vi.setSystemTime(MONDAY + 120_000);
-    await undoFinishBy(deps, undo);
+    await undoFinishBy(deps, undo, Date.now());
     expect(
       conn.all("SELECT deleted_at FROM task_items WHERE id = 'prep'")[0]?.deleted_at,
     ).not.toBeNull();
@@ -266,5 +265,120 @@ describe("applyFinishBy and undoFinishBy", () => {
     ]);
     expect(await followLedger(query, write, Date.now())).not.toBeNull();
     expect(await followLedger(query, write, Date.now())).toBeNull();
+  });
+  it("followLedger packs again when Ctrl+Z takes away a task made with a finish-by", async () => {
+    addTask("a", { estimate_min: 60 });
+    await runLedger(query, write, Date.now());
+    vi.setSystemTime(MONDAY + 60_000);
+    change("parser:capture@1", "capture:7", [
+      {
+        op: "insert",
+        table: "task_items",
+        id: "deck",
+        values: { title: "Send the deck", status: "todo", finish_by: WED, estimate_min: 60 },
+      },
+    ]);
+    expect(await followLedger(query, write, Date.now())).not.toBeNull();
+    expect(ledger().some((row) => row.task_id === "deck")).toBe(true);
+    vi.setSystemTime(MONDAY + 120_000);
+    undoContext(conn, "user", "capture:7", Date.now());
+    expect(await followLedger(query, write, Date.now())).not.toBeNull();
+    expect(ledger().some((row) => row.task_id === "deck")).toBe(false);
+  });
+
+  it("followLedger doesn't pack an empty ledger again on every task change", async () => {
+    change("user", "test", [
+      {
+        op: "insert",
+        table: "task_items",
+        id: "old",
+        values: { title: "Old", status: "done", finish_by: TUE },
+      },
+    ]);
+    await runLedger(query, write, Date.now());
+    expect(ledger()).toEqual([]);
+    vi.setSystemTime(MONDAY + 60_000);
+    // The first look reads the log once; nothing it reads counts again.
+    await followLedger(query, write, Date.now());
+    vi.setSystemTime(MONDAY + 120_000);
+    change("user", "test", [
+      { op: "update", table: "task_items", id: "old", values: { title: "Older" } },
+    ]);
+    expect(await followLedger(query, write, Date.now())).toBeNull();
+  });
+
+  it("undo packs the week again when another finish-by ran since, keeping that one", async () => {
+    for (const title of small) addTask(title, { estimate_min: 60 });
+    addTask("a", { estimate_min: 120 });
+    addTask("b", { estimate_min: 120 });
+    await runLedger(query, write, Date.now());
+    vi.setSystemTime(MONDAY + 60_000);
+    const undoA = await applyFinishBy(deps, { id: "a", finishBy: null }, TUE, Date.now());
+    vi.setSystemTime(MONDAY + 120_000);
+    await applyFinishBy(deps, { id: "b", finishBy: null }, TUE, Date.now());
+    const withB = ledger().filter((row) => row.task_id === "b");
+    vi.setSystemTime(MONDAY + 180_000);
+    await undoFinishBy(deps, undoA, Date.now());
+    expect(finishByOf("a")).toBeNull();
+    expect(finishByOf("b")).toBe(TUE);
+    expect(ledger().filter((row) => row.task_id === "b")).toEqual(withB);
+  });
+
+  it("keeps the change and returns the undo when packing the week fails after it", async () => {
+    addTask("a", { estimate_min: 60 });
+    await runLedger(query, write, Date.now());
+    const before = ledger();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failing: FinishByDeps = { ...deps, write: () => Promise.reject(new Error("disk")) };
+    vi.setSystemTime(MONDAY + 60_000);
+    const undo = await applyFinishBy(failing, { id: "a", finishBy: null }, TUE, Date.now());
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    expect(finishByOf("a")).toBe(TUE);
+    expect(undo.packedAt).toBeNull();
+    expect(ledger()).toEqual(before);
+    vi.setSystemTime(MONDAY + 120_000);
+    await undoFinishBy(deps, undo, Date.now());
+    expect(finishByOf("a")).toBeNull();
+  });
+
+  it("links the new task to its block, so a second Finish by finds it, and undo unlinks it", async () => {
+    addTask("a", { estimate_min: 60 });
+    change("user", "test", [
+      {
+        op: "insert",
+        table: "day_blocks",
+        id: "meet",
+        values: {
+          logical_date: TUE,
+          start_at: MONDAY + 86_400_000,
+          end_at: MONDAY + 90_000_000,
+          kind: "fixed",
+          title: "Board meeting",
+        },
+      },
+    ]);
+    await runLedger(query, write, Date.now());
+    vi.setSystemTime(MONDAY + 60_000);
+    const undo = await applyFinishBy(deps, { id: "prep", finishBy: null }, TUE, Date.now(), {
+      values: { title: "Prepare: Board meeting", status: "todo", due_date: TUE },
+      blockId: "meet",
+    });
+    const blockTask = () =>
+      conn.all("SELECT task_id FROM day_blocks WHERE id = 'meet'")[0]?.task_id;
+    expect(blockTask()).toBe("prep");
+    vi.setSystemTime(MONDAY + 120_000);
+    await undoFinishBy(deps, undo, Date.now());
+    expect(blockTask()).toBeNull();
+  });
+});
+
+describe("finishByPreview with a task about to be made", () => {
+  it("doesn't count it twice once the week already holds it", () => {
+    const prep = newPackTask({ id: "prep", title: "Prepare: X", nowMs: MONDAY, estimateMin: 60 });
+    const once = finishByPreview(input([task("a")]), "prep", TUE, prep);
+    const twice = finishByPreview(input([task("a"), { ...prep }]), "prep", TUE, prep);
+    expect(twice?.taskPlan).toEqual(once?.taskPlan);
+    expect(twice?.taskPlan.reduce((sum, day) => sum + day.minutes, 0)).toBe(60);
   });
 });

@@ -241,15 +241,32 @@ export function serialLedger<T>(job: () => Promise<T>): Promise<T> {
 
 /**
  * A finish-by set, changed or put back since the ledger last ran (T-096):
- * from Finish by…, the capture box, its Ctrl+Z or an undo. Read from the
- * activity log, so a change made while this window was closed counts too.
+ * from Finish by…, the capture box, its Ctrl+Z or an undo. A task with a
+ * finish-by deleted or brought back counts too (Ctrl+Z on a capture that
+ * made one). Read from the activity log, so a change made while this window
+ * was closed counts too. Only rows after `?` (the last row this window
+ * looked at) are read: a range on the rowid, not a scan of the log.
  */
 export const FINISH_BY_CHANGED_SQL = `
-  SELECT 1 AS changed FROM core_activity
-  WHERE entity_type = 'task_items'
-    AND at > COALESCE((SELECT MAX(computed_at) FROM ledger_slots), 0)
-    AND json_extract(before_json, '$.finish_by') IS NOT json_extract(after_json, '$.finish_by')
-  LIMIT 1`;
+  SELECT (SELECT MAX(id) FROM core_activity) AS last,
+    EXISTS (
+      SELECT 1 FROM core_activity
+      WHERE id > ? AND entity_type = 'task_items'
+        AND at > COALESCE((SELECT MAX(computed_at) FROM ledger_slots), 0)
+        AND (json_extract(before_json, '$.finish_by') IS NOT json_extract(after_json, '$.finish_by')
+          OR (COALESCE(json_extract(before_json, '$.finish_by'),
+                       json_extract(after_json, '$.finish_by')) IS NOT NULL
+            AND json_extract(before_json, '$.deleted_at')
+              IS NOT json_extract(after_json, '$.deleted_at')))
+    ) AS changed`;
+
+/** The last activity row this window's follower read: later reads start after it. */
+let followedTo = 0;
+
+/** Forgets the follower's place, for a fresh database (tests). */
+export function resetLedgerFollow(): void {
+  followedTo = 0;
+}
 
 /** Packs the week again when a finish-by changed since the last run. Null when nothing ran. */
 export function followLedger(
@@ -258,8 +275,13 @@ export function followLedger(
   nowMs: number,
 ): Promise<PackResult | null> {
   return serialLedger(async () => {
-    const [changed] = await query<{ changed: number }>(FINISH_BY_CHANGED_SQL);
-    return changed ? runLedger(query, write, nowMs) : null;
+    const [row] = await query<{ last: number | null; changed: number }>(FINISH_BY_CHANGED_SQL, [
+      followedTo,
+    ]);
+    const ran = row?.changed ? await runLedger(query, write, nowMs) : null;
+    // Only once it worked: a failed run is tried again on the next change.
+    if (row?.last != null) followedTo = Math.max(followedTo, row.last);
+    return ran;
   });
 }
 

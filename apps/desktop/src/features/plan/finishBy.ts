@@ -20,7 +20,7 @@ import {
   type PackTask,
   packWeek,
 } from "./ledger";
-import { LEDGER_SQL, runLedger, serialLedger, type WriteLedger } from "./ledgerRun";
+import { LEDGER_RAN_SQL, LEDGER_SQL, runLedger, serialLedger, type WriteLedger } from "./ledgerRun";
 import { formatMinutes } from "./now";
 
 export interface FinishByDay {
@@ -60,14 +60,17 @@ export interface FinishByPreview {
   shortMin: number;
 }
 
-/** The pack input with `taskId`'s finish-by set, or `newTask` added with it. */
+/**
+ * The pack input with `taskId`'s finish-by set, or `newTask` added with it.
+ * A `newTask` the input already holds (made since) is not added twice.
+ */
 export function withFinishBy(
   input: PackInput,
   taskId: string,
   finishBy: string,
   newTask?: PackTask,
 ): PackInput {
-  const tasks = newTask
+  const tasks = isNew(input, newTask)
     ? [...input.tasks, { ...newTask, finishBy }]
     : input.tasks.map((task) => (task.id === taskId ? { ...task, finishBy } : task));
   return { ...input, tasks };
@@ -98,6 +101,10 @@ export function newPackTask(task: {
   };
 }
 
+function isNew(input: PackInput, newTask?: PackTask): newTask is PackTask {
+  return !!newTask && !input.tasks.some((task) => task.id === newTask.id);
+}
+
 function firstDays(result: PackResult): Map<string, string> {
   const first = new Map<string, string>();
   for (const slot of result.slots) {
@@ -118,7 +125,7 @@ export function finishByPreview(
   finishBy: string,
   newTask?: PackTask,
 ): FinishByPreview | null {
-  const target = newTask ?? input.tasks.find((task) => task.id === taskId);
+  const target = input.tasks.find((task) => task.id === taskId) ?? newTask;
   if (!target) return null;
   const before = packWeek(input);
   const after = packWeek(withFinishBy(input, taskId, finishBy, newTask));
@@ -247,22 +254,42 @@ export interface FinishByUndo {
   ops: Op[];
   slots: LedgerSlot[];
   context: string;
+  /**
+   * When this change's own run stored the ledger (computed_at), or null when
+   * it didn't run. Undo writes `slots` back only while the ledger is still
+   * that run's; after any other run it packs the week again instead.
+   */
+  packedAt: number | null;
+}
+
+/** A task to make with its finish-by: its other values, and the block it prepares for. */
+export interface FinishByMake {
+  values: Record<string, SqlValue>;
+  /** A set-time block with no task: it gets the new task, so it is made once. */
+  blockId?: string;
 }
 
 type LedgerRow = { task_id: string; logical_date: string; minutes: number; ink: number };
 
+async function ledgerRanAt(query: Query): Promise<number | null> {
+  const [row] = await query<{ at: number | null }>(LEDGER_RAN_SQL);
+  return row?.at ?? null;
+}
+
 /**
- * Sets the finish-by (or makes the task with it: `insert` is its other
- * values) in one transaction, then packs the week again and stores it. The
- * task stays planned by the packer (planned_by is left alone), so it is the
- * packer that places it.
+ * Sets the finish-by (or makes the task with it, linked to its block) in one
+ * transaction, then packs the week again and stores it. The task stays
+ * planned by the packer (planned_by is left alone), so it is the packer that
+ * places it. A failed run after the save still returns the undo: the change
+ * is kept, `packedAt` is null and followLedger packs the week on the next
+ * task change.
  */
 export function applyFinishBy(
   deps: FinishByDeps,
   task: { id: string; finishBy: string | null },
   date: string,
   nowMs: number,
-  insert?: Record<string, SqlValue>,
+  make?: FinishByMake,
 ): Promise<FinishByUndo> {
   return serialLedger(async () => {
     const rows = await deps.query<LedgerRow>(LEDGER_SQL);
@@ -272,26 +299,48 @@ export function applyFinishBy(
       minutes: row.minutes,
       ink: row.ink === 1,
     }));
-    const ops: Op[] = insert
-      ? [{ op: "insert", table: "task_items", id: task.id, values: { ...insert, finish_by: date } }]
+    const block = make?.blockId;
+    const ops: Op[] = make
+      ? [
+          {
+            op: "insert",
+            table: "task_items",
+            id: task.id,
+            values: { ...make.values, finish_by: date },
+          },
+        ]
       : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: date } }];
+    if (block)
+      ops.push({ op: "update", table: "day_blocks", id: block, values: { task_id: task.id } });
     const context = `finish-by:${task.id}:${nowMs}`;
     await deps.transact(ops, context);
-    await runLedger(deps.query, deps.write, nowMs);
-    const undo: Op[] = insert
+    const undo: Op[] = make
       ? [{ op: "delete", table: "task_items", id: task.id }]
       : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: task.finishBy } }];
-    return { ops: undo, slots, context };
+    if (block)
+      undo.unshift({ op: "update", table: "day_blocks", id: block, values: { task_id: null } });
+    let packedAt: number | null = null;
+    try {
+      await runLedger(deps.query, deps.write, nowMs);
+      packedAt = await ledgerRanAt(deps.query);
+    } catch (failure) {
+      console.error("could not pack the week after a finish-by", failure);
+    }
+    return { ops: undo, slots, context, packedAt };
   });
 }
 
 /**
- * Puts the finish-by back and the ledger as it was before, ink included: the
+ * Puts the finish-by back, and the ledger as it was before, ink included: the
  * ledger has no undo of its own (ledger_replace), so the old rows are kept.
+ * When another run stored the ledger since (another finish-by, a day's first
+ * open), those rows are stale, so the week is packed again instead.
  */
-export function undoFinishBy(deps: FinishByDeps, undo: FinishByUndo): Promise<void> {
+export function undoFinishBy(deps: FinishByDeps, undo: FinishByUndo, nowMs: number): Promise<void> {
   return serialLedger(async () => {
+    const ranAt = await ledgerRanAt(deps.query);
     await deps.transact(undo.ops, `${undo.context}:undo`);
-    await deps.write(undo.slots);
+    if (undo.packedAt !== null && ranAt === undo.packedAt) await deps.write(undo.slots);
+    else await runLedger(deps.query, deps.write, nowMs);
   });
 }
