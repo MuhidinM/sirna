@@ -43,6 +43,8 @@ import { Estimate } from "./Estimate";
 import { FinishBy } from "./FinishBy";
 import { type FocusStatus, FocusPanel, newestOnly, startFocus } from "./Focus";
 import { ForwardBars } from "./Forward";
+import { StuckAsk, useStuck } from "./Stuck";
+import { SplitTask } from "./Today";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
@@ -181,8 +183,20 @@ function RunTaskLine({ task }: { task: RunTask }) {
   );
 }
 
-/** One Up next task: its time guess, Finish by… and Can't now. */
-function UpNextLine({ task }: { task: UpNextRow }) {
+/** One Up next task: its time guess, Finish by…, Can't now and Stuck? (T-103). */
+function UpNextLine({
+  task,
+  today,
+  stuck = false,
+  asked = {},
+}: {
+  task: UpNextRow;
+  today: string;
+  /** Its time left didn't drop over its last 2 runs (T-103): ask once. */
+  stuck?: boolean;
+  asked?: Record<string, string>;
+}) {
+  const [splitting, setSplitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [cantNow, setCantNow] = useState(false);
   const done = () =>
@@ -213,6 +227,10 @@ function UpNextLine({ task }: { task: UpNextRow }) {
           </Button>
         )}
       </span>
+      {stuck && !splitting && (
+        <StuckAsk task={task} today={today} asked={asked} onSplit={() => setSplitting(true)} />
+      )}
+      {splitting && <SplitTask task={task} onClose={() => setSplitting(false)} />}
       {finishing && (
         <FinishBy
           taskId={task.id}
@@ -251,6 +269,11 @@ export function UpNext({
     ink.loading || later.loading
       ? null
       : aheadRows(ink.rows[0]?.n ?? 0, later.rows, new Set(rows.rows.map((row) => row.id)));
+  // Up next rows are all to-do (up_next.sql): Stuck? asks about them as on Top 3.
+  const { stuck, asked } = useStuck(
+    [...rows.rows, ...(ahead?.tasks ?? [])].map((task) => ({ ...task, status: "todo" })),
+    today,
+  );
   return (
     <section aria-labelledby="up-next">
       <h2 id="up-next">Up next</h2>
@@ -264,7 +287,13 @@ export function UpNext({
       ) : (
         <ul className="task-rows">
           {rows.rows.map((task) => (
-            <UpNextLine key={task.id} task={task} />
+            <UpNextLine
+              key={task.id}
+              task={task}
+              today={today}
+              stuck={stuck.has(task.id)}
+              asked={asked}
+            />
           ))}
         </ul>
       )}
@@ -275,7 +304,13 @@ export function UpNext({
           </p>
           <ul className="task-rows">
             {ahead.tasks.map((task) => (
-              <UpNextLine key={task.id} task={task} />
+              <UpNextLine
+                key={task.id}
+                task={task}
+                today={today}
+                stuck={stuck.has(task.id)}
+                asked={asked}
+              />
             ))}
           </ul>
         </>
