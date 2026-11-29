@@ -83,12 +83,14 @@ export function interruptReserve(days: readonly { date: string; minutes: number 
 /**
  * The days the PC saw (day_log) between ?1 and ?2 (logical dates), with the
  * focus minutes put into tasks that day (v_focus_share, dated as job hours
- * are: the session's UTC date is its logical date).
+ * are: the session's UTC date is its logical date). Focus on an area with
+ * no task is not task time, so it is left out.
  */
 export const PACE_DAYS_SQL = `
   SELECT d.logical_date AS date,
          COALESCE((SELECT SUM(s.minutes) FROM v_focus_share AS s
-                   WHERE date(s.started_at / 1000, 'unixepoch') = d.logical_date), 0)
+                   WHERE s.task_id IS NOT NULL
+                     AND date(s.started_at / 1000, 'unixepoch') = d.logical_date), 0)
            AS throughput_min
   FROM day_log AS d
   WHERE d.logical_date >= ?1 AND d.logical_date <= ?2

@@ -192,6 +192,14 @@ describe("the estimate chain with calibration", () => {
       { area_id: "joba", source: "typed", multiplier: 1.05, area_name: "Job A" },
     ]);
     expect(correctedShown({ minutes: 30, source: "typed" }, "joba", small)).toBeNull();
+    // A ratio near 1 that still moves the minutes says how much, not "1.0×".
+    const near = readCalib([
+      { area_id: "joba", source: "typed", multiplier: 1.04, area_name: "Job A" },
+    ]);
+    expect(correctedShown({ minutes: 120, source: "typed" }, "joba", near)).toEqual({
+      minutes: 125,
+      note: "your Job A tasks run 1.04× your guesses",
+    });
   });
 });
 
@@ -208,6 +216,19 @@ describe("the weekly insight", () => {
     // Then: (180 + 156) / (180 + 120) = 1.12; now: (180 + 360 + 156) / (360 + 120) = 1.45
     expect(calibInsights([...old, ...recent], NOW, names)).toEqual([
       { areaId: "joba", text: "Your 30 min tasks in Job A really take about 45 min" },
+    ]);
+  });
+
+  it("doesn't call a default a guess you made", () => {
+    const untimed = { estimateMin: null, source: "default" as const };
+    const old = Array.from({ length: 6 }, (_, n) =>
+      done({ ...untimed, actualMin: 30, completedAt: NOW - (40 + n) * DAY }),
+    );
+    const recent = Array.from({ length: 6 }, (_, n) =>
+      done({ ...untimed, actualMin: 60, completedAt: NOW - (1 + n) * DAY }),
+    );
+    expect(calibInsights([...old, ...recent], NOW, names)).toEqual([
+      { areaId: "joba", text: "Tasks in Job A with no time given take about 45 min" },
     ]);
   });
 

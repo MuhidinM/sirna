@@ -34,7 +34,7 @@ import {
   RESERVE_DAYS,
   RESERVE_SQL,
 } from "./pace";
-import { type EstimateSource } from "../tasks/estimate";
+import { shownEstimate } from "../tasks/estimate";
 
 /**
  * Open to-do tasks with the effort since their time left was last told:
@@ -142,14 +142,6 @@ type LedgerRow = {
   computed_at: number;
 };
 
-/** A row's estimate source as the task means it (as shownEstimate reads it). */
-function sourceOf(row: Pick<LedgerTaskRow, "estimate_min" | "estimate_source">): EstimateSource {
-  if (!row.estimate_min || row.estimate_min <= 0) return "default";
-  return row.estimate_source === "history" || row.estimate_source === "ai"
-    ? row.estimate_source
-    : "typed";
-}
-
 /**
  * A task row as the packer sees it. Time left: what you last told
  * (left_min) or the estimate (30 min without one) corrected by what Sirna
@@ -163,7 +155,12 @@ export function packTask(
 ): PackTask {
   const base =
     row.left_min ??
-    correctedMinutes(row.estimate_min ?? DEFAULT_ESTIMATE_MIN, sourceOf(row), row.area_id, calib);
+    correctedMinutes(
+      row.estimate_min ?? DEFAULT_ESTIMATE_MIN,
+      shownEstimate(row).source,
+      row.area_id,
+      calib,
+    );
   const left =
     timeLeft({ remainingMin: Math.round(base - row.spent_min), estimateMin: base }) ?? base;
   return {

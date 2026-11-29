@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { logicalDate } from "../../kernel/dates";
 import { formatEstimate } from "./now";
 import { type Query } from "./dayplan";
-import { DEFAULT_GUESS_MIN, type EstimateSource, median } from "../tasks/estimate";
+import { DEFAULT_GUESS_MIN, type EstimateSource, median, shownEstimate } from "../tasks/estimate";
 
 /** The days of done tasks the calibration learns from. */
 export const CALIB_DAYS = 60;
@@ -78,16 +78,16 @@ export function percentile(values: readonly number[], p: number): number {
   return a + (b - a) * (at - low);
 }
 
-/** The guess and its source as the task row means them (as shownEstimate reads them). */
+/** The guess and its source as the task row shows them (shownEstimate). */
 export function guessOf(task: Pick<DoneTask, "estimateMin" | "source">): {
   minutes: number;
   source: EstimateSource;
 } {
-  if (!task.estimateMin || task.estimateMin <= 0)
-    return { minutes: DEFAULT_GUESS_MIN, source: "default" };
-  const known: EstimateSource[] = ["typed", "history", "ai"];
-  const source = known.find((each) => each === task.source) ?? "typed";
-  return { minutes: task.estimateMin, source };
+  const { minutes, source } = shownEstimate({
+    estimate_min: task.estimateMin,
+    estimate_source: task.source,
+  });
+  return { minutes, source };
 }
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -254,9 +254,12 @@ export function correctedShown(
   const minutes = round5(shown.minutes * entry.multiplier);
   if (minutes === round5(shown.minutes)) return null;
   const area = entry.areaName ? `${entry.areaName} tasks` : "tasks";
+  // "1.0×" would say nothing changed while the minutes did: show 1.04×.
+  const short = entry.multiplier.toFixed(1);
+  const ratio = short === "1.0" ? String(entry.multiplier) : short;
   return {
     minutes,
-    note: `your ${area} run ${entry.multiplier.toFixed(1)}× ${GUESSED_BY[shown.source]}`,
+    note: `your ${area} run ${ratio}× ${GUESSED_BY[shown.source]}`,
   };
 }
 
@@ -296,7 +299,12 @@ export function calibInsights(
     const guess = commonGuess(tasks, current.area_id, current.source, nowMs);
     const really = round5(guess * current.multiplier);
     if (really === guess) continue;
-    const text = `Your ${formatEstimate(guess).replace(/^~/, "")} tasks in ${name} really take about ${formatEstimate(really).replace(/^~/, "")}`;
+    const take = formatEstimate(really).replace(/^~/, "");
+    // A default is not a guess you made: don't say it was.
+    const text =
+      current.source === "default"
+        ? `Tasks in ${name} with no time given take about ${take}`
+        : `Your ${formatEstimate(guess).replace(/^~/, "")} tasks in ${name} really take about ${take}`;
     const kept = best.get(current.area_id);
     if (!kept || move > kept.move) best.set(current.area_id, { move, text });
   }

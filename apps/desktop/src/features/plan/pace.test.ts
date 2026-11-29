@@ -7,7 +7,7 @@ import { openTestDb } from "../../test/sqlite";
 import { shiftDate } from "./carry";
 import { type Query } from "./dayplan";
 import { loadPackInput } from "./ledgerRun";
-import { interruptReserve, paceCapacity, type PastDay } from "./pace";
+import { interruptReserve, PACE_DAYS_SQL, paceCapacity, type PastDay } from "./pace";
 
 // Sunday 29 Nov 2026, 10:00 in Addis.
 const NOW = Date.parse("2026-11-29T10:00:00+03:00");
@@ -166,5 +166,27 @@ describe("the packer's days", () => {
     // 8 of 16 free hours: half of 160.
     expect(input.days[1]?.capacityMin).toBe(80);
     expect(input.days[2]?.capacityMin).toBe(160);
+  });
+});
+
+describe("PACE_DAYS_SQL", () => {
+  it("counts focus on tasks, not focus with no task", () => {
+    const db = openTestDb();
+    const start = Date.parse("2026-11-28T09:00:00+03:00");
+    db.prepare("INSERT INTO day_log (logical_date, first_unlock_at) VALUES ('2026-11-28', ?)").run(
+      start,
+    );
+    db.prepare(
+      "INSERT INTO task_items (id, title, status, created_at, updated_at) VALUES ('t1', 'Fix', 'todo', 0, 0)",
+    ).run();
+    const session = db.prepare(
+      `INSERT INTO focus_sessions (id, kind, task_id, area_id, started_at, planned_min, ended_at, outcome)
+       VALUES (?, 'focus', ?, NULL, ?, ?, ?, 'completed')`,
+    );
+    session.run("task", "t1", start, 120, start + 120 * 60_000);
+    session.run("area", null, start + 3 * 3_600_000, 90, start + 3 * 3_600_000 + 90 * 60_000);
+    expect(db.prepare(PACE_DAYS_SQL).all("2026-11-28", "2026-11-28")).toEqual([
+      { date: "2026-11-28", throughput_min: 120 },
+    ]);
   });
 });
