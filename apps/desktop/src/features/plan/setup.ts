@@ -2,7 +2,7 @@
 import { type Op } from "../../kernel/db";
 import { type ClockStyle } from "../../capture/when";
 import { areaId } from "./editor";
-import { defaultRoutine, type JobAnswer, type SetupAnswers } from "./routine";
+import { DEFAULT_ANSWERS, defaultRoutine, type JobAnswer, type SetupAnswers } from "./routine";
 
 export const SETUP_DONE_KEY = "setup.done";
 
@@ -120,4 +120,159 @@ export function setupOps(
 
   setting(SETUP_DONE_KEY, true);
   return ops;
+}
+
+// --- Setup on one screen (T-098, ADR 0013) ---------------------------------------
+
+/** "A good day is … hours of focus" (`day.good_hours`). */
+export const GOOD_HOURS = [3, 4, 5, 6] as const;
+
+/** A job on the one screen: a name and its daily report switch; no hours. */
+export interface OpenJob {
+  areaId: string;
+  name: string;
+  reportDaily: boolean;
+}
+
+export interface OpenSetupChoices {
+  wake: string; // "06:00"
+  review: string; // "21:00"
+  goodHours: number;
+  jobs: OpenJob[];
+  city: "addis" | "adama";
+  pushMode: "strict" | "gentle" | "off";
+  /** What setup saved before (gym, email checks, rest day, lunch): kept as it was. */
+  previous?: Partial<SetupAnswers> | undefined;
+  /** Areas on now (Quran, Gym, Life admin…); jobs are switched on by the screen. */
+  activeAreas: string[];
+}
+
+/** What stops the jobs from saving, in words; null when they are fine. */
+export function openJobProblem(jobs: { name: string }[]): string | null {
+  const seen = new Set<string>();
+  for (const job of jobs) {
+    const name = job.name.trim();
+    if (!name) return "Every job needs a name.";
+    if (seen.has(name.toLowerCase()))
+      return `Two jobs are called "${name}". Give each its own name.`;
+    seen.add(name.toLowerCase());
+  }
+  return null;
+}
+
+/**
+ * The one screen's writes. Jobs are names only: no hours, so the routine has
+ * no job blocks and no focus slots, only the set times (Quran, gym, lunch,
+ * email checks, the night review, the rest day). `savedJobIds` are the job
+ * areas saved now: one left off the list switches off (its history, pay and
+ * tasks stay); `takenIds` holds every area id ever used.
+ */
+export function openSetupOps(
+  choices: OpenSetupChoices,
+  existingBlockIds: string[],
+  savedJobIds: string[],
+  takenIds: Iterable<string>,
+  newId: () => string,
+): Op[] {
+  const ops: Op[] = [];
+  const setting = (key: string, value: unknown) =>
+    ops.push({
+      op: "upsert",
+      table: "core_settings",
+      id: key,
+      values: { value_json: json(value) },
+    });
+  const previous = choices.previous ?? {};
+  const listed = new Set(choices.jobs.map((job) => job.areaId));
+  const jobs: JobAnswer[] = choices.jobs.map((job) => ({
+    areaId: job.areaId,
+    name: job.name.trim(),
+    // Days only say which days are workdays (email checks, lunch); no hours.
+    days: previous.jobs?.find((saved) => saved.areaId === job.areaId)?.days ?? [1, 2, 3, 4, 5],
+    parts: [],
+  }));
+  const active = [
+    ...choices.activeAreas.filter((id) => !savedJobIds.includes(id)),
+    ...jobs.map((job) => job.areaId),
+  ];
+  const answers: SetupAnswers = {
+    wake: choices.wake,
+    hardStop: previous.hardStop ?? DEFAULT_ANSWERS.hardStop,
+    review: choices.review,
+    jobs,
+    activeAreas: active,
+    restDay: previous.restDay ?? DEFAULT_ANSWERS.restDay,
+    gymDays: previous.gymDays ?? DEFAULT_ANSWERS.gymDays,
+    gymTime: previous.gymTime ?? DEFAULT_ANSWERS.gymTime,
+    emailChecks: previous.emailChecks ?? DEFAULT_ANSWERS.emailChecks,
+    lunch: previous.lunch ?? "",
+  };
+
+  setting("day.wake", answers.wake);
+  setting("day.hard_stop", answers.hardStop);
+  setting("day.review", answers.review);
+  setting("day.good_hours", choices.goodHours);
+  setting("prayer.city", choices.city);
+  setting("push.mode", choices.pushMode);
+  setting("setup.answers", {
+    jobs: answers.jobs,
+    restDay: answers.restDay,
+    gymDays: answers.gymDays,
+    gymTime: answers.gymTime,
+    emailChecks: answers.emailChecks,
+    lunch: answers.lunch,
+  });
+
+  const taken = new Set(takenIds);
+  for (const job of choices.jobs) {
+    const values = { name: job.name.trim(), report_daily: job.reportDaily ? 1 : 0, active: 1 };
+    if (taken.has(job.areaId)) {
+      ops.push({ op: "upsert", table: "area_items", id: job.areaId, values });
+      continue;
+    }
+    ops.push({
+      op: "insert",
+      table: "area_items",
+      id: job.areaId,
+      values: {
+        ...values,
+        kind: "work",
+        color: "work",
+        weekly_target_min: 0,
+        capped: 0,
+        protected: 0,
+        priority_rank: 2,
+      },
+    });
+  }
+  for (const id of savedJobIds)
+    if (!listed.has(id)) ops.push({ op: "update", table: "area_items", id, values: { active: 0 } });
+
+  // Running setup again replaces the routine: set times only.
+  for (const id of existingBlockIds) ops.push({ op: "delete", table: "routine_blocks", id });
+  for (const block of defaultRoutine(answers)) {
+    if (block.kind === "area") continue;
+    ops.push({
+      op: "insert",
+      table: "routine_blocks",
+      id: newId(),
+      values: {
+        weekday: block.weekday,
+        start_min: block.startMin,
+        duration_min: block.durationMin,
+        kind: block.kind,
+        area_id: block.areaId,
+        title: block.title,
+      },
+    });
+  }
+
+  setting(SETUP_DONE_KEY, true);
+  return ops;
+}
+
+/** A new job on the one screen: the first free "Job A", "Job B", … name, daily report on. */
+export function newOpenJob(takenIds: Iterable<string>, takenNames: Iterable<string>): OpenJob {
+  const { areaId, name } = newJob(takenIds, takenNames);
+  return { areaId, name, reportDaily: true };
 }
