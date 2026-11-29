@@ -50,12 +50,20 @@ function context(): CommandContext {
       ],
     },
     tasks: [
-      { id: "t1", title: "Call bank", area_id: null, planned_date: null, estimate_min: null },
+      {
+        id: "t1",
+        title: "Call bank",
+        area_id: null,
+        planned_date: null,
+        planned_by: "auto",
+        estimate_min: null,
+      },
       {
         id: "t2",
         title: "Read chapter 6",
         area_id: "coding",
         planned_date: TODAY,
+        planned_by: "auto",
         estimate_min: 45,
       },
     ],
@@ -173,7 +181,12 @@ describe("planCommand", () => {
     );
     expect(result?.said).toBe("Put “Read chapter 6” at 09:00 tomorrow.");
     expect(result?.ops).toEqual([
-      { op: "update", table: "task_items", id: "t2", values: { planned_date: TOMORROW } },
+      {
+        op: "update",
+        table: "task_items",
+        id: "t2",
+        values: { planned_date: TOMORROW, planned_by: "user" },
+      },
       {
         op: "insert",
         table: "day_blocks",
@@ -193,14 +206,24 @@ describe("planCommand", () => {
     ]);
     expect(result?.undo).toEqual([
       { op: "delete", table: "day_blocks", id: "n1" },
-      { op: "update", table: "task_items", id: "t2", values: { planned_date: TODAY } },
+      {
+        op: "update",
+        table: "task_items",
+        id: "t2",
+        values: { planned_date: TODAY, planned_by: "auto" },
+      },
     ]);
   });
 
   it("skipping a task moves it a day on", () => {
     const result = planCommand({ kind: "skip", target: "call bank", day: "tomorrow" }, context());
     expect(result?.ops).toEqual([
-      { op: "update", table: "task_items", id: "t1", values: { planned_date: "2026-11-25" } },
+      {
+        op: "update",
+        table: "task_items",
+        id: "t1",
+        values: { planned_date: "2026-11-25", planned_by: "user" },
+      },
     ]);
     expect(result?.said).toBe("Moved “Call bank” to Wed 25 Nov.");
   });

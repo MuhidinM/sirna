@@ -169,6 +169,34 @@ describe("a task's day apart from its deadline (T-050)", () => {
     ]);
   });
 
+  it("marks only days you chose as yours when upgrading to the week packer (0031)", () => {
+    const db = openTestDb({ migrate: false });
+    const all = migrations();
+    const upTo = all.findIndex((m) => m.name.startsWith("0031"));
+    for (const migration of all.slice(0, upTo)) db.exec(migration.sql);
+    const add = db.prepare(
+      "INSERT INTO task_items (id, title, status, planned_date, carries, deadline_stale, created_at, updated_at) VALUES (?, ?, 'todo', ?, ?, ?, 0, 0)",
+    );
+    add.run("moved", "moved", "2026-11-14", 0, 0);
+    add.run("carried", "carried", "2026-11-14", 1, 0);
+    add.run("stale", "stale", "2026-11-14", 0, 1);
+    add.run("free", "free", null, 0, 0);
+    for (const migration of all.slice(upTo)) db.exec(migration.sql);
+    expect(db.prepare("SELECT id, planned_by FROM task_items ORDER BY id").all()).toEqual([
+      { id: "carried", planned_by: "auto" },
+      { id: "free", planned_by: "auto" },
+      { id: "moved", planned_by: "user" },
+      { id: "stale", planned_by: "auto" },
+    ]);
+  });
+
+  it("lets the week packer move a carried task again", () => {
+    const db = withTask("2026-11-12");
+    db.prepare("UPDATE task_items SET planned_by = 'user'").run();
+    apply(db, carryOps([{ id: "cv", carries: 0 }], "2026-11-13"));
+    expect(db.prepare("SELECT planned_by FROM task_items").get()).toEqual({ planned_by: "auto" });
+  });
+
   it("doesn't show or rank a date an old carry wrote as a deadline", () => {
     const db = withTask("2026-11-13");
     db.prepare("UPDATE task_items SET planned_date = '2026-11-14', deadline_stale = 1").run();

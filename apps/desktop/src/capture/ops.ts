@@ -390,7 +390,12 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
             repeat_json: parsed.repeat ? JSON.stringify(parsed.repeat) : null,
             // `tomorrow morning`: the day planner places it in that part of the day.
             ...(parsed.plannedWindow
-              ? { planned_window: parsed.plannedWindow, planned_date: parsed.dueDate ?? null }
+              ? {
+                  planned_window: parsed.plannedWindow,
+                  planned_date: parsed.dueDate ?? null,
+                  // You named the day: the week packer keeps it there.
+                  planned_by: parsed.dueDate ? "user" : "auto",
+                }
               : {}),
             origin: "capture",
           },

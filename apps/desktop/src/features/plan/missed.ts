@@ -78,7 +78,8 @@ export function tomorrowOps(block: MissedBlock, tomorrow: string): Op[] {
             op: "update" as const,
             table: "task_items" as const,
             id: block.task_id,
-            values: { planned_date: tomorrow },
+            // You moved it: the week packer keeps it on that day.
+            values: { planned_date: tomorrow, planned_by: "user" },
           },
         ]
       : []),

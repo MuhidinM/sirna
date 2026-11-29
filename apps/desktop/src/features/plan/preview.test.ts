@@ -94,7 +94,12 @@ describe("the week ahead (T-069)", () => {
 
   it("moves a task earlier or pushes its deadline a week", () => {
     expect(planTodayOps("t", MON)).toEqual([
-      { op: "update", table: "task_items", id: "t", values: { planned_date: MON } },
+      {
+        op: "update",
+        table: "task_items",
+        id: "t",
+        values: { planned_date: MON, planned_by: "user" },
+      },
     ]);
     expect(pushDeadlineOps({ id: "t", dueDate: "2026-11-18" })[0]).toMatchObject({
       values: { due_date: "2026-11-25", deadline_stale: 0 },

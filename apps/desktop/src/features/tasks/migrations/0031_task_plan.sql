@@ -3,10 +3,12 @@
 
 -- Who chose the task's day: 'user' (you dated it; the packer keeps it there)
 -- or 'auto' (the packer may place and move it). A task already planned for a
--- day was dated by you.
+-- day was dated by you, unless the system put it there: a night-review carry
+-- (carries > 0) or migration 0017's copy of an old carry (deadline_stale = 1).
 ALTER TABLE task_items ADD COLUMN planned_by TEXT NOT NULL DEFAULT 'auto'
   CHECK (planned_by IN ('user', 'auto'));
-UPDATE task_items SET planned_by = 'user' WHERE planned_date IS NOT NULL;
+UPDATE task_items SET planned_by = 'user'
+WHERE planned_date IS NOT NULL AND carries = 0 AND deadline_stale = 0;
 
 -- Where the time guess came from, best first (plan v3, "How big is a size?").
 ALTER TABLE task_items ADD COLUMN estimate_source TEXT

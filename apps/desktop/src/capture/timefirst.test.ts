@@ -131,6 +131,7 @@ describe("parts of the day (rule 2)", () => {
       values: {
         planned_window: "morning",
         planned_date: "2026-11-16",
+        planned_by: "user",
         due_date: "2026-11-16",
         due_at: null,
       },
@@ -142,9 +143,12 @@ describe("parts of the day (rule 2)", () => {
     const db = openTestDb();
     const parsed = parseCapture("call mom tonight", { nowMs: sunday });
     insertAll(db, toOps(parsed, { nowMs: sunday, newId: () => "t1" }));
-    expect(db.prepare("SELECT planned_window, planned_date FROM task_items").get()).toEqual({
+    expect(
+      db.prepare("SELECT planned_window, planned_date, planned_by FROM task_items").get(),
+    ).toEqual({
       planned_window: "evening",
       planned_date: "2026-11-15",
+      planned_by: "user",
     });
   });
 });

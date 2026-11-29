@@ -113,7 +113,7 @@ describe("carries", () => {
         op: "update",
         table: "task_items",
         id: "t1",
-        values: { planned_date: "2026-11-12", remind_at: null, carries: 3 },
+        values: { planned_date: "2026-11-12", planned_by: "auto", remind_at: null, carries: 3 },
       },
     ]);
   });
@@ -197,6 +197,7 @@ describe("carrying a timed task (an appointment)", () => {
         id: "bank",
         values: {
           planned_date: "2026-11-25",
+          planned_by: "auto",
           due_date: "2026-11-25",
           due_at: two + 24 * 60 * 60 * 1000,
           remind_at: two + 24 * 60 * 60 * 1000,
@@ -213,7 +214,7 @@ describe("carrying a timed task (an appointment)", () => {
         op: "update",
         table: "task_items",
         id: "old",
-        values: { planned_date: "2026-11-25", remind_at: null, carries: 2 },
+        values: { planned_date: "2026-11-25", planned_by: "auto", remind_at: null, carries: 2 },
       },
     ]);
   });

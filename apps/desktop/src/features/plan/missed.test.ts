@@ -74,7 +74,12 @@ describe("missed blocks (T-070)", () => {
       },
     ]);
     expect(tomorrowOps(block, "2026-11-17")).toEqual([
-      { op: "update", table: "task_items", id: "t", values: { planned_date: "2026-11-17" } },
+      {
+        op: "update",
+        table: "task_items",
+        id: "t",
+        values: { planned_date: "2026-11-17", planned_by: "user" },
+      },
       { op: "update", table: "day_blocks", id: "b", values: { status: "moved" } },
     ]);
     expect(tomorrowOps({ ...block, task_id: null }, "2026-11-17")).toHaveLength(1);
