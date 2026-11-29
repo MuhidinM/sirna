@@ -38,6 +38,7 @@ import {
   undoOps,
 } from "../features/plan/edit";
 import { AREA_TASKS_SQL, blockTaskLists, type JobTask } from "../features/plan/jobs";
+import { isOpenOn } from "../features/plan/open";
 import { shiftDate } from "../features/plan/dayplan";
 import { statusOps } from "../features/tasks/list";
 import { systemClock } from "../kernel/clock";
@@ -59,6 +60,7 @@ import { cardLabel, laneBox, NOW_LABEL_GAP_PX, taskLine } from "./board";
 import { EventCard, NowCard, toneOf } from "./kit";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
+import { useOpenSince } from "./useOpenSince";
 
 const time = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -917,10 +919,12 @@ const BOARD_AREAS_SQL =
  */
 export function useBoard(date: string, blocks: BlockRow[], nowMs: number) {
   const areaRows = useLiveQuery<AreaTaskRow>(AREA_TASKS_SQL, [shiftDate(date, 7)]);
+  // An open day lists no checklists inside blocks: Up next orders the work (ADR 0013).
+  const open = isOpenOn(useOpenSince(), date);
   const areas = useLiveQuery<{ id: string; name: string }>(BOARD_AREAS_SQL);
   const tasks = useLiveQuery<BoardTask & Record<string, string | number | null>>(BOARD_TASKS_SQL);
   return {
-    blockTasks: blockTaskLists(blocks, areaRows.rows, nowMs),
+    blockTasks: blockTaskLists(blocks, open ? [] : areaRows.rows, nowMs),
     edit: { areas: areas.rows, tasks: tasks.rows } satisfies BoardEdit,
     onDone: (task: JobTask) =>
       void transact("user", statusOps(task, "done", systemClock.now()), `task:${task.id}`),

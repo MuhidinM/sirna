@@ -41,6 +41,7 @@ import {
   WINDOWS,
 } from "./generate";
 import { timeLeft } from "./left";
+import { isOpenOn, readOpenSince, OPEN_SINCE_SQL } from "./open";
 
 export type Query = <T extends Row>(sql: string, params?: SqlValue[]) => Promise<T[]>;
 
@@ -274,39 +275,42 @@ export async function loadPlanInput(
   const dayStartMs = localToEpoch(date, 0);
   const minuteOf = (epochMs: number) => Math.round((epochMs - dayStartMs) / 60000);
 
-  const [template, areas, done, tasks, chosen, kept, answers, events] = await Promise.all([
-    query<{
-      start_min: number;
-      duration_min: number;
-      kind: string;
-      area_id: string | null;
-      title: string;
-    }>(TEMPLATE_SQL, [isoWeekday(date)]),
-    query<{
-      id: string;
-      name: string;
-      kind: string;
-      weekly_target_min: number;
-      capped: number;
-      protected: number;
-      priority_rank: number;
-      active: number;
-    }>(AREAS_SQL),
-    query<{ area_id: string; minutes: number }>(DONE_THIS_WEEK_SQL, [
-      weekStart(date),
-      date,
-      weekStart(date),
-      date,
-    ]),
-    query<OpenTaskRow>(OPEN_TASKS_SQL, [date]),
-    query<{ task_id: string }>(CHOSEN_TOP_SQL, [date]),
-    query<KeptRow>(KEPT_BLOCKS_SQL, [date]),
-    query<{ value_json: string }>(REST_DAY_SQL),
-    query<{ summary: string; start_at: number; end_at: number }>(DAY_EVENTS_SQL, [
-      localToEpoch(shiftDate(date, 1), DAY_START_MIN),
-      localToEpoch(date, DAY_START_MIN),
-    ]),
-  ]);
+  const [template, areas, done, tasks, chosen, kept, answers, events, openRows] = await Promise.all(
+    [
+      query<{
+        start_min: number;
+        duration_min: number;
+        kind: string;
+        area_id: string | null;
+        title: string;
+      }>(TEMPLATE_SQL, [isoWeekday(date)]),
+      query<{
+        id: string;
+        name: string;
+        kind: string;
+        weekly_target_min: number;
+        capped: number;
+        protected: number;
+        priority_rank: number;
+        active: number;
+      }>(AREAS_SQL),
+      query<{ area_id: string; minutes: number }>(DONE_THIS_WEEK_SQL, [
+        weekStart(date),
+        date,
+        weekStart(date),
+        date,
+      ]),
+      query<OpenTaskRow>(OPEN_TASKS_SQL, [date]),
+      query<{ task_id: string }>(CHOSEN_TOP_SQL, [date]),
+      query<KeptRow>(KEPT_BLOCKS_SQL, [date]),
+      query<{ value_json: string }>(REST_DAY_SQL),
+      query<{ summary: string; start_at: number; end_at: number }>(DAY_EVENTS_SQL, [
+        localToEpoch(shiftDate(date, 1), DAY_START_MIN),
+        localToEpoch(date, DAY_START_MIN),
+      ]),
+      query<{ value_json: string }>(OPEN_SINCE_SQL),
+    ],
+  );
   const projects = (
     await query<PlannedProject & { id: string; title: string; area_id: string } & Row>(
       PROJECT_TIME_SQL,
@@ -349,6 +353,8 @@ export async function loadPlanInput(
 
   return {
     date,
+    // From the switch to open days on, only set times are planned (ADR 0013).
+    ...(isOpenOn(readOpenSince(openRows[0]?.value_json), date) ? { open: true } : {}),
     // The routine decides: a day with a Rest block is a rest day (My week can
     // move or remove it). Routines from before the editor fall back to the answer.
     isRestDay: template.length
@@ -924,7 +930,9 @@ export function orphanOps(
         : undefined;
     const owner = (t: TaskInput) =>
       block.project_id ? t.projectId === block.project_id : t.areaId === block.area_id;
-    const timed = task !== undefined && ((task.atMin ?? null) !== null || !!task.window);
+    // An open day plans no part-of-day blocks: only a time keeps one.
+    const timed =
+      task !== undefined && ((task.atMin ?? null) !== null || (!!task.window && !input.open));
     // A focus slot ("Coding skills: …") that holds a task, not the task's own
     // block. Told apart by more than the area's name, which may have changed
     // since: the planner gives a task with an area a block of its own only
@@ -937,7 +945,9 @@ export function orphanOps(
         (task !== undefined && !timed) ||
         (task === undefined && block.title.includes(": ")));
     if (slot) {
-      if (!task || timed || !owner(task)) {
+      // An open day has no focus slots: one left from before goes, unfilled.
+      if (input.open) drop(block.id);
+      else if (!task || timed || !owner(task)) {
         drop(block.id);
         refill = true;
       } else if (area && block.title !== `${area.name}: ${task.title}`)
@@ -947,7 +957,7 @@ export function orphanOps(
     if (!task) drop(block.id);
     else if (timed)
       continue; // `missingTaskBlocks` moves it
-    else if (task.areaId !== null || !hasEstimate(task)) drop(block.id);
+    else if (input.open || task.areaId !== null || !hasEstimate(task)) drop(block.id);
     else if (block.title !== task.title) retitle(block.id, task.title);
   }
   return { ops, dropped, refill };
