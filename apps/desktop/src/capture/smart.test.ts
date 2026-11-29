@@ -737,4 +737,17 @@ describe("Forward words (T-097)", () => {
       "forwardKind",
     );
   });
+
+  it.each(["visa application", "of course need milk"])("leaves %j in the inbox", (line) => {
+    expect(parseCapture(line, { nowMs, areas: forwardAreas })).toMatchObject({ kind: "inbox" });
+  });
+
+  it("does not count an apply that is not for a job", () => {
+    const parsed = parseCapture("Apply for passport at immigration", {
+      nowMs,
+      areas: forwardAreas,
+    });
+    expect(parsed).not.toHaveProperty("forwardKind");
+    expect(parsed).not.toHaveProperty("area", "jobhunt");
+  });
 });

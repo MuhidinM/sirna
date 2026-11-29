@@ -7,10 +7,10 @@
 
 export type ForwardKind = "apply" | "reach" | "follow" | "prep" | "learn";
 
-/** Shots: outward actions that can lead to a job (plan v3, "Shots, explained"). */
 /** The Forward areas the seed made (migration 0035): where tagged work goes by default. */
 const FORWARD_IDS = new Set(["jobhunt", "coding"]);
 
+/** Shots: outward actions that can lead to a job (plan v3, "Shots, explained"). */
 export const SHOT_KINDS: readonly ForwardKind[] = ["apply", "reach", "follow"];
 
 export interface ForwardTag {
@@ -27,7 +27,16 @@ const PREP =
 const REACH =
   /\breach(?:ing)?\s+out\b|\blinkedin\b|\b(?:message|email|e-mail|dm|ping|text|contact|call)\s+(?:the\s+|a\s+|my\s+)?(?:recruiter|recruiters|hiring\s+manager|hr)\b/i;
 const APPLY = /\b(?:apply|applied|applying|application|applications)\b/i;
-const LEARN = /\b(?:learn|learning|course|study|studying|tutorial)\b/i;
+/**
+ * An apply word is a job application only with a sign of one: sent to or at
+ * someone ("apply to Kifiya", "application to Awash") or a job word. "Apply
+ * for passport", "visa application" and "apply sunscreen" are not shots.
+ */
+const APPLY_TO = /\b(?:apply|applied|applying|application|applications)\s+(?:to|at|with)\b/i;
+const JOB_WORDS =
+  /\b(?:jobs?|roles?|positions?|vacanc(?:y|ies)|internships?|openings?|company|companies|cv|resume|cover\s+letter|recruiters?|hiring)\b/i;
+/** "of course" is not a course. */
+const LEARN = /\b(?:learn|learning|study|studying|tutorial)\b|(?<!\bof\s+)\bcourse\b/i;
 
 /** Words after "to"/"at" that are not a company. */
 const NOT_A_LEAD = new Set([
@@ -73,15 +82,18 @@ export function leadIn(title: string): string | undefined {
 /**
  * The Forward kind a title's words say, first match wins: a follow-up, then
  * interview prep, a reach-out, an application, learning. Null for anything else.
+ * `jobHunt`: the line is already in the job hunt, so any apply word is a job
+ * application.
  */
-export function forwardTag(title: string): ForwardTag | null {
+export function forwardTag(title: string, jobHunt = false): ForwardTag | null {
+  const applies = APPLY.test(title) && (jobHunt || APPLY_TO.test(title) || JOB_WORDS.test(title));
   const kind: ForwardKind | null = FOLLOW.test(title)
     ? "follow"
     : PREP.test(title) || STAR.test(title)
       ? "prep"
       : REACH.test(title)
         ? "reach"
-        : APPLY.test(title)
+        : applies
           ? "apply"
           : LEARN.test(title)
             ? "learn"
@@ -134,7 +146,7 @@ export function tagTask<
     lead?: string;
   },
 >(task: T, areas: readonly { id: string; name: string }[] = []): T {
-  const tag = forwardTag(task.title);
+  const tag = forwardTag(task.title, task.area === "jobhunt");
   if (!tag) return task;
   if (
     tag.kind === "learn" &&

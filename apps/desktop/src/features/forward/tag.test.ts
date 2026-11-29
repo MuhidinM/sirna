@@ -15,6 +15,7 @@ describe("Forward words", () => {
     ["applied at Safaricom today", { kind: "apply", lead: "safaricom" }],
     ["send application to Awash Bank", { kind: "apply", lead: "awash" }],
     ["apply to 5 companies", { kind: "apply" }],
+    ["apply for the backend role", { kind: "apply" }],
     ["reach out to Abebe", { kind: "reach", lead: "abebe" }],
     ["message recruiter at Dashen", { kind: "reach", lead: "dashen" }],
     ["email recruiter", { kind: "reach" }],
@@ -33,12 +34,27 @@ describe("Forward words", () => {
     expect(forwardTag(title)).toEqual(expected);
   });
 
-  it.each(["call mom", "start the report", "practice guitar", "message mom", "buy a star map"])(
-    "%j is not Forward work",
-    (title) => {
-      expect(forwardTag(title)).toBeNull();
-    },
-  );
+  it.each([
+    "call mom",
+    "start the report",
+    "practice guitar",
+    "message mom",
+    "buy a star map",
+    "Apply for passport at immigration",
+    "telebirr application keeps crashing",
+    "visa application",
+    "apply sunscreen",
+    "of course need milk",
+  ])("%j is not Forward work", (title) => {
+    expect(forwardTag(title)).toBeNull();
+  });
+
+  it("reads any apply word as an application once the line is in the job hunt", () => {
+    expect(forwardTag("Kifiya application", true)).toEqual({ kind: "apply" });
+    expect(tagTask({ title: "Kifiya application", area: "jobhunt" }, AREAS)).toMatchObject({
+      forwardKind: "apply",
+    });
+  });
 
   it("takes the company after at before to", () => {
     expect(leadIn("reach out to Abebe at Kifiya")).toBe("kifiya");
