@@ -33,6 +33,7 @@ import { type BlockRow, lightDayTop, TODAY_BLOCKS_SQL } from "../features/plan/n
 import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
 import { CantNow } from "./CantNow";
+import { StuckAsk, useStuck } from "./Stuck";
 import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
 import { FinishBy } from "./FinishBy";
@@ -197,7 +198,18 @@ function toggle(task: TaskRow) {
   ]);
 }
 
-function TaskLine({ task, today }: { task: TaskRow; today: string }) {
+function TaskLine({
+  task,
+  today,
+  stuck = false,
+  asked = {},
+}: {
+  task: TaskRow;
+  today: string;
+  /** Its time left didn't drop over its last 2 runs (T-103): ask once. */
+  stuck?: boolean;
+  asked?: Record<string, string>;
+}) {
   const [splitting, setSplitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [cantNow, setCantNow] = useState(false);
@@ -240,6 +252,9 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
           </Button>
         )}
       </span>
+      {stuck && !splitting && (
+        <StuckAsk task={task} today={today} asked={asked} onSplit={() => setSplitting(true)} />
+      )}
       {splitting && <SplitTask task={task} onClose={() => setSplitting(false)} />}
       {finishing && (
         <FinishBy
@@ -351,6 +366,8 @@ export function Today({
   const light = lightDayTop(top.rows, blocks.rows);
   const topIds = new Set(light.top.map((task) => task.id));
   const moreDue = due.rows.filter((task) => !topIds.has(task.id));
+  // Stuck? on a row whose time left didn't drop over its last 2 runs (T-103).
+  const { stuck, asked } = useStuck([...light.top, ...moreDue], today);
   const error =
     top.error ?? due.error ?? waiting.error ?? inbox.error ?? spent.error ?? blocks.error;
 
@@ -447,7 +464,13 @@ export function Today({
                   ) : (
                     <ul className="task-rows">
                       {light.top.map((task) => (
-                        <TaskLine key={task.id} task={task} today={today} />
+                        <TaskLine
+                          key={task.id}
+                          task={task}
+                          today={today}
+                          stuck={stuck.has(task.id)}
+                          asked={asked}
+                        />
                       ))}
                     </ul>
                   )}
@@ -459,7 +482,13 @@ export function Today({
                     <h2 id="due">Also due</h2>
                     <ul className="task-rows">
                       {moreDue.map((task) => (
-                        <TaskLine key={task.id} task={task} today={today} />
+                        <TaskLine
+                          key={task.id}
+                          task={task}
+                          today={today}
+                          stuck={stuck.has(task.id)}
+                          asked={asked}
+                        />
                       ))}
                     </ul>
                   </section>
