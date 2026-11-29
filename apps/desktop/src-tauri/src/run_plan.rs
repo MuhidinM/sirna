@@ -87,6 +87,29 @@ pub fn cap(now: i64, minutes: i64, anchors: &[Anchor]) -> Cap {
 /// each prayer's toast (the plan: "a run that would cross that moment stops
 /// at it"; the quiet window after it is for pushes, prayer::quiet_windows).
 pub fn anchors(conn: &Connection, now: i64, until: i64) -> rusqlite::Result<Vec<Anchor>> {
+    let mut found = timed_anchors(conn, now, until)?;
+    let config = prayer::config(conn);
+    if config.enabled {
+        let today = prayer::local_date(now);
+        for date in [Some(today), today.succ_opt()].into_iter().flatten() {
+            for anchor in prayer::anchors(date, &config) {
+                if anchor.notify_at > now && anchor.notify_at < until {
+                    found.push(Anchor {
+                        label: anchor.name.to_string(),
+                        at: anchor.notify_at,
+                    });
+                }
+            }
+        }
+    }
+    found.sort_by_key(|anchor| anchor.at);
+    Ok(found)
+}
+
+/// The set times strictly between `now` and `until`, without prayers: timed
+/// calendar events (all-day ones excluded) and timed open tasks. Pushes keep
+/// quiet around these (push.rs `call_windows`).
+pub fn timed_anchors(conn: &Connection, now: i64, until: i64) -> rusqlite::Result<Vec<Anchor>> {
     let mut found = Vec::new();
     let mut events = conn.prepare(
         "SELECT summary, start_at FROM cal_occurrences
@@ -111,20 +134,6 @@ pub fn anchors(conn: &Connection, now: i64, until: i64) -> rusqlite::Result<Vec<
         })
     })? {
         found.push(row?);
-    }
-    let config = prayer::config(conn);
-    if config.enabled {
-        let today = prayer::local_date(now);
-        for date in [Some(today), today.succ_opt()].into_iter().flatten() {
-            for anchor in prayer::anchors(date, &config) {
-                if anchor.notify_at > now && anchor.notify_at < until {
-                    found.push(Anchor {
-                        label: anchor.name.to_string(),
-                        at: anchor.notify_at,
-                    });
-                }
-            }
-        }
     }
     found.sort_by_key(|anchor| anchor.at);
     Ok(found)
