@@ -31,9 +31,11 @@ import { loadWeek, type Query } from "../features/projects/capacity";
 import { placeIdea, type Placement, REPLACED_PROJECTS_SQL } from "../features/projects/idea";
 import { goalFinder, loadSavingsContext, type SavingsContext } from "../features/savings/savings";
 import { logicalDate } from "../kernel/dates";
+import { type CallOffResult, callOffLine, DUE_ON_SQL } from "../features/plan/daymark";
 import {
   affordState,
   balanceNote,
+  dayEcho,
   echo as echoLine,
   ideaInput,
   SAME_PROJECT_SQL,
@@ -482,6 +484,31 @@ form.addEventListener("submit", (event) => {
           .catch(() => finish("Couldn't end away. Use I'm back on Today."));
         return;
       }
+      // `call off today`, `sick` (T-094): Rust ends the run and marks the day,
+      // logged under this capture so undoing or fixing it puts the day back.
+      if (parsed.kind === "day" && parsed.callOff) {
+        void invoke<CallOffResult>("day_call_off", { reason: parsed.reason ?? "user", rawId })
+          .then((result) => finish(fixed + callOffLine(result, nowMs), ANSWER_MS))
+          .catch(() => finish("Couldn't call off the day. Use the tray or Today."));
+        return;
+      }
+      // `off tue`: the mark is saved; a day off warns about what is due on it.
+      if (parsed.kind === "day" && parsed.mode === "off") {
+        void query<{ title: string }>(DUE_ON_SQL, [parsed.date])
+          .catch(() => [])
+          .then((rows) =>
+            finish(
+              fixed +
+                dayEcho(
+                  parsed,
+                  nowMs,
+                  rows.map((row) => row.title),
+                ),
+              rows.length ? ANSWER_MS : ECHO_MS,
+            ),
+          );
+        return;
+      }
       if (parsed.kind === "away") {
         void invoke<string>("set_away", { until: parsed.until ?? null, rawId })
           .then((date) => finish(fixed + echoLine({ kind: "away", until: date }, nowMs)))
@@ -595,15 +622,22 @@ function acceptRows() {
   output.textContent = "Saving…";
   void replaceCapture(rawId, text, ops, COMMAND_PARSER_ID)
     .then(async (newId) => {
-      // A day off today: away until tomorrow, logged under this capture so undo puts it back.
+      // Away, or a day off today (a call-off), logged under this capture so undo puts it back.
       for (const effect of effects)
-        if (effect.kind === "away")
-          try {
+        try {
+          if (effect.kind === "away")
             await invoke("set_away", { until: effect.until, rawId: newId });
-          } catch {
-            finish(`Saved ${count}, but couldn't set away. Set it on Today.`, ANSWER_MS);
-            return;
-          }
+          if (effect.kind === "calloff")
+            await invoke("day_call_off", { reason: "user", rawId: newId });
+        } catch {
+          finish(
+            effect.kind === "calloff"
+              ? `Saved ${count}, but couldn't call off the day. Use the tray or Today.`
+              : `Saved ${count}, but couldn't set away. Set it on Today.`,
+            ANSWER_MS,
+          );
+          return;
+        }
       const search = effects.find((effect) => effect.kind === "search");
       if (search) {
         void invoke("open_notes", { query: search.query }).finally(() => void close());

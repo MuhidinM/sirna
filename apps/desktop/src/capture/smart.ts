@@ -31,6 +31,7 @@ const COMMAND_VERB =
 /** Commands the rules read for sure: never sent, whatever the words. */
 const RULES_SURE: ReadonlySet<Parsed["kind"]> = new Set([
   "afford",
+  "day",
   "away",
   "back",
   "block",
@@ -148,7 +149,11 @@ export interface SmartContext {
 }
 
 /** What has to happen outside the ops, after the capture is saved. */
-export type Effect = { kind: "away"; until: string } | { kind: "search"; query: string };
+export type Effect =
+  | { kind: "away"; until: string }
+  | { kind: "search"; query: string }
+  /** A day off today: Rust ends the run and marks the day (T-094). */
+  | { kind: "calloff" };
 
 export interface Proposal {
   /** The row as shown: `Send invoice · Tue · Job B · ~1h`. */
@@ -156,8 +161,6 @@ export interface Proposal {
   ops: Op[];
   effect?: Effect;
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function when(text: string | undefined, item: CommandItem, nowMs: number): When {
   return text
@@ -312,14 +315,18 @@ export function proposal(item: CommandItem, context: SmartContext): Proposal | n
     }
     case "day_mode": {
       const date = item.when_text ? when(item.when_text, item, nowMs).date : logicalDate(nowMs);
-      // Away starts now, so only a day off today is set here; the rest wait as a note.
-      if (item.mode === "off" && date === logicalDate(nowMs))
-        return {
-          label: "Day off · Today",
-          ops: [],
-          effect: { kind: "away", until: logicalDate(nowMs + DAY_MS) },
-        };
-      return noteProposal(item, context);
+      const mode = item.mode;
+      if (!date || !mode || date < logicalDate(nowMs)) return null;
+      // A day off today is a call-off: the run ends too (T-094).
+      if (mode === "off" && date === logicalDate(nowMs))
+        return { label: "Call off today", ops: [], effect: { kind: "calloff" } };
+      const parsed: Parsed = {
+        kind: "day",
+        date,
+        mode,
+        ...(mode === "off" ? { reason: "user" } : {}),
+      };
+      return { label: echo(parsed, nowMs), ops: toOps(parsed, { nowMs, newId: context.newId }) };
     }
     case "place": {
       // The same row and op as the rules' `I'm in Adama` (T-092).

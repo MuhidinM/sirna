@@ -28,6 +28,7 @@ import {
   type TransferItem,
 } from "./parse";
 import { weekdayName } from "./when";
+import { markOps } from "../features/plan/daymark";
 
 /**
  * A goal as the capture box knows it. A take-out needs what the goal holds
@@ -449,6 +450,11 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
     case "back":
     case "focus":
       return [];
+    case "day":
+      // Calling off today ends the run too: Rust's day_call_off writes it,
+      // logged under this capture (capture/main.ts).
+      if (parsed.callOff) return [];
+      return markOps(parsed.date, parsed.mode, parsed.reason ?? null);
     case "city":
       // The only setting a capture may write (commands.rs capture_ops_allowed).
       return [
@@ -470,6 +476,33 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
         },
       ];
   }
+}
+
+/** "Tue" for a day this coming week, "Today", "Tomorrow", else "Tue 8 Dec". */
+export function shortDay(date: string, nowMs: number): string {
+  const label = dayLabel(date, nowMs);
+  if (label === "Today" || label === "Tomorrow" || label === "Yesterday") return label;
+  return date <= logicalDate(nowMs + 6 * 24 * 60 * 60 * 1000) ? weekdayName(date) : label;
+}
+
+/**
+ * The echo for a day's mode (T-094): "Tue off · errands", "Fri light",
+ * "Day called off". With the titles of tasks due that day, a day off warns
+ * about them: "Tue off. Due Tue: send report" (moving them is #198).
+ */
+export function dayEcho(
+  parsed: Extract<Parsed, { kind: "day" }>,
+  nowMs: number,
+  due: readonly string[] = [],
+): string {
+  if (parsed.callOff)
+    return parsed.reason === "sick"
+      ? "Call off today · sick: tomorrow is light"
+      : "Call off today · the run ends";
+  const day = shortDay(parsed.date, nowMs);
+  const what = parsed.mode === "normal" ? `${day} back to normal` : `${day} ${parsed.mode}`;
+  const line = `${what}${parsed.note ? ` · ${parsed.note}` : ""}`;
+  return parsed.mode === "off" && due.length > 0 ? `${line}. Due ${day}: ${due.join(", ")}` : line;
 }
 
 export function dayLabel(date: string, nowMs: number): string {
@@ -700,6 +733,8 @@ export function echo(
       return `In ${parsed.city === "adama" ? "Adama" : "Addis Ababa"} · prayer times from here`;
     case "focus":
       return "Focus";
+    case "day":
+      return dayEcho(parsed, nowMs);
     case "block":
       return parsed.status === "done" ? `${parsed.title} ✓` : `${parsed.title} skipped`;
     case "saving": {

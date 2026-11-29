@@ -73,6 +73,7 @@ const CHANGED: Record<string, string> = {
   note_items: "You've changed this note since. Edit it on Notes.",
   "note_items:cheat": "You've changed this line since. Edit it on Plan > Cheat sheets.",
   day_blocks: "You've changed this block since. Edit it on Today.",
+  day_marks: "This day has changed since. Change it on Today.",
   savings_entries: "You've changed this saving since. Edit it on Money.",
   core_settings: "Away has changed since. Set it on Today.",
   "core_settings:prayer.city":
