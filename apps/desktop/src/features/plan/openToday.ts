@@ -1,28 +1,12 @@
 /**
- * Today on open days (T-099, R-DAY-05; plan v3 "What changes for you"): after
- * the switch (`plan.open_since`) Today is five sections, in order: the next
- * run, Up next, what is at set times, the bars and what got done. Before the
- * switch it stays the block day it was. Pure parts, so they are tested: which
- * day shows, Enter to start, the set-times list, the finish-line dots and
+ * Today on open days (T-099, R-DAY-05; plan v3 "What changes for you"): five
+ * sections, in order: the next run, Up next, what is at set times, the bars
+ * and what got done. Open days are the only mode (T-105). Pure parts, so they
+ * are tested: Enter to start, the set-times list, the finish-line dots and
  * the "Ahead" rows once today's ink is done.
  */
 import countedRunSql from "../focus/queries/counted_run.sql?raw";
 import { type BlockRow } from "./now";
-import { isOpenOn } from "./open";
-
-/** Which Today shows: still loading, the block day (before the switch) or the open day. */
-export type TodayMode = "loading" | "block" | "open";
-
-/**
- * Before the switch Today stays the block day (Top 3, Also due, Missed, the
- * board, the Now card); after it, the open day's five sections: the next
- * run, Up next, set times, the bars and Done today. Loading shows neither,
- * so the old day doesn't flash.
- */
-export function todayMode(openSince: string | null | undefined, today: string): TodayMode {
-  if (openSince === undefined) return "loading";
-  return isOpenOn(openSince, today) ? "open" : "block";
-}
 
 /** The bits of a keydown Enter-to-start looks at. */
 export interface EnterKey {

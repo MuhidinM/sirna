@@ -200,58 +200,6 @@ export function MonthGrid({
   );
 }
 
-// --- Now card -------------------------------------------------------------------------------
-
-export function NowCard({
-  when,
-  left,
-  title,
-  sub,
-  children,
-  art = true,
-}: {
-  when: ReactNode;
-  left?: string | null;
-  title: ReactNode;
-  sub?: ReactNode;
-  children?: ReactNode;
-  art?: boolean;
-}) {
-  return (
-    <section className="now-card" aria-label="Now">
-      <div className="now-card-top">
-        <span className="now-when">{when}</span>
-        {left && <span className="time-pill">{left}</span>}
-      </div>
-      <p className="now-card-title">{title}</p>
-      {sub && <p className="now-card-sub">{sub}</p>}
-      {children && <div className="now-card-actions">{children}</div>}
-      {art && <NowArt />}
-    </section>
-  );
-}
-
-/** A small hand-drawn notebook, as in the reference's sticker. */
-function NowArt() {
-  return (
-    <svg className="now-art" viewBox="0 0 120 90" aria-hidden="true" focusable="false">
-      <g stroke="#2a1a12" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round">
-        <path
-          d="M10 30c14-6 30-6 48 4 16-12 34-14 54-8l-4 50c-18-6-34-3-50 8-16-10-32-12-48-6Z"
-          fill="#f78fb3"
-        />
-        <path d="M58 34v50" fill="none" />
-        <path
-          d="M18 40c10-3 20-2 32 3M18 50c10-3 20-2 32 3M18 60c10-3 20-2 30 3M66 42c12-5 24-6 36-3M66 52c12-5 24-6 36-3M66 62c10-4 22-5 34-2"
-          fill="none"
-        />
-        <path d="M4 24l26-12 10 18-24 12Z" fill="#ffd34d" />
-        <path d="M12 24l12-6M14 30l10-5" fill="none" />
-      </g>
-    </svg>
-  );
-}
-
 // --- Bar chart --------------------------------------------------------------------------------
 
 export interface Bar {

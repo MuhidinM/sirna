@@ -8,20 +8,20 @@ import { openTestDb } from "../../test/sqlite";
 import { ensureDayPlan } from "./dayplan";
 import {
   FORWARD_COLUMN_SQL,
-  isOpenOn,
+  ensureOpen,
   loadOpenRows,
-  notYetOps,
+  needsSwitch,
   OPEN_CONTEXT,
   OPEN_SINCE_KEY,
   openOps,
   readOpenSince,
-  showOpenCard,
   switchToOpen,
   undoOpen,
   undoOpenOps,
 } from "./open";
 import { DEFAULT_ANSWERS } from "./routine";
-import { openSetupOps, setupOps } from "./setup";
+import { setupOps } from "../../test/blockSetup";
+import { openSetupOps } from "./setup";
 
 /** Monday 30 Nov 2026, 10:00 in Addis. */
 const NOW = Date.parse("2026-11-30T10:00:00+03:00");
@@ -294,18 +294,23 @@ describe("the switch to open days (T-098)", () => {
     expect(kept.some((op) => op.id === "later")).toBe(true);
   });
 
-  it("plans an open day with set times only, and a day before the switch as before", async () => {
+  it("plans an open day with set times only, and leaves a day before the switch as it was", async () => {
     const { db, query, transact } = harness();
     const write = (ops: Op[]) => transact("system", ops, "day-plan");
     let n = 0;
     const newId = () => `d${++n}`;
-    // The day before the switch was planned the old way.
-    await ensureDayPlan(query, write, at("2026-11-27", "05:00"), newId, "2026-11-27");
+    // A day before the switch, planned the old way: it stays as it was.
+    block(db, "oldJob", "2026-11-27", "08:00", "12:00", {
+      kind: "fixed",
+      area: "joba",
+      title: "Job A",
+    });
+    block(db, "oldSlot", "2026-11-27", "13:00", "14:00");
     const old = db
-      .prepare("SELECT kind, area_id FROM day_blocks WHERE logical_date = '2026-11-27'")
-      .all() as { kind: string; area_id: string | null }[];
-    expect(old.some((b) => b.kind === "fixed" && b.area_id === "joba")).toBe(true);
-    expect(old.some((b) => b.kind === "area")).toBe(true);
+      .prepare(
+        "SELECT id, kind, area_id, deleted_at FROM day_blocks WHERE logical_date = '2026-11-27'",
+      )
+      .all();
 
     await switchToOpen({ query, transact }, NOW);
     // A timed task and a part-of-day task on an open day.
@@ -336,9 +341,14 @@ describe("the switch to open days (T-098)", () => {
       "area Dentist",
       "routine Night review",
     ]);
-    // The day before is as it was.
+    // The day before is as it was, and a heal from today on doesn't touch it.
+    await ensureDayPlan(query, write, NOW, newId);
     expect(
-      db.prepare("SELECT kind, area_id FROM day_blocks WHERE logical_date = '2026-11-27'").all(),
+      db
+        .prepare(
+          "SELECT id, kind, area_id, deleted_at FROM day_blocks WHERE logical_date = '2026-11-27'",
+        )
+        .all(),
     ).toEqual(old);
   });
 });
@@ -431,34 +441,46 @@ describe("setup saved twice with the ids read before the first save", () => {
   });
 });
 
-describe("the one-time card on Today", () => {
+describe("the switch on startup (T-105)", () => {
   const rows = (pairs: Record<string, string>) =>
     Object.entries(pairs).map(([key, value_json]) => ({ key, value_json }));
 
-  it("shows once setup is done, until you switch or say Not yet", () => {
-    expect(showOpenCard(rows({ "setup.done": "true" }))).toBe(true);
-    expect(showOpenCard(rows({}))).toBe(false);
-    expect(showOpenCard(rows({ "setup.done": "true", [OPEN_SINCE_KEY]: '"2026-11-30"' }))).toBe(
+  it("is due once setup is done, until the switch ran", () => {
+    expect(needsSwitch(rows({ "setup.done": "true" }))).toBe(true);
+    expect(needsSwitch(rows({}))).toBe(false);
+    expect(needsSwitch(rows({ "setup.done": "false" }))).toBe(false);
+    expect(needsSwitch(rows({ "setup.done": "true", [OPEN_SINCE_KEY]: '"2026-11-30"' }))).toBe(
       false,
     );
-    const [notYet] = notYetOps();
-    expect(
-      showOpenCard([
-        { key: "setup.done", value_json: "true" },
-        {
-          key: notYet?.id ?? "",
-          value_json: notYet && "values" in notYet ? String(notYet.values.value_json) : null,
-        },
-      ]),
-    ).toBe(false);
   });
 
-  it("reads the day and tells open days from earlier ones", () => {
+  it("switches someone set up before open days once, and never before setup", async () => {
+    const { db, deps, contexts } = harness();
+    // Not set up yet: nothing happens.
+    db.prepare("DELETE FROM core_settings WHERE key = 'setup.done'").run();
+    expect(await ensureOpen(deps, NOW)).toBeNull();
+    db.prepare(
+      "INSERT INTO core_settings (key, value_json, updated_at) VALUES ('setup.done', 'true', 0)",
+    ).run();
+    const undo = await ensureOpen(deps, NOW);
+    expect(undo).not.toBeNull();
+    expect(contexts.filter((c) => c === OPEN_CONTEXT)).toHaveLength(1);
+    expect(await ensureOpen(deps, NOW)).toBeNull();
+    expect(contexts.filter((c) => c === OPEN_CONTEXT)).toHaveLength(1);
+    expect(
+      readOpenSince(
+        (
+          db
+            .prepare(`SELECT value_json FROM core_settings WHERE key = '${OPEN_SINCE_KEY}'`)
+            .get() as { value_json: string } | undefined
+        )?.value_json,
+      ),
+    ).toBe(TODAY);
+  });
+
+  it("reads the day", () => {
     expect(readOpenSince('"2026-11-30"')).toBe(TODAY);
     expect(readOpenSince("true")).toBeNull();
     expect(readOpenSince(undefined)).toBeNull();
-    expect(isOpenOn(TODAY, "2026-11-29")).toBe(false);
-    expect(isOpenOn(TODAY, TODAY)).toBe(true);
-    expect(isOpenOn(null, TODAY)).toBe(false);
   });
 });

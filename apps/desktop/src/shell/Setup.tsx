@@ -19,7 +19,6 @@ import {
 import { DEFAULT_GOOD_HOURS } from "../features/plan/ledger";
 import { switchToOpen } from "../features/plan/open";
 import { PUSH_MODES, type PushMode, pushModeFrom } from "../features/settings/settings";
-import { openDeps } from "./OpenDays";
 import { IconPlus } from "./icons";
 import { Button } from "./ui";
 
@@ -194,7 +193,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         "setup",
       );
       // Days are open from today (a no-op when they were already).
-      await switchToOpen(openDeps, systemClock.now());
+      await switchToOpen({ query, transact }, systemClock.now());
       await invoke("autostart_set", { enabled: startWithWindows });
       onDone();
     } catch (problem) {

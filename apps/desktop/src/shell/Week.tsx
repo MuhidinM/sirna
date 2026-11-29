@@ -44,7 +44,8 @@ import { useLiveQuery } from "./useLiveQuery";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const dayName = (day: number) => WEEKDAYS.find(([d]) => d === day)?.[1] ?? "";
-const kindLabel = (kind: string) => BLOCK_KINDS.find((k) => k.kind === kind)?.label ?? kind;
+const kindLabel = (kind: string) =>
+  BLOCK_KINDS.find((k) => k.kind === kind)?.label ?? (kind === "area" ? "Free slot" : kind);
 /** "2 h 18 min", as on Today: one hour format across the app. */
 const hours = (minutes: number) => formatMinutes(Math.round(minutes));
 
@@ -123,7 +124,10 @@ function BlockForm({
   const shared = (scope === "day" && editing ? [editing.weekday as Weekday] : draft.days).flatMap(
     (day) => clashes(rows, draft, day, ignore).map((row) => `${dayName(day)} ${row.title}`),
   );
-  const active = areas.filter((area) => area.active === 1 || area.id === draft.areaId);
+  // A job has no hours (ADR 0013): its tasks run from Up next, not from a block.
+  const active = areas.filter(
+    (area) => area.id === draft.areaId || (area.active === 1 && area.kind !== "work"),
+  );
   const onEscape = useEscapeToCancel(onDone);
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape cancels; keydown bubbles from its fields
@@ -165,7 +169,7 @@ function BlockForm({
             // eslint-disable-next-line jsx-a11y/no-autofocus -- the form opens on request; focus shows it
             autoFocus
             value={draft.title}
-            placeholder={draft.kind === "area" ? "Focus block" : "e.g. Gym"}
+            placeholder="e.g. Gym"
             onChange={(e) => set({ title: e.target.value })}
           />
         </label>
@@ -184,9 +188,9 @@ function BlockForm({
         </label>
         {draft.kind !== "rest" && (
           <label className="field">
-            <span>Area{draft.kind === "area" ? " (optional)" : ""}</span>
+            <span>Area</span>
             <select value={draft.areaId} onChange={(e) => set({ areaId: e.target.value })}>
-              <option value="">{draft.kind === "area" ? "Most behind" : "Pick one"}</option>
+              <option value="">Pick one</option>
               {active.map((area) => (
                 <option key={area.id} value={area.id}>
                   {area.name}
@@ -518,8 +522,7 @@ function AreasTab({
   return (
     <section aria-label="Areas" className="rt-areas-tab">
       <p className="meta rt-lead">
-        Jobs are areas too: add one, then give it Fixed blocks in Routine. Grow and Admin areas fill
-        free slots by their hours a week.
+        Jobs are areas too: their tasks run from Up next, with no hours in the routine.
       </p>
       {error && (
         <p role="alert" className="error">
@@ -645,9 +648,7 @@ function AreaTargets({
           })}
         </ul>
       )}
-      <p className="hint rt-target-foot">
-        {hours(total)} of blocks a week. Grow and Admin areas also fill free slots.
-      </p>
+      <p className="hint rt-target-foot">{hours(total)} of blocks a week.</p>
     </section>
   );
 }

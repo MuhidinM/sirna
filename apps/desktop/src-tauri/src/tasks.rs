@@ -5,9 +5,6 @@ use serde_json::{Map, Value};
 
 use crate::tx::{self, Op};
 
-/// Shared with the Today screen, so the tray and the screen agree.
-const TODAY_TOP_SQL: &str = include_str!("../../src/features/tasks/queries/today_top.sql");
-
 /// Up next (T-086), shared with Today (features/tasks/upNext.ts).
 const UP_NEXT_SQL: &str = include_str!("../../src/features/tasks/queries/up_next.sql");
 
@@ -47,26 +44,6 @@ pub(crate) fn civil_date(days: i64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
-}
-
-#[derive(Debug, PartialEq)]
-pub struct TopTask {
-    pub id: String,
-    pub title: String,
-    pub done: bool,
-}
-
-pub fn today_top(conn: &Connection, now_ms: i64) -> rusqlite::Result<Vec<TopTask>> {
-    let (date, start) = logical_day(now_ms);
-    let mut statement = conn.prepare(TODAY_TOP_SQL)?;
-    let rows = statement.query_map(rusqlite::params![date, start], |row| {
-        Ok(TopTask {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            done: row.get::<_, String>(2)? == "done",
-        })
-    })?;
-    rows.collect()
 }
 
 /// A task Up next offers.
@@ -157,16 +134,6 @@ fn write_done(
     let txn = conn.unchecked_transaction().map_err(sql_error)?;
     tx::apply_ops(&txn, "user", Some(context), &[op], now_ms)?;
     txn.commit().map_err(sql_error)
-}
-
-/// Tray and Today tick box: done ↔ todo. Returns the new done state.
-pub fn toggle_done(conn: &mut Connection, id: &str, now_ms: i64) -> Result<bool, tx::TxError> {
-    let Some(status) = live_status(conn, id)? else {
-        return Ok(false);
-    };
-    let done = status != "done";
-    write_done(conn, id, done, "tray", now_ms)?;
-    Ok(done)
 }
 
 /// A reminder's Done button: always ends up done, never reopens a task that
@@ -387,26 +354,6 @@ mod tests {
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(20_513), "2026-03-01");
         assert_eq!(civil_date(19_782), "2024-02-29");
-    }
-
-    #[test]
-    fn tray_shows_todays_top_and_toggles_done() {
-        let mut conn = conn();
-        add(&conn, "a", "2026-11-11");
-        add(&conn, "b", "2026-11-20");
-        let top = today_top(&conn, NOON_11_NOV).expect("top");
-        assert_eq!(
-            top,
-            vec![TopTask {
-                id: "a".into(),
-                title: "a".into(),
-                done: false
-            }]
-        );
-
-        assert!(toggle_done(&mut conn, "a", NOON_11_NOV).expect("toggle"));
-        assert!(today_top(&conn, NOON_11_NOV).expect("top")[0].done);
-        assert!(!toggle_done(&mut conn, "a", NOON_11_NOV).expect("toggle back"));
     }
 
     #[test]

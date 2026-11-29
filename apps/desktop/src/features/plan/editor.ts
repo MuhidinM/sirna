@@ -9,14 +9,14 @@ import { toHhmm, toMinutes, type Weekday } from "./routine";
 
 export type BlockKind = "fixed" | "routine" | "area" | "rest";
 
+/**
+ * The kinds a routine block can be. Jobs have no hours and Sirna fills no
+ * free slots on open days (ADR 0013): a "Free slot" (kind 'area') is no
+ * longer offered (T-105); one saved before is still read and shown.
+ */
 export const BLOCK_KINDS: { kind: BlockKind; label: string; help: string }[] = [
-  { kind: "fixed", label: "Fixed", help: "A job, a class: happens no matter what" },
+  { kind: "fixed", label: "Fixed", help: "A class, an appointment: happens no matter what" },
   { kind: "routine", label: "Habit", help: "Gym, Quran, a walk: kept, never dropped for work" },
-  {
-    kind: "area",
-    label: "Free slot",
-    help: "Sirna fills it with the area most behind and its tasks",
-  },
   { kind: "rest", label: "Rest", help: "A rest day or time off: nothing gets planned" },
 ];
 
@@ -202,17 +202,9 @@ export function clashes(
 export type AreaKind = "work" | "growth" | "health" | "faith" | "admin";
 
 export const AREA_KINDS: { kind: AreaKind; label: string; help: string }[] = [
-  { kind: "work", label: "Job", help: "Paid work in fixed hours; Sirna plans around it" },
-  {
-    kind: "growth",
-    label: "Grow",
-    help: "Skills and side work; fills free slots by its weekly hours",
-  },
-  {
-    kind: "admin",
-    label: "Admin",
-    help: "Errands and email; fills free slots by its weekly hours",
-  },
+  { kind: "work", label: "Job", help: "Paid work: no fixed hours, its tasks run from Up next" },
+  { kind: "growth", label: "Grow", help: "Skills and side work" },
+  { kind: "admin", label: "Admin", help: "Errands and email" },
   { kind: "health", label: "Health", help: "Kept by its habit blocks" },
   { kind: "faith", label: "Faith", help: "Kept by its habit blocks" },
 ];

@@ -46,7 +46,7 @@ import { overCap, weekSummary } from "../features/dashboard/insights";
 import { AWAY_HISTORY_SQL, type AwayChange, awayDays } from "../features/dashboard/streak";
 import { InsightList } from "./Insights";
 import { MonthReviewCard } from "./Money";
-import { WeekPreview } from "./WeekPreview";
+import { WeekLedger } from "./WeekLedger";
 import { WeekAhead } from "./WeekAhead";
 import { SundayPanel } from "./Sunday";
 import { IconChart, IconClock, IconMoney, IconPlan, IconProjects } from "./icons";
@@ -434,7 +434,7 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
               </p>
             )}
 
-            <WeekPreview today={today} onOpenDay={onOpenDay} />
+            <WeekLedger today={today} onOpenDay={onOpenDay} />
             <WeekAhead today={today} />
           </section>
 

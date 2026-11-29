@@ -6,6 +6,7 @@ import { openTestDb } from "../../test/sqlite";
 import { loadMoneyContext } from "../money/parseContext";
 import { type Query } from "../projects/capacity";
 import {
+  carries,
   carryOps,
   CHIPS_SQL,
   chipOps,
@@ -122,6 +123,21 @@ describe("carries", () => {
         values: { planned_date: "2026-11-12", planned_by: "auto", remind_at: null, carries: 2 },
       },
     ]);
+  });
+
+  it("leaves a task the week packer owns to it, but still moves one at a time today (T-105)", () => {
+    const today9 = Date.parse("2026-11-11T09:00:00+03:00");
+    const ops = carryOps(
+      [
+        { id: "mine", carries: 0, planned_by: "user" },
+        { id: "packed", carries: 0, planned_by: "auto" },
+        { id: "call", carries: 0, planned_by: "auto", due_at: today9 },
+      ],
+      "2026-11-12",
+    );
+    expect(ops.map((op) => op.id)).toEqual(["mine", "call"]);
+    expect(carries({ planned_by: "auto", due_at: null })).toBe(false);
+    expect(carries({ planned_by: null })).toBe(true);
   });
 });
 

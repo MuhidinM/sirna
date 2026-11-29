@@ -6,9 +6,7 @@ import {
   type BlockRow,
   blockProgress,
   doneToggle,
-  firstStep,
   skipToggle,
-  focusOffer,
   formatEstimate,
   formatMinutes,
   nowAndNext,
@@ -95,23 +93,6 @@ describe("helpers", () => {
     expect(formatMinutes(48)).toBe("48 min");
     expect(formatMinutes(120)).toBe("2 h");
     expect(formatMinutes(125)).toBe("2 h 5 min");
-  });
-
-  it("uses the block's task as the first step", () => {
-    expect(firstStep(block("coding", "18:30", "19:30", "area", "Finish login form"))).toBe(
-      "Finish login form",
-    );
-    expect(firstStep(block("Gym", "17:30", "18:15", "routine"))).toBe("Gym");
-  });
-});
-
-describe("Start focus on the Now card (rule 7)", () => {
-  it("is always offered while no session runs: on the block now, or on nothing", () => {
-    const now = block("Gym", "09:00", "10:00", "routine");
-    expect(focusOffer(now, null)).toEqual({ blockId: "Gym" });
-    expect(focusOffer(undefined, null)).toEqual({ blockId: null });
-    expect(focusOffer(undefined, undefined)).toEqual({ blockId: null });
-    expect(focusOffer(now, "focus")).toBeNull();
   });
 });
 

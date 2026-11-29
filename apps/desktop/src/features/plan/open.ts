@@ -1,9 +1,11 @@
 /**
  * The switch to open days (T-098, ADR 0013): one undoable action that stops
- * Sirna planning job blocks and focus slots. From `plan.open_since` on, a day
- * holds only what is at a set time (routine blocks, calendar events, timed
- * tasks); work comes from Up next and the week ledger. Nothing before that
- * day changes, so past pay per hour and streaks stay as they were.
+ * Sirna planning job blocks and focus slots. Open days are the only mode
+ * (T-105): the app runs the switch once on startup for anyone set up before
+ * it (`ensureOpen`), and setup runs it for new people. A day holds only what
+ * is at a set time (routine blocks, calendar events, timed tasks); work comes
+ * from Up next and the week ledger. Nothing before `plan.open_since` changes,
+ * so past pay per hour and streaks stay as they were.
  */
 import { type Op, type Row, type SqlValue } from "../../kernel/db";
 import { logicalDate } from "../../kernel/dates";
@@ -11,14 +13,12 @@ import { logicalDate } from "../../kernel/dates";
 type Query = <T extends Row>(sql: string, params?: SqlValue[]) => Promise<T[]>;
 
 export const OPEN_SINCE_KEY = "plan.open_since";
-/** Set when you answered the one-time card on Today ("Not yet"). */
-export const OPEN_OFFER_KEY = "plan.open_offer";
 
 export const OPEN_SINCE_SQL = `SELECT value_json FROM core_settings WHERE key = '${OPEN_SINCE_KEY}'`;
 
-/** What Today needs for the one-time card: setup done, the switch, the answer. */
-export const OPEN_CARD_SQL = `SELECT key, value_json FROM core_settings
-  WHERE key IN ('setup.done', '${OPEN_SINCE_KEY}', '${OPEN_OFFER_KEY}')`;
+/** What the startup switch needs: setup done, and the switch. */
+export const OPEN_STATE_SQL = `SELECT key, value_json FROM core_settings
+  WHERE key IN ('setup.done', '${OPEN_SINCE_KEY}')`;
 
 /** The areas the switch puts forward (`area_items.forward`, #199). */
 export const FORWARD_AREAS = ["jobhunt", "coding"] as const;
@@ -34,33 +34,15 @@ export function readOpenSince(valueJson: string | null | undefined): string | nu
   }
 }
 
-/** True when `date` is planned as an open day. */
-export function isOpenOn(openSince: string | null | undefined, date: string): boolean {
-  return !!openSince && date >= openSince;
-}
-
 export async function loadOpenSince(query: Query): Promise<string | null> {
   const [row] = await query<{ value_json: string }>(OPEN_SINCE_SQL).catch(() => []);
   return readOpenSince(row?.value_json);
 }
 
-/** Shows the card once: setup is done, the switch hasn't run and you didn't say Not yet. */
-export function showOpenCard(rows: readonly { key: string; value_json: string | null }[]): boolean {
-  const has = (key: string) => rows.some((row) => row.key === key && row.value_json !== null);
+/** The switch is due: setup is done and it hasn't run. */
+export function needsSwitch(rows: readonly { key: string; value_json: string | null }[]): boolean {
   const done = rows.find((row) => row.key === "setup.done")?.value_json === "true";
-  return done && !has(OPEN_SINCE_KEY) && !has(OPEN_OFFER_KEY);
-}
-
-/** "Not yet": the card doesn't come back (Routine → Start over still switches). */
-export function notYetOps(): Op[] {
-  return [
-    {
-      op: "upsert",
-      table: "core_settings",
-      id: OPEN_OFFER_KEY,
-      values: { value_json: JSON.stringify("later") },
-    },
-  ];
+  return done && !rows.some((row) => row.key === OPEN_SINCE_KEY && row.value_json !== null);
 }
 
 /** Job hours and focus slots in the routine: the switch turns them off. */
@@ -258,6 +240,16 @@ export async function undoOpenOps(query: Query, undo: Op[]): Promise<Op[]> {
           row.title === values.title),
     );
   });
+}
+
+/**
+ * On startup (T-105): someone set up before open days gets the switch once,
+ * with no card to answer. Returns its undo, or null when nothing was due.
+ */
+export async function ensureOpen(deps: OpenDeps, nowMs: number): Promise<Op[] | null> {
+  const rows = await deps.query<{ key: string; value_json: string | null }>(OPEN_STATE_SQL);
+  if (!needsSwitch(rows)) return null;
+  return switchToOpen(deps, nowMs);
 }
 
 export async function undoOpen(deps: OpenDeps, undo: Op[]): Promise<void> {

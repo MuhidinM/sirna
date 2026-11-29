@@ -16,19 +16,15 @@ import {
   sumInEtb,
 } from "../features/money/currency";
 import { loadMoneyContext } from "../features/money/parseContext";
-import { ensureDayPlan, replanAround, replanUndoOps } from "../features/plan/dayplan";
+import { ensureDayPlan } from "../features/plan/dayplan";
 import { replaceLedger, runLedger } from "../features/plan/ledgerRun";
 import { replaceCalib, runCalib } from "../features/plan/calib";
 import { dayOff, type DayStatusRow, dayStatusSql, readDayStatus } from "../features/plan/daymark";
 import { shiftDate } from "../features/plan/carry";
+import { type BlockRow, blockProgress, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import {
-  type BlockRow,
-  blockProgress,
-  doneToggle,
-  skipToggle,
-  TODAY_BLOCKS_SQL,
-} from "../features/plan/now";
-import {
+  carries,
+  type CarryTask,
   carryOps,
   CHIPS_SQL,
   chipOps,
@@ -37,7 +33,6 @@ import {
   INBOX_COUNT_SQL,
   INBOX_TWO_SQL,
   inboxBadge,
-  isReviewBlock,
   nextDate,
   OPEN_DUE_SQL,
   readSpending,
@@ -57,7 +52,7 @@ import {
   planCommand,
   readLines,
 } from "../features/review/commands";
-import { logicalDayStart, todayParams, todayTopSql } from "../features/tasks/today";
+import { logicalDayStart, todayParams } from "../features/tasks/today";
 import { ROLLED_SQL, type RollAnswer, rollAnswerOps } from "../features/tasks/cantNow";
 import { SplitTask } from "./Today";
 import { ask } from "../features/ai/ask";
@@ -69,8 +64,6 @@ import { IconCheck, IconClock } from "./icons";
 import { EventCard, PanelHead, type Tone, toneOf } from "./kit";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
-import { useOpenSince } from "./useOpenSince";
-import { isOpenOn } from "../features/plan/open";
 import { DayCard, LoopsStep, MovedStep, ReportsStep, TomorrowStart } from "./ReviewOpen";
 
 type Step = "today" | "loops" | "reports" | "moved" | "spending" | "energy" | "tomorrow";
@@ -82,16 +75,12 @@ const time = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Africa/Addis_Ababa",
 });
 
-/** The block day's review, before the switch to open days. */
+/**
+ * Open days (T-099): open loops, job reports and what moved come after the
+ * day. The block day's steps (ticking blocks, Still open, All the rest to
+ * tomorrow) are replaced by open days (T-105).
+ */
 const STEPS: [Step, string][] = [
-  ["today", "Today"],
-  ["spending", "Spending"],
-  ["energy", "Energy"],
-  ["tomorrow", "Tomorrow"],
-];
-
-/** Open days (T-099): open loops, job reports and what moved come after the day. */
-const OPEN_STEPS: [Step, string][] = [
   ["today", "Today"],
   ["loops", "Open loops"],
   ["reports", "Reports"],
@@ -104,18 +93,14 @@ const OPEN_STEPS: [Step, string][] = [
 /** The short form on a day off: money, energy, tomorrow's start. */
 const SHORT_STEPS = new Set<Step>(["spending", "energy", "tomorrow"]);
 
-const FOCUS_DONE_SQL = `
-  SELECT count(*) AS n FROM focus_sessions
-  WHERE kind = 'focus' AND outcome = 'completed' AND started_at >= ?1`;
-
 function save(date: string, values: Row) {
   return transact("user", reviewOps(date, values), "review");
 }
 
 /**
- * Night review (plan §3.9): four steps, about 7 taps, nothing needs the
- * network. On open days (T-099) seven: the day, open loops, job reports,
- * what moved, spending, energy and tomorrow's start.
+ * Night review (plan §3.9; open days, T-099): seven steps, nothing needs the
+ * network: the day, open loops, job reports, what moved, spending, energy and
+ * tomorrow's start.
  */
 export function Review({ onClose }: { onClose: () => void }) {
   // The review is for the logical day it started in, even past midnight.
@@ -123,8 +108,6 @@ export function Review({ onClose }: { onClose: () => void }) {
   const [today, dayStart] = todayParams(nowMs);
   const tomorrow = nextDate(today);
   const [chosen, setStep] = useState<Step>("today");
-  // Open days (ADR 0013, T-099) get the loops, reports and Moved steps.
-  const open = isOpenOn(useOpenSince(), today);
   // The Moved step packs the week; then closing the review needn't pack it again.
   const packed = useRef(false);
   // A day off (T-094: called off, marked off, away; not the rest day) gets
@@ -133,8 +116,7 @@ export function Review({ onClose }: { onClose: () => void }) {
   const dayRows = useLiveQuery<DayStatusRow>(dayStatusSql, [today]);
   const day = readDayStatus(today, dayRows.rows[0]);
   const short = !dayRows.loading && dayOff(day);
-  const all = open ? OPEN_STEPS : STEPS;
-  const steps = short ? all.filter(([n]) => SHORT_STEPS.has(n)) : all;
+  const steps = short ? STEPS.filter(([n]) => SHORT_STEPS.has(n)) : STEPS;
   // The short form starts at money: the day's steps are not among its steps.
   const step = short && !SHORT_STEPS.has(chosen) ? "spending" : chosen;
   const at = steps.findIndex(([n]) => n === step);
@@ -218,9 +200,7 @@ export function Review({ onClose }: { onClose: () => void }) {
           <TodayStep
             today={today}
             dayStart={dayStart}
-            tomorrow={tomorrow}
             nowMs={nowMs}
-            open={open}
             next={() => setStep(after("today"))}
           />
         )}
@@ -275,7 +255,6 @@ export function Review({ onClose }: { onClose: () => void }) {
           <TomorrowStep
             tomorrow={tomorrow}
             dayOff={short}
-            open={open}
             done={(mind) => void finish("done", mind ? { mind } : {})}
           />
         )}
@@ -285,13 +264,13 @@ export function Review({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * The short form's one task step (T-094): the day's open tasks move to
- * tomorrow in one tap. A day off is not a roll, so `carries` stays.
+ * The short form's one task step (T-094): the day's open tasks you dated
+ * move to tomorrow in one tap; the week packer moves the rest itself
+ * (`carryOps` skips them). A day off is not a roll, so `carries` stays.
  */
 function ShortCarry({ today, tomorrow }: { today: string; tomorrow: string }) {
-  const open = useLiveQuery<{ id: string; carries: number; due_at: number | null }>(OPEN_DUE_SQL, [
-    today,
-  ]);
+  const due = useLiveQuery<CarryTask & Row>(OPEN_DUE_SQL, [today]);
+  const open = { rows: due.rows.filter(carries) };
   if (open.rows.length === 0) return null;
   const count = open.rows.length;
   return (
@@ -313,31 +292,9 @@ const ENERGY: [number, string, string, Tone][] = [
   [3, "3", "good", "leaf"],
 ];
 
-/** Where a block of today got to, as Today's board counts it. */
-function blockState(block: BlockRow): string {
-  const progress = blockProgress(block);
-  if (progress.done) return "done";
-  if (block.status === "skipped") return "skipped";
-  if (progress.focusedMin > 0) return `${progress.focusedMin} of ${progress.lengthMin} min focused`;
-  return "planned";
-}
-
-/** Writes a tick on a block; ticking again takes it back. */
-function setBlockStatus(block: BlockRow, status: string) {
-  void transact(
-    "user",
-    [{ op: "update", table: "day_blocks", id: block.id, values: { status } }],
-    `review:block:${block.id}`,
-  );
-}
-
-/**
- * A block of the day as a small event card. With `tick`, it can be marked
- * done or skipped (plan §3.9 step 1); done counts focus the way Today does.
- */
-function BlockCard({ block, label, tick }: { block: BlockRow; label: string; tick?: boolean }) {
-  const progress = blockProgress(block);
-  const done = progress.done;
+/** A block of the day as a small event card; done counts focus the way the board does. */
+function BlockCard({ block, label }: { block: BlockRow; label: string }) {
+  const done = blockProgress(block).done;
   const skipped = block.status === "skipped";
   return (
     <li>
@@ -352,57 +309,23 @@ function BlockCard({ block, label, tick }: { block: BlockRow; label: string; tic
             <IconCheck size={14} />
           </span>
         )}
-        {tick && (
-          <span className="rv-block-ticks">
-            <Button
-              className="rv-pill"
-              aria-pressed={done}
-              aria-label={`${block.title}: ${done ? "not done" : "done"}`}
-              onClick={() => setBlockStatus(block, doneToggle(block))}
-            >
-              {done ? "Not done" : "Done"}
-            </Button>
-            {!done && (
-              <Button
-                className="rv-pill"
-                aria-pressed={skipped}
-                aria-label={`${block.title}: ${skipped ? "unskip" : "skip"}`}
-                onClick={() => setBlockStatus(block, skipToggle(block))}
-              >
-                {skipped ? "Unskip" : "Skip"}
-              </Button>
-            )}
-          </span>
-        )}
       </EventCard>
     </li>
   );
 }
 
+/** The day in one line and what got done; the week packer moves what is left. */
 function TodayStep({
   today,
   dayStart,
-  tomorrow,
   nowMs,
-  open,
   next,
 }: {
   today: string;
   dayStart: number;
-  tomorrow: string;
   nowMs: number;
-  /** Open days: the day in one line and what got done; the packer moves what is left. */
-  open: boolean;
   next: () => void;
 }) {
-  const blocks = useLiveQuery<BlockRow & Row>(TODAY_BLOCKS_SQL, [today]);
-  const stillOpen = useLiveQuery<{
-    id: string;
-    title: string;
-    carries: number;
-    due_date: string;
-    due_at: number | null;
-  }>(OPEN_DUE_SQL, [today]);
   const inbox = useLiveQuery<{ id: string; body: string }>(INBOX_TWO_SQL);
   const inboxTotal = useLiveQuery<{ n: number }>(INBOX_COUNT_SQL).rows[0]?.n ?? 0;
   const [lastSort, setLastSort] = useState<{ body: string; choice: SortChoice; undo: Op[] }>();
@@ -447,74 +370,11 @@ function TodayStep({
       }
     });
   };
-  const focus = useLiveQuery<{ n: number }>(FOCUS_DONE_SQL, [dayStart]);
-
-  const visible = blocks.rows.filter((b) => b.kind !== "rest");
-  const sessions = focus.rows[0]?.n ?? 0;
 
   return (
     <div className="rv-step-body">
       <div className="rv-grid">
-        {open ? (
-          <DayCard today={today} dayStart={dayStart} nowMs={nowMs} />
-        ) : (
-          <section className="card rv-card rv-wide" aria-labelledby="today-step">
-            <PanelHead
-              id="today-step"
-              icon={<IconClock size={18} />}
-              title="Today"
-              sub={`${sessions} focus session${sessions === 1 ? "" : "s"} done.`}
-            />
-            {visible.length === 0 ? (
-              <p className="empty">No blocks today. Blocks from your routine show here.</p>
-            ) : (
-              <ul className="rv-blocks">
-                {visible.map((block) => (
-                  <BlockCard
-                    key={block.id}
-                    block={block}
-                    label={`${time.format(block.start_at)} · ${blockState(block)}`}
-                    tick={block.kind !== "fixed" && !isReviewBlock(block)}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {!open && stillOpen.rows.length > 0 && (
-          <section className="card rv-card" aria-labelledby="still-open">
-            <PanelHead
-              id="still-open"
-              title="Still open"
-              sub="Tick what you did"
-              action={<span className="badge">{stillOpen.rows.length}</span>}
-            />
-            <ul className="task-rows">
-              {stillOpen.rows.map((task) => (
-                <li key={task.id} className="task">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={false}
-                      onChange={() =>
-                        void transact("user", [
-                          {
-                            op: "update",
-                            table: "task_items",
-                            id: task.id,
-                            values: { status: "done", completed_at: systemClock.now() },
-                          },
-                        ])
-                      }
-                    />
-                    <span>{task.title}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <DayCard today={today} dayStart={dayStart} nowMs={nowMs} />
 
         {(inbox.rows.length > 0 || lastSort) && (
           <section className="card rv-card" aria-labelledby="loose-ends">
@@ -577,15 +437,6 @@ function TodayStep({
       </div>
 
       <div className="rv-foot">
-        {!open && stillOpen.rows.length > 0 && (
-          <Button
-            onClick={() => {
-              void transact("user", carryOps(stillOpen.rows, tomorrow), "review").then(next);
-            }}
-          >
-            All the rest to tomorrow
-          </Button>
-        )}
         <Button primary onClick={next}>
           Next
         </Button>
@@ -738,8 +589,8 @@ function SpendingStep({
   );
 }
 
-/** A command that ran, with the undo of the replan it caused (F15), if any. */
-type Ran = CommandResult & { undoReplan?: Op[] };
+/** A command that ran. */
+type Ran = CommandResult;
 
 /**
  * Plain commands in the free text (time-first §1 rule 9), each against the
@@ -771,22 +622,6 @@ async function runCommands(
       continue;
     }
     if (result.ops.length > 0) await transact("user", result.ops, "review:command");
-    // A block moved onto the planner's blocks: they make room around it (F15).
-    const placed = result.ops.find(
-      (op) => op.table === "day_blocks" && op.op !== "delete" && "start_at" in op.values,
-    );
-    if (command.kind === "move" && placed && placed.op !== "delete") {
-      const undoReplan = await replanAround(
-        query,
-        (ops) => transact("system", ops, "day-plan"),
-        logicalDate(placed.values.start_at as number),
-        placed.id,
-        () => ulid(),
-        systemClock.now(),
-      );
-      done.push(undoReplan ? { ...result, undoReplan } : result);
-      continue;
-    }
     done.push(result);
   }
   return { done, rest };
@@ -795,13 +630,10 @@ async function runCommands(
 function TomorrowStep({
   tomorrow,
   dayOff,
-  open,
   done,
 }: {
   tomorrow: string;
   dayOff: boolean;
-  /** Open days: "Tomorrow starts with" in place of the Top 3. */
-  open: boolean;
   done: (mind: string) => void;
 }) {
   const start = logicalDayStart(tomorrow);
@@ -849,12 +681,7 @@ function TomorrowStep({
   const undo = (id: string) => {
     const entry = results.find((r) => r.id === id);
     if (!entry || entry.undone) return;
-    // The replan the command caused goes back as the system's, so its blocks
-    // aren't counted as yours (F15); then the command's own undo.
-    const undoReplan = entry.result.undoReplan;
-    void (undoReplan ? replanUndoOps(query, undoReplan) : Promise.resolve([]))
-      .then((ops) => (ops.length > 0 ? transact("system", ops, "day-plan") : undefined))
-      .then(() => transact("user", entry.result.undo, "review:command:undo"))
+    void transact("user", entry.result.undo, "review:command:undo")
       .then(() => setResults((old) => old.map((r) => (r.id === id ? { ...r, undone: true } : r))))
       .catch((error: unknown) =>
         setFailed(`Couldn't undo: ${error instanceof Error ? error.message : String(error)}`),
@@ -874,10 +701,6 @@ function TomorrowStep({
   }, [start]);
 
   const blocks = useLiveQuery<BlockRow & Row>(TODAY_BLOCKS_SQL, [tomorrow]);
-  const top = useLiveQuery<{ id: string; title: string }>(
-    todayTopSql,
-    todayParams(start + 60 * 60 * 1000),
-  );
 
   const tomorrowBlocks = blocks.rows.filter((b) => b.kind !== "rest");
 
@@ -889,11 +712,7 @@ function TomorrowStep({
           {!ready ? (
             <p className="meta">Planning tomorrow…</p>
           ) : tomorrowBlocks.length === 0 ? (
-            <p className="empty">
-              {open
-                ? "Nothing at a set time tomorrow."
-                : "No blocks for tomorrow yet. Blocks from your routine show here."}
-            </p>
+            <p className="empty">Nothing at a set time tomorrow.</p>
           ) : (
             <ul className="rv-blocks">
               {tomorrowBlocks.map((block) => (
@@ -906,17 +725,7 @@ function TomorrowStep({
             </ul>
           )}
         </section>
-        {ready && open && <TomorrowStart tomorrow={tomorrow} />}
-        {ready && !open && top.rows.length > 0 && (
-          <section className="card rv-card" aria-labelledby="tomorrow-top">
-            <PanelHead id="tomorrow-top" title="Top 3" />
-            <ol className="rv-top">
-              {top.rows.map((task) => (
-                <li key={task.id}>{task.title}</li>
-              ))}
-            </ol>
-          </section>
-        )}
+        {ready && <TomorrowStart tomorrow={tomorrow} />}
         <RollQuestion tomorrow={tomorrow} dayOff={dayOff} />
         <section className="card rv-card" aria-label="On your mind">
           <label className="field">

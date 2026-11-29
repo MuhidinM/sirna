@@ -1,0 +1,86 @@
+/**
+ * This week from the ledger (T-105; replaces the block forecast of T-069):
+ * each of the next 7 days with the open tasks the week packer gave it, as
+ * chips (ink first), and a load bar against a good day's capacity. Pure, plus
+ * the SQL it reads.
+ */
+import { shiftDate } from "./carry";
+
+/** Days the view shows: today and the six after it, as the ledger packs them. */
+export const WEEK_VIEW_DAYS = 7;
+
+/**
+ * Ledger slots of open tasks from ?1 to ?2 (logical dates), with the task's
+ * title and area colour, day by day, ink first.
+ */
+export const WEEK_LEDGER_SQL = `
+  SELECT l.logical_date AS day, l.task_id, l.minutes, l.ink, t.title, t.area_id, a.color
+  FROM ledger_slots AS l
+  JOIN task_items AS t ON t.id = l.task_id
+  LEFT JOIN area_items AS a ON a.id = t.area_id
+  WHERE l.logical_date BETWEEN ?1 AND ?2 AND t.deleted_at IS NULL AND t.status = 'todo'
+  ORDER BY l.logical_date, l.ink DESC, t.created_at, t.id`;
+
+export interface WeekLedgerRow {
+  day: string;
+  task_id: string;
+  minutes: number;
+  ink: number;
+  title: string;
+  area_id: string | null;
+  color: string | null;
+}
+
+export interface WeekChip {
+  taskId: string;
+  title: string;
+  minutes: number;
+  /** Set by you or a finish-by (ink), not a pencilled guess. */
+  ink: boolean;
+  color: string | null;
+}
+
+export interface WeekViewDay {
+  date: string;
+  chips: WeekChip[];
+  /** Minutes the ledger put on the day. */
+  minutes: number;
+  /** minutes / capacity, 0 with no capacity; above 1 is over. */
+  load: number;
+}
+
+/** The days from `today` on, each with its chips and load. */
+export function weekView(
+  rows: readonly WeekLedgerRow[],
+  today: string,
+  capacityMin: number,
+  days = WEEK_VIEW_DAYS,
+): WeekViewDay[] {
+  return Array.from({ length: days }, (_, index) => {
+    const date = shiftDate(today, index);
+    const chips = rows
+      .filter((row) => row.day === date)
+      .map((row) => ({
+        taskId: row.task_id,
+        title: row.title,
+        minutes: row.minutes,
+        ink: row.ink === 1,
+        color: row.color,
+      }));
+    const minutes = chips.reduce((sum, chip) => sum + chip.minutes, 0);
+    return { date, chips, minutes, load: capacityMin > 0 ? minutes / capacityMin : 0 };
+  });
+}
+
+/** "2 h 30 of 2 h 24": the bar's words; "Nothing packed" on an empty day. */
+export function loadText(day: Pick<WeekViewDay, "minutes">, capacityMin: number): string {
+  if (day.minutes === 0) return "Nothing packed";
+  return `${hours(day.minutes)} of ${hours(capacityMin)}`;
+}
+
+function hours(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, "0")}`;
+}

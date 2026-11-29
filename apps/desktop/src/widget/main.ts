@@ -1,7 +1,7 @@
 // The desktop mini widget (plan §3.16). Plain TypeScript, like the capture
-// box, to keep the one webview it costs small. It shows today's plan and the
-// timer, and Open brings up the main window. While a run is on, its lanes
-// stand in for the Top 3 with ▶/⏸, ✓, untick and + Add (T-085).
+// box, to keep the one webview it costs small. It shows the next run, Up next
+// and the timer, and Open brings up the main window. While a run is on, its
+// lanes stand in for Up next with ▶/⏸, ✓, untick and + Add (T-085).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -11,8 +11,7 @@ import "./widget.css";
 import { systemClock } from "../kernel/clock";
 import { query } from "../kernel/db";
 import { addNextLane, laneCommand, toggleLane } from "../features/focus/lanes";
-import { type BlockRow, TODAY_BLOCKS_SQL } from "../features/plan/now";
-import { todayParams, todayTopSql } from "../features/tasks/today";
+import { todayParams } from "../features/tasks/today";
 import { type BarRow, shotsParams, shotsSql } from "../features/forward/forward";
 import { applyTheme, cachedTheme } from "../theme/theme";
 import {
@@ -21,7 +20,6 @@ import {
   readDayStatus,
   targetRuns,
 } from "../features/plan/daymark";
-import { isOpenOn, OPEN_SINCE_SQL, readOpenSince } from "../features/plan/open";
 import { RUNS_TODAY_SQL, runsTodayParams } from "../features/plan/openToday";
 import { OFFER_ROWS, proposeRun, RUN_MIN } from "../features/focus/runPlan";
 import { type UpNextRow, upNextParams, upNextSql } from "../features/tasks/upNext";
@@ -60,8 +58,6 @@ const barsBox = $("widget-bars");
 const finishBox = $("widget-finish");
 const RING = 2 * Math.PI * 19;
 
-let blocks: BlockRow[] = [];
-let tasks: { title: string; status: string }[] = [];
 let pinned: { title: string | null; body: string } | null = null;
 let focus: WidgetFocus | null = null;
 let focusAt = 0;
@@ -76,8 +72,6 @@ function draw(): void {
       ? { ...focus, remaining_ms: Math.max(0, focus.remaining_ms - (performance.now() - focusAt)) }
       : focus;
   const view = widgetView({
-    blocks,
-    top: tasks,
     focus: shown,
     note: pinned,
     nowMs,
@@ -86,12 +80,8 @@ function draw(): void {
   });
   if (now) {
     now.textContent = view.now;
-    // Colour only: yellow while a block runs, cream for the next one.
-    now.dataset.state = view.now.startsWith("Now")
-      ? "now"
-      : view.now.startsWith("Next")
-        ? "next"
-        : "idle";
+    // Colour only: cream for the next run.
+    now.dataset.state = view.now.startsWith("Next") ? "next" : "idle";
   }
   if (timer) {
     timer.hidden = view.timer === null;
@@ -116,13 +106,12 @@ function draw(): void {
     finishBox.hidden = view.finish === "";
     finishBox.textContent = view.finish;
   }
-  if (top) top.setAttribute("aria-label", openDay ? "Up next" : "Top 3");
 }
 
 /** Lists are rebuilt only when they change, so a screen reader keeps its place. */
 let lastLists = "";
 function drawLists(view: ReturnType<typeof widgetView>): void {
-  const key = JSON.stringify([view.top, view.lanes, view.note, openDay !== null]);
+  const key = JSON.stringify([view.top, view.lanes, view.note]);
   if (key === lastLists) return;
   lastLists = key;
   if (lanesBox) lanesBox.hidden = view.lanes === null;
@@ -146,7 +135,7 @@ function drawLists(view: ReturnType<typeof widgetView>): void {
         : [
             Object.assign(document.createElement("li"), {
               className: "empty",
-              textContent: openDay ? "Nothing up next." : "No Top 3 yet. Pick them on Today.",
+              textContent: openDay ? "Nothing up next." : "",
             }),
           ]),
     );
@@ -251,35 +240,26 @@ add?.addEventListener("click", () => {
 async function loadData(): Promise<void> {
   const nowMs = systemClock.now();
   const [date, dayStart] = todayParams(nowMs);
-  const [rows, top3, notes, day, forward, since] = await Promise.all([
-    query<BlockRow & Record<string, string | number | null>>(TODAY_BLOCKS_SQL, [date]),
-    query<{ title: string; status: string }>(todayTopSql, [date, dayStart]),
+  const [notes, day, forward, next, runs] = await Promise.all([
     query<{ title: string | null; body: string }>(NOTE_SQL),
     query<DayStatusRow>(dayStatusSql, [date]),
     query<BarRow>(shotsSql, shotsParams(nowMs)),
-    query<{ value_json: string }>(OPEN_SINCE_SQL),
+    query<UpNextRow>(upNextSql, upNextParams(nowMs, OFFER_ROWS)),
+    query<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart)),
   ]);
   const status = readDayStatus(date, day[0]);
   drawDay(dayButton(status));
-  blocks = rows;
-  tasks = top3;
   pinned = notes[0] ?? null;
   bars = forward;
-  // Open days (T-099): the next run, Up next and the finish line. Up next's
-  // proposal here leaves out the anchor cut; the run sheet and tray apply it.
-  if (isOpenOn(readOpenSince(since[0]?.value_json), date)) {
-    const [next, runs] = await Promise.all([
-      query<UpNextRow>(upNextSql, upNextParams(nowMs, OFFER_ROWS)),
-      query<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart)),
-    ]);
-    const picked = new Set(proposeRun(next, RUN_MIN));
-    openDay = {
-      proposal: next.filter((task) => picked.has(task.id)),
-      upNext: next,
-      runs: runs[0]?.n ?? 0,
-      target: targetRuns(status),
-    };
-  } else openDay = null;
+  // The next run, Up next and the finish line (T-099). Up next's proposal
+  // here leaves out the anchor cut; the run sheet and tray apply it.
+  const picked = new Set(proposeRun(next, RUN_MIN));
+  openDay = {
+    proposal: next.filter((task) => picked.has(task.id)),
+    upNext: next,
+    runs: runs[0]?.n ?? 0,
+    target: targetRuns(status),
+  };
   draw();
 }
 

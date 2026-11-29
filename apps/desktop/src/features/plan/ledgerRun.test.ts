@@ -16,7 +16,7 @@ import {
 } from "./ledgerRun";
 import { switchToOpen } from "./open";
 import { DEFAULT_ANSWERS, type Weekday } from "./routine";
-import { setupOps } from "./setup";
+import { setupOps } from "../../test/blockSetup";
 
 // Monday 30 Nov 2026, 02:30 in Addis: still Sunday's logical day (it starts at 03:00).
 const BEFORE_THREE = Date.parse("2026-11-30T02:30:00+03:00");

@@ -166,59 +166,23 @@
   text-align: center;
 }
 
-/* Tasks that won't make their deadline. */
-.plan-week .pw-late {
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  border-radius: var(--radius-tile);
-  background: var(--pink-soft);
-  color: var(--on-loud);
+/* A day's load against a good day; past it, the bar turns pink. */
+.plan-week .pw-load {
+  height: 6px;
+  margin: 0 var(--space-1);
+  border-radius: 3px;
+  background: var(--canvas-line);
+  overflow: hidden;
 }
 
-.plan-week .pw-late-lead {
-  margin: 0 0 var(--space-2);
-  font-weight: 600;
+.plan-week .pw-load > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--leaf);
 }
 
-.plan-week .pw-late-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) 0;
-  border-top: 1.5px dashed color-mix(in srgb, var(--pink) 35%, transparent);
-}
-
-.plan-week .pw-late-row:first-child {
-  border-top: 0;
-}
-
-.plan-week .pw-late-text {
-  flex: 1 1 220px;
-  min-width: 0;
-}
-
-.plan-week .pw-late .meta {
-  color: var(--pink-soft-ink);
-}
-
-.plan-week .pw-late .btn {
-  background: var(--canvas);
-}
-
-.plan-week .pw-late .btn:hover {
-  background: var(--cream);
-}
-
-.plan-week .pw-late .error {
-  flex-basis: 100%;
-}
-
-.plan-week .pw-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
+.plan-week .pw-load.over > span {
   background: var(--pink);
 }
 
