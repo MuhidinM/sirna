@@ -23,7 +23,8 @@ export type SecretName = (typeof SECRETS)[number]["name"];
 export const SETTINGS_SQL = `SELECT key, value_json FROM core_settings
   WHERE key IN ('focus.daily_cap_min', 'focus.dnd', 'ui.theme')`;
 
-export const DEFAULT_CAP_MIN = 240;
+/** guard::DEFAULT_CAP_MIN: 7 h, every run counted (T-089). */
+export const DEFAULT_CAP_MIN = 420;
 export const MIN_CAP_MIN = 30;
 export const MAX_CAP_MIN = 720;
 
