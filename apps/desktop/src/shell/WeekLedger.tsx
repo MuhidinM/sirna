@@ -4,9 +4,22 @@ import { type DragEvent, type KeyboardEvent, useEffect, useState } from "react";
 import { systemClock } from "../kernel/clock";
 import { showDate } from "../kernel/dates";
 import { type Op, query, transact } from "../kernel/db";
+import {
+  applyAndPack,
+  type FinishByDeps,
+  type FinishByUndo,
+  undoFinishBy,
+} from "../features/plan/finishBy";
 import { shiftDate } from "../features/plan/carry";
 import { type LateTask } from "../features/plan/ledger";
-import { ledgerDebug, replaceLedger, runLedger, serialLedger } from "../features/plan/ledgerRun";
+import {
+  jobWeekdays,
+  ledgerDebug,
+  replaceLedger,
+  runLedger,
+  serialLedger,
+  SETUP_ANSWERS_SQL,
+} from "../features/plan/ledgerRun";
 import { formatMinutes } from "../features/plan/now";
 import {
   loadText,
@@ -33,6 +46,8 @@ export interface WeekPack {
   /** Tasks that won't make their finish-by. */
   late: LateTask[];
   workWeekdays: ReadonlySet<number>;
+  /** Each job's own days from setup; a job not in it works `workWeekdays`. */
+  jobDays: ReadonlyMap<string, ReadonlySet<number>>;
   reportDaily: ReadonlySet<string>;
 }
 
@@ -58,13 +73,17 @@ export function useWeek(today: string): WeekData {
   useEffect(() => {
     let live = true;
     const load = () =>
-      void ledgerDebug(query, systemClock.now())
-        .then((run) => {
+      void Promise.all([
+        ledgerDebug(query, systemClock.now()),
+        query<{ value_json: string | null }>(SETUP_ANSWERS_SQL),
+      ])
+        .then(([run, answers]) => {
           if (!live) return;
           setPack({
             capacities: new Map(run.input.days.map((day) => [day.date, day.capacityMin])),
             late: run.late,
             workWeekdays: run.input.workWeekdays,
+            jobDays: jobWeekdays(answers[0]?.value_json),
             reportDaily: run.input.reportDaily,
           });
         })
@@ -95,15 +114,30 @@ export function repack(): Promise<unknown> {
   return serialLedger(() => runLedger(query, replaceLedger, systemClock.now()));
 }
 
+const deps: FinishByDeps = {
+  query,
+  transact: (ops, context) => transact("user", ops, context),
+  write: replaceLedger,
+};
+
 /**
- * Moves tasks to a day as your choice and packs the week again. Resolves to
- * the ops that put them back (run them, then `repack`).
+ * Writes `ops` and packs the week again, keeping the ledger as it was: the
+ * undo (`undoChange`) puts back the rows and every slot, so a moved task
+ * goes back to its old day, not wherever a repack would leave it.
  */
-export async function moveTasks(tasks: readonly Placed[], to: string): Promise<Op[]> {
+export function changeAndPack(ops: Op[], undo: Op[], context: string): Promise<FinishByUndo> {
+  return applyAndPack(deps, ops, undo, context, systemClock.now());
+}
+
+/** Undoes `changeAndPack`: the rows, then the ledger as it was (or a fresh pack if it ran since). */
+export function undoChange(undo: FinishByUndo): Promise<void> {
+  return undoFinishBy(deps, undo, systemClock.now());
+}
+
+/** Moves tasks to a day as your choice and packs the week again; resolves to the undo. */
+export function moveTasks(tasks: readonly Placed[], to: string): Promise<FinishByUndo> {
   const { ops, undo } = movesOps(tasks, to);
-  await transact("user", ops, `week:move:${to}`);
-  await repack().catch(() => undefined);
-  return undo;
+  return changeAndPack(ops, undo, `week:move:${to}`);
 }
 
 /**
@@ -131,7 +165,7 @@ export function WeekLedger({
   const [menu, setMenu] = useState<string | null>(null);
   const [finishing, setFinishing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [done, setDone] = useState<{ said: string; undo: Op[] } | null>(null);
+  const [done, setDone] = useState<{ said: string; undo: FinishByUndo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dates = days.map((day) => day.date);
 
@@ -151,11 +185,9 @@ export function WeekLedger({
   };
   const undo = () => {
     if (!done) return;
-    const ops = done.undo;
+    const was = done.undo;
     setDone(null);
-    transact("user", ops, "week:move:undo")
-      .then(() => repack())
-      .catch((failure: unknown) => setError(`Couldn't undo: ${String(failure)}`));
+    undoChange(was).catch((failure: unknown) => setError(`Couldn't undo: ${String(failure)}`));
   };
   const onDrop = (date: string) => (event: DragEvent<HTMLElement>) => {
     event.preventDefault();

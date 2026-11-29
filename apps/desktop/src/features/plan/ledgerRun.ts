@@ -87,6 +87,32 @@ export const LEDGER_RAN_SQL = "SELECT MAX(computed_at) AS at FROM ledger_slots";
 const DEFAULT_WORK_WEEKDAYS = [1, 2, 3, 4, 5];
 
 /**
+ * Each job's own workdays, as setup saved them (ISO weekdays). A job with no
+ * saved days is left out: it works your workdays (`workWeekdays`).
+ */
+export function jobWeekdays(answersJson: string | null | undefined): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  try {
+    const answers: unknown = answersJson ? JSON.parse(answersJson) : undefined;
+    const jobs = (answers as { jobs?: unknown } | undefined)?.jobs;
+    if (!Array.isArray(jobs)) return out;
+    for (const job of jobs as { areaId?: unknown; days?: unknown }[]) {
+      if (typeof job.areaId !== "string" || !Array.isArray(job.days)) continue;
+      const days = new Set(
+        (job.days as unknown[]).filter(
+          (day): day is number =>
+            typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 7,
+        ),
+      );
+      if (days.size > 0) out.set(job.areaId, days);
+    }
+  } catch {
+    // Unreadable answers: every job works your workdays.
+  }
+  return out;
+}
+
+/**
  * Your workdays: the days setup saved for the active jobs, else the days a
  * job has routine time (before open days), else Monday to Friday. Open days
  * keep no job hours in the routine (ADR 0013), so the saved days come first.

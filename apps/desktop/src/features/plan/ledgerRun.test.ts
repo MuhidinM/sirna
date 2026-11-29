@@ -9,6 +9,7 @@ import { type Query } from "./dayplan";
 import { type LedgerSlot } from "./ledger";
 import {
   ensureLedger,
+  jobWeekdays,
   loadPackInput,
   runLedger,
   weekCapacities,
@@ -134,6 +135,17 @@ describe("loadPackInput", () => {
     expect([...workWeekdays(saved, [], [3, 4])].sort()).toEqual([3, 4]);
     expect([...workWeekdays("not json", ["joba"], [])].sort()).toEqual([1, 2, 3, 4, 5]);
     expect([...workWeekdays(null, [], [])].sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("reads each job's own saved days; a job without them is left out", () => {
+    const saved = JSON.stringify({
+      jobs: [{ areaId: "joba", days: [1, 3, 9, "x"] }, { areaId: "jobb", days: [] }, { days: [2] }],
+    });
+    expect([...jobWeekdays(saved)].map(([id, days]) => [id, [...days].sort()])).toEqual([
+      ["joba", [1, 3]],
+    ]);
+    expect(jobWeekdays("not json").size).toBe(0);
+    expect(jobWeekdays(null).size).toBe(0);
   });
 
   it("uses the good-day setting, away days and time already told", async () => {

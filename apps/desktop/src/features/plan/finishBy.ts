@@ -291,6 +291,41 @@ export function applyFinishBy(
   nowMs: number,
   make?: FinishByMake,
 ): Promise<FinishByUndo> {
+  const block = make?.blockId;
+  const ops: Op[] = make
+    ? [
+        {
+          op: "insert",
+          table: "task_items",
+          id: task.id,
+          values: { ...make.values, finish_by: date },
+        },
+      ]
+    : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: date } }];
+  if (block)
+    ops.push({ op: "update", table: "day_blocks", id: block, values: { task_id: task.id } });
+  const undo: Op[] = make
+    ? [{ op: "delete", table: "task_items", id: task.id }]
+    : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: task.finishBy } }];
+  if (block)
+    undo.unshift({ op: "update", table: "day_blocks", id: block, values: { task_id: null } });
+  return applyAndPack(deps, ops, undo, `finish-by:${task.id}:${nowMs}`, nowMs);
+}
+
+/**
+ * Writes `ops` in one transaction, then packs the week again and stores it,
+ * keeping the ledger as it was so one undo (undoFinishBy) puts back both the
+ * rows and the ledger, ink included. A repack alone can't: the packer keeps
+ * a task's last slot while it fits, so a moved task would stay moved. A
+ * failed run after the save still returns the undo (`packedAt` null).
+ */
+export function applyAndPack(
+  deps: FinishByDeps,
+  ops: Op[],
+  undo: Op[],
+  context: string,
+  nowMs: number,
+): Promise<FinishByUndo> {
   return serialLedger(async () => {
     const rows = await deps.query<LedgerRow>(LEDGER_SQL);
     const slots = rows.map((row) => ({
@@ -299,39 +334,21 @@ export function applyFinishBy(
       minutes: row.minutes,
       ink: row.ink === 1,
     }));
-    const block = make?.blockId;
-    const ops: Op[] = make
-      ? [
-          {
-            op: "insert",
-            table: "task_items",
-            id: task.id,
-            values: { ...make.values, finish_by: date },
-          },
-        ]
-      : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: date } }];
-    if (block)
-      ops.push({ op: "update", table: "day_blocks", id: block, values: { task_id: task.id } });
-    const context = `finish-by:${task.id}:${nowMs}`;
     await deps.transact(ops, context);
-    const undo: Op[] = make
-      ? [{ op: "delete", table: "task_items", id: task.id }]
-      : [{ op: "update", table: "task_items", id: task.id, values: { finish_by: task.finishBy } }];
-    if (block)
-      undo.unshift({ op: "update", table: "day_blocks", id: block, values: { task_id: null } });
     let packedAt: number | null = null;
     try {
       await runLedger(deps.query, deps.write, nowMs);
       packedAt = await ledgerRanAt(deps.query);
     } catch (failure) {
-      console.error("could not pack the week after a finish-by", failure);
+      console.error("could not pack the week after a change", failure);
     }
     return { ops: undo, slots, context, packedAt };
   });
 }
 
 /**
- * Puts the finish-by back, and the ledger as it was before, ink included: the
+ * Puts the finish-by (or any change applyAndPack made) back, and the ledger as
+ * it was before, ink included: the
  * ledger has no undo of its own (ledger_replace), so the old rows are kept.
  * When another run stored the ledger since (another finish-by, a day's first
  * open), those rows are stale, so the week is packed again instead.

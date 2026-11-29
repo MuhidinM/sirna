@@ -15,7 +15,7 @@ export const WEEK_VIEW_DAYS = 7;
  */
 export const WEEK_LEDGER_SQL = `
   SELECT l.logical_date AS day, l.task_id, l.minutes, l.ink, t.title, t.area_id, a.color,
-         t.planned_date, t.planned_by, t.finish_by
+         t.planned_date, t.planned_by, t.finish_by, t.due_date, t.parent_id
   FROM ledger_slots AS l
   JOIN task_items AS t ON t.id = l.task_id
   LEFT JOIN area_items AS a ON a.id = t.area_id
@@ -33,17 +33,26 @@ export interface WeekLedgerRow {
   planned_date?: string | null;
   planned_by?: string | null;
   finish_by?: string | null;
+  due_date?: string | null;
+  parent_id?: string | null;
 }
 
 export interface WeekChip {
   taskId: string;
   title: string;
   minutes: number;
-  /** Set by you or a finish-by (ink), not a pencilled guess. */
+  /**
+   * On an ink day (today or tomorrow), which the next run keeps as it is;
+   * later days are pencil and re-flow. Not who placed it: a task you put on
+   * a pencil day is still pencil here (its planned_by says it is yours).
+   */
   ink: boolean;
   color: string | null;
   areaId?: string | null;
   finishBy?: string | null;
+  dueDate?: string | null;
+  /** A step of a split task: it keeps its order after the step before it. */
+  parentId?: string | null;
 }
 
 export interface WeekViewDay {
@@ -76,6 +85,8 @@ export function weekView(
         color: row.color,
         areaId: row.area_id,
         finishBy: row.finish_by ?? null,
+        dueDate: row.due_date ?? null,
+        parentId: row.parent_id ?? null,
       }));
     const minutes = chips.reduce((sum, chip) => sum + chip.minutes, 0);
     const capacityMin = capacities.get(date) ?? null;

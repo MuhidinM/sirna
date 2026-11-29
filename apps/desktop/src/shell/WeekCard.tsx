@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { systemClock } from "../kernel/clock";
 import { logicalDate, showDate } from "../kernel/dates";
-import { type Op, query, transact } from "../kernel/db";
+import { query, transact } from "../kernel/db";
 import { formatAmount, formatWhole, parseAmount } from "../kernel/money";
 import { ask } from "../features/ai/ask";
 import { STRICT_SQL, strictOrNull } from "../features/ai/strict";
@@ -35,6 +35,7 @@ import {
   DISMISSED_KEY,
   finishLineDays,
   firstOpen,
+  isOver,
   type Job,
   jobGaps,
   jobSplit,
@@ -70,7 +71,7 @@ import { shiftDate } from "../features/plan/dayplan";
 import { overCap, weekSummary } from "../features/dashboard/insights";
 import { InsightList } from "./Insights";
 import { MonthReviewCard } from "./Money";
-import { repack, useWeek, type WeekData, WeekLedger } from "./WeekLedger";
+import { changeAndPack, undoChange, useWeek, type WeekData, WeekLedger } from "./WeekLedger";
 import { PlanWeek } from "./PlanWeek";
 import { SundayPanel } from "./Sunday";
 import { IconChart, IconClock, IconMoney, IconPlan, IconProjects } from "./icons";
@@ -338,7 +339,7 @@ function NextWeekCard({
   today: string;
 }) {
   const pack = week.pack;
-  const gaps = pack ? jobGaps(week.days, jobs, pack.workWeekdays) : [];
+  const gaps = pack ? jobGaps(week.days, jobs, pack.workWeekdays, pack.jobDays) : [];
   const split = jobSplit(week.days, jobs);
   const over = totals.overDays.length > 0;
   return (
@@ -362,7 +363,7 @@ function NextWeekCard({
             {week.days.map((day) => (
               <li
                 key={day.date}
-                className={day.load > 1 ? "over" : day.capacityMin === 0 ? "off" : undefined}
+                className={isOver(day) ? "over" : day.capacityMin === 0 ? "off" : undefined}
                 title={`${dayShort(day.date)}: ${hoursLabel(day.minutes)}${day.capacityMin != null ? ` of ${hoursLabel(day.capacityMin)}` : ""}`}
               >
                 <span className="pw-mini-bar">
@@ -374,8 +375,8 @@ function NextWeekCard({
           </ol>
           {over && (
             <p className="warn-text">
-              Over on {totals.overDays.map(dayShort).join(", ")}: the packer moves what doesn&apos;t
-              fit tonight.
+              Over on {totals.overDays.map(dayShort).join(", ")}. Move a task to a lighter day in
+              Plan next week; today and tomorrow keep what they hold.
             </p>
           )}
           {pack.late.length > 0 && (
@@ -421,27 +422,45 @@ function NextWeekCard({
   );
 }
 
-/** One change from the ledger's week: Apply (with Undo) or No; a note only says OK. */
+/** A change that was applied, with what puts it back. */
+interface Applied {
+  undo: () => Promise<unknown>;
+}
+
+/**
+ * One change from the ledger's week: Apply or No; a note only says OK. Once
+ * applied, its key is answered and the next change shows, so the applied
+ * one's Undo lives in the page (`applied`), not in this panel's state.
+ */
 function OneChange({
   change,
   monday,
   saved,
+  applied,
+  onApplied,
 }: {
-  change: Change;
+  change: Change | null;
   monday: string;
   saved: string | undefined;
+  applied: Applied | null;
+  onApplied: (applied: Applied | null) => void;
 }) {
-  const [undo, setUndo] = useState<{ ops: Op[]; repack: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fail = (failure: unknown) =>
     setError(`Couldn't save: ${failure instanceof Error ? failure.message : String(failure)}`);
-  const answer = () => transact("user", answerOps(saved, monday, change.key), "settings");
-  const apply = () => {
+  const answer = (key: string) => transact("user", answerOps(saved, monday, key), "settings");
+  const apply = (change: Change) => {
     setError(null);
-    transact("user", [...change.apply, ...answerOps(saved, monday, change.key)], `week:${monday}`)
-      .then(() => (change.repack ? repack() : undefined))
-      .then(() => setUndo({ ops: change.undo, repack: change.repack }))
-      .catch(fail);
+    const ops = [...change.apply, ...answerOps(saved, monday, change.key)];
+    const context = `week:${monday}:${change.key}`;
+    const done: Promise<Applied> = change.repack
+      ? changeAndPack(ops, change.undo, context).then((undo) => ({
+          undo: () => undoChange(undo),
+        }))
+      : transact("user", ops, context).then(() => ({
+          undo: () => transact("user", change.undo, `${context}:undo`),
+        }));
+    done.then(onApplied).catch(fail);
   };
   return (
     <section className="panel one-change" aria-labelledby="change">
@@ -451,37 +470,39 @@ function OneChange({
         title="One change"
         sub="For the days ahead"
       />
-      {undo && (
+      {applied && (
         <p className="meta" role="status">
           Done.{" "}
           <button
             type="button"
             className="link-btn"
             onClick={() => {
-              const was = undo;
-              setUndo(null);
-              transact("user", was.ops, `week:${monday}:undo`)
-                .then(() => (was.repack ? repack() : undefined))
-                .catch(fail);
+              const was = applied;
+              onApplied(null);
+              was.undo().catch(fail);
             }}
           >
             Undo
           </button>
         </p>
       )}
-      <p>{change.text}</p>
-      <div className="pw-actions">
-        {change.apply.length > 0 ? (
-          <>
-            <Button className="btn-orange" onClick={apply}>
-              Apply
-            </Button>
-            <Button onClick={() => void answer().catch(fail)}>No</Button>
-          </>
-        ) : (
-          <Button onClick={() => void answer().catch(fail)}>OK</Button>
-        )}
-      </div>
+      {change && (
+        <>
+          <p>{change.text}</p>
+          <div className="pw-actions">
+            {change.apply.length > 0 ? (
+              <>
+                <Button className="btn-orange" onClick={() => apply(change)}>
+                  Apply
+                </Button>
+                <Button onClick={() => void answer(change.key).catch(fail)}>No</Button>
+              </>
+            ) : (
+              <Button onClick={() => void answer(change.key).catch(fail)}>OK</Button>
+            )}
+          </div>
+        </>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -554,6 +575,7 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
   const settings = useLiveQuery<{ key: string; value_json: string }>(SETTINGS_SQL);
   const rateRows = useLiveQuery<{ value_json: string }>(RATES_SQL);
   const [error, setError] = useState<string | null>(null);
+  const [applied, setApplied] = useState<Applied | null>(null);
 
   const weekMostlyDone = isoWeekday(today) >= 5;
   const setting = (key: string) => settings.rows.find((row) => row.key === key)?.value_json;
@@ -562,7 +584,7 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
     ? firstOpen(
         suggestions({
           days: week.days,
-          gaps: jobGaps(week.days, jobs, week.pack.workWeekdays),
+          gaps: jobGaps(week.days, jobs, week.pack.workWeekdays, week.pack.jobDays),
           bars: bars.rows,
           calib: calib ?? [],
           placed: week.placed,
@@ -596,12 +618,13 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
       <div className="layout-split">
         <aside className="side" aria-label="The week at a glance">
           <NextWeekCard week={week} totals={totals} jobs={jobs} today={today} />
-          {change && (
+          {(change || applied) && (
             <OneChange
-              key={change.key}
               change={change}
               monday={monday}
               saved={setting(DISMISSED_KEY)}
+              applied={applied}
+              onApplied={setApplied}
             />
           )}
           <MonthPanel today={today} />

@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 
 import { systemClock } from "../kernel/clock";
 import { showDate } from "../kernel/dates";
-import { commitCapture, type Op, query, replaceCapture, transact, undoCapture } from "../kernel/db";
+import { commitCapture, query, replaceCapture, undoCapture } from "../kernel/db";
 import { ulid } from "../kernel/ulid";
 import { provider } from "../features/ai/ask";
 import { isStrict, STRICT_SQL } from "../features/ai/strict";
@@ -30,6 +30,7 @@ import {
 } from "../capture/smart";
 import { type ClockStyle } from "../capture/when";
 import { shiftDate } from "../features/plan/carry";
+import { type FinishByUndo } from "../features/plan/finishBy";
 import { loadPackInput } from "../features/plan/ledgerRun";
 import { formatMinutes } from "../features/plan/now";
 import { DAY_TOP_SQL, firstOnOps, type TopPin } from "../features/review/loops";
@@ -38,7 +39,7 @@ import { type DumpRead, dumpLines, dumpRows, readDumpLine, smartOps } from "../f
 import { moveOps } from "../features/week/model";
 import { ForwardBars, ForwardSettings } from "./Forward";
 import { LooseEnds, WeekOutcomes } from "./WeekAhead";
-import { repack, type WeekData, WeekLedger } from "./WeekLedger";
+import { changeAndPack, repack, undoChange, type WeekData, WeekLedger } from "./WeekLedger";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
@@ -246,6 +247,25 @@ function DumpStep({ today, onDone }: { today: string; onDone: () => void }) {
     }
   };
 
+  /**
+   * Back to the text: the notes this read saved for the AI's lines come out
+   * again, so reading the text again doesn't leave a second copy behind.
+   */
+  const back = async () => {
+    if (!lines || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (const line of [...lines].reverse())
+        if (line.rawId !== undefined) await undoCapture(line.rawId);
+      setLines(null);
+    } catch (failure) {
+      setError(typeof failure === "string" ? failure : `Couldn't go back: ${String(failure)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggle = (index: number, row?: number) =>
     setLines((now) =>
       now
@@ -277,7 +297,7 @@ function DumpStep({ today, onDone }: { today: string; onDone: () => void }) {
               void accept();
             } else if (event.key === "Escape") {
               event.preventDefault();
-              setLines(null);
+              void back();
             }
           }}
         >
@@ -323,10 +343,13 @@ function DumpStep({ today, onDone }: { today: string; onDone: () => void }) {
             >
               {busy ? "Saving…" : "Save these ⌃⏎"}
             </Button>
-            <Button onClick={() => setLines(null)}>Back to the text</Button>
+            <Button disabled={busy} onClick={() => void back()}>
+              Back to the text
+            </Button>
           </div>
           <p className="meta">
-            Lines read by the AI are already kept as notes; saving swaps a note for its rows.
+            Lines read by the AI are already kept as notes; saving swaps a note for its rows, and
+            going back to the text takes them out.
           </p>
         </div>
       ) : (
@@ -388,7 +411,7 @@ function DumpStep({ today, onDone }: { today: string; onDone: () => void }) {
 function StartsWith({ today, week }: { today: string; week: WeekData }) {
   const date = shiftDate(today, 1);
   const top = useLiveQuery<TopPin & Record<string, string | number>>(DAY_TOP_SQL, [date]);
-  const [done, setDone] = useState<{ title: string; undo: Op[] } | null>(null);
+  const [done, setDone] = useState<{ title: string; undo: FinishByUndo } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const that = week.days.find((day) => day.date === date);
   const later = week.days.filter((day) => day.date > date).flatMap((day) => day.chips);
@@ -399,18 +422,15 @@ function StartsWith({ today, week }: { today: string; week: WeekData }) {
     // From a later day, the task comes to that day too, as your choice.
     const move = from !== date && placed ? moveOps(placed, date) : { ops: [], undo: [] };
     setError(null);
-    transact("user", [...move.ops, ...first.ops], `week:first:${date}`)
-      .then(() => repack())
-      .then(() => setDone({ title, undo: [...first.undo, ...move.undo] }))
+    changeAndPack([...move.ops, ...first.ops], [...first.undo, ...move.undo], `week:first:${date}`)
+      .then((undo) => setDone({ title, undo }))
       .catch((failure: unknown) => setError(`Couldn't pin it: ${String(failure)}`));
   };
   const undo = () => {
     if (!done) return;
-    const ops = done.undo;
+    const was = done.undo;
     setDone(null);
-    transact("user", ops, `week:first:${date}:undo`)
-      .then(() => repack())
-      .catch((failure: unknown) => setError(`Couldn't undo: ${String(failure)}`));
+    undoChange(was).catch((failure: unknown) => setError(`Couldn't undo: ${String(failure)}`));
   };
   const choice = (chip: { taskId: string; title: string; minutes: number }, from: string) => (
     <li key={chip.taskId}>

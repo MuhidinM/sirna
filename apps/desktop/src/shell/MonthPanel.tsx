@@ -40,8 +40,6 @@ const SHOW: {
   },
 ];
 
-const DUE_SQL = MONTH_DUE_SQL;
-
 const RULES_SQL = `
   SELECT kind, name, amount_minor, rule_json FROM money_regulars
   WHERE deleted_at IS NULL AND active = 1
@@ -64,7 +62,7 @@ export function MonthPanel({
   const [picked, setPicked] = useState<string | null>(null);
   const to = shiftMonth(month, 1);
   const end = new Date(Date.parse(`${to}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-  const due = useLiveQuery<{ day: string; title: string }>(DUE_SQL, [month, end]);
+  const due = useLiveQuery<{ day: string; title: string }>(MONTH_DUE_SQL, [month, end]);
   const rules = useLiveQuery<{
     kind: string;
     name: string;

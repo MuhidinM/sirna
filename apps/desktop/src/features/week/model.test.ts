@@ -112,6 +112,18 @@ describe("jobs on each workday", () => {
     ]);
   });
 
+  it("checks each job against its own days when setup saved them", () => {
+    // Job B works Mon, Tue and Thu: Wed is not a gap for it. Job A works Mon–Sat:
+    // Sat is.
+    const own = new Map([
+      ["jobb", new Set([1, 2, 4])],
+      ["joba", new Set([1, 2, 3, 4, 5, 6])],
+    ]);
+    expect(jobGaps(days, JOBS, WORKDAYS, own)).toEqual([
+      { date: "2026-12-05", jobId: "joba", name: "Job A" },
+    ]);
+  });
+
   it("splits the week's minutes and days per job", () => {
     expect(jobSplit(days, JOBS)).toEqual([
       { jobId: "joba", name: "Job A", minutes: 450, days: 5 },
@@ -181,13 +193,102 @@ describe("one change", () => {
     });
   });
 
-  it("doesn't move ink, nor to a day without the room", () => {
-    const tight = weekView(
-      [slot("2026-11-30", "i1", 300, "joba", 1)],
-      TODAY,
-      new Map([["2026-11-30", 240]]),
-    );
+  it("doesn't move a task you placed, nor to a day without the room", () => {
+    const caps = new Map([
+      ["2026-11-30", 240],
+      ["2026-12-01", 240],
+    ]);
+    const tight = weekView([slot("2026-11-30", "i1", 300, "joba", 1)], TODAY, caps);
+    const yours = new Map<string, Placed>([
+      ["i1", { id: "i1", planned_date: "2026-11-30", planned_by: "user" }],
+    ]);
+    expect(overMove(tight, yours)).toBeNull();
+    // Packed (not yours), it may move, ink day or not, but Tue has no room for 300.
     expect(overMove(tight, new Map())).toBeNull();
+  });
+
+  it("moves a task the packer put on an ink day (today or tomorrow)", () => {
+    const week = weekView(
+      [slot("2026-11-30", "p1", 200, null, 1), slot("2026-11-30", "p2", 60, null, 1)],
+      TODAY,
+      new Map([
+        ["2026-11-30", 200],
+        ["2026-12-01", 240],
+      ]),
+    );
+    expect(overMove(week, new Map())).toMatchObject({
+      from: "2026-11-30",
+      to: "2026-12-01",
+      tasks: [{ id: "p2" }],
+    });
+  });
+
+  it("counts a day over only by 15 min or more, as the packer does", () => {
+    const caps = new Map([
+      ["2026-11-30", 240],
+      ["2026-12-01", 240],
+    ]);
+    const near = weekView([slot("2026-11-30", "x", 250, null)], TODAY, caps);
+    expect(weekTotals(near).overDays).toEqual([]);
+    expect(overMove(near, new Map())).toBeNull();
+    const past = weekView([slot("2026-11-30", "x", 255, null)], TODAY, caps);
+    expect(weekTotals(past).overDays).toEqual(["2026-11-30"]);
+  });
+
+  it("never moves a task past its finish-by or deadline, a step, or a task spread over days", () => {
+    const caps = new Map([
+      ["2026-11-30", 240],
+      ["2026-12-01", 30],
+      ["2026-12-02", 240],
+      ["2026-12-03", 480],
+    ]);
+    const by = (finishBy: string | null, dueDate: string | null = null) => ({
+      ...slot("2026-11-30", "f", 60, null),
+      finish_by: finishBy,
+      due_date: dueDate,
+    });
+    // Yours: it stays on Mon.
+    const base = slot("2026-11-30", "base", 240, null);
+    const mine = new Map<string, Placed>([
+      ["base", { id: "base", planned_date: "2026-11-30", planned_by: "user" }],
+    ]);
+    // Finish by Tue: Tue has no room for 60 more, so Wed and Thu are out.
+    expect(overMove(weekView([base, by("2026-12-01")], TODAY, caps), mine)).toBeNull();
+    // Finish by Wed (or due Wed): Wed, not the roomier Thu after it.
+    expect(overMove(weekView([base, by("2026-12-02")], TODAY, caps), mine)?.to).toBe("2026-12-02");
+    expect(overMove(weekView([base, by(null, "2026-12-02")], TODAY, caps), mine)?.to).toBe(
+      "2026-12-02",
+    );
+    // A step keeps its order.
+    const step = { ...slot("2026-11-30", "s", 60, null), parent_id: "parent" };
+    expect(overMove(weekView([base, step], TODAY, caps), mine)).toBeNull();
+    // A task spread over Mon and Tue moves as a whole: not by a suggestion.
+    const spread = [base, slot("2026-11-30", "w", 60, null), slot("2026-12-01", "w", 30, null)];
+    expect(overMove(weekView(spread, TODAY, caps), mine)).toBeNull();
+  });
+
+  it("finds a job task to spare for its empty workday", () => {
+    // Job B has two on Tue (b2 pencil): one can go to Wed.
+    expect(gapMove({ date: "2026-12-02", jobId: "jobb", name: "Job B" }, days, placed)?.id).toBe(
+      "b2",
+    );
+  });
+
+  it("doesn't spare a job task you placed, or one due before the empty day", () => {
+    const gap = { date: "2026-12-02", jobId: "jobb", name: "Job B" };
+    const yours = new Map(placed);
+    yours.set("b2", { id: "b2", planned_date: "2026-12-01", planned_by: "user" });
+    expect(gapMove(gap, days, yours)?.id).toBe("b3");
+    yours.set("b3", { id: "b3", planned_date: "2026-12-01", planned_by: "user" });
+    expect(gapMove(gap, days, yours)).toBeNull();
+    const due = weekView(
+      ROWS.map((row) =>
+        row.task_id === "b2" || row.task_id === "b3" ? { ...row, finish_by: "2026-12-01" } : row,
+      ),
+      TODAY,
+      CAPACITIES,
+    );
+    expect(gapMove(gap, due, placed)).toBeNull();
   });
 
   it("finds a job task to spare for its empty workday", () => {
@@ -237,6 +338,32 @@ describe("one change", () => {
     expect(changes[3]?.apply).toEqual([]);
     // No area targets for jobs any more.
     expect(changes.some((change) => change.key.startsWith("target:"))).toBe(false);
+  });
+
+  it("offers every job gap, so answering one brings up the next", () => {
+    const gaps = [
+      { date: "2026-12-02", jobId: "jobb", name: "Job B" },
+      { date: "2026-12-04", jobId: "jobb", name: "Job B" },
+    ];
+    const changes = suggestions({
+      days,
+      gaps,
+      bars: [],
+      calib: [],
+      placed,
+      weekMostlyDone: false,
+    }).filter((change) => change.key.startsWith("gap:"));
+    expect(changes.map((change) => change.key)).toEqual([
+      "gap:jobb:2026-12-02",
+      "gap:jobb:2026-12-04",
+    ]);
+    const monday = "2026-11-30";
+    const json = (
+      answerOps(null, monday, "gap:jobb:2026-12-02")[0] as unknown as {
+        values: { value_json: string };
+      }
+    ).values.value_json;
+    expect(firstOpen(changes, json, monday)?.key).toBe("gap:jobb:2026-12-04");
   });
 
   it("shows the first change not answered this week; a new week starts clean", () => {

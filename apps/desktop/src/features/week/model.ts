@@ -8,8 +8,9 @@
 import { type Op } from "../../kernel/db";
 import { countedRunSql } from "../plan/openToday";
 import { isoWeekday } from "../plan/carry";
+import { MOVE_OVER_MIN } from "../plan/ledger";
 import { RUN_COUNTS_FROM_MIN } from "../plan/openToday";
-import { type WeekViewDay } from "../plan/weekView";
+import { type WeekChip, type WeekViewDay } from "../plan/weekView";
 import { type BarRow, barText, GOAL_NAMES, setTargetOp } from "../forward/forward";
 
 // --- The week's load ----------------------------------------------------------------
@@ -21,17 +22,20 @@ export interface WeekTotals {
   capacity: number;
   /** planned / capacity; Infinity with work planned and no room at all. */
   ratio: number;
-  /** Days planned past what fits, in date order. */
+  /** Days planned past what fits, in date order (by MOVE_OVER_MIN or more, as the packer counts it). */
   overDays: string[];
+}
+
+/** Planned past what fits by as much as the packer moves work for (15 min). */
+export function isOver(day: Pick<WeekViewDay, "minutes" | "capacityMin">): boolean {
+  return day.capacityMin != null && day.minutes - day.capacityMin >= MOVE_OVER_MIN;
 }
 
 export function weekTotals(days: readonly WeekViewDay[]): WeekTotals {
   const planned = days.reduce((sum, day) => sum + day.minutes, 0);
   const capacity = days.reduce((sum, day) => sum + (day.capacityMin ?? 0), 0);
   const ratio = capacity > 0 ? planned / capacity : planned > 0 ? Infinity : 0;
-  const overDays = days
-    .filter((day) => day.capacityMin != null && day.minutes > day.capacityMin)
-    .map((day) => day.date);
+  const overDays = days.filter(isOver).map((day) => day.date);
   return { planned, capacity, ratio, overDays };
 }
 
@@ -49,21 +53,25 @@ export interface JobGap {
 }
 
 /**
- * Workdays a job that reports daily has no task on. A day the packer can
- * put nothing on (off, away, called off) is never a gap.
+ * Workdays a job that reports daily has no task on: each job's own days
+ * (`jobDays`, from setup), else your workdays. A day the packer can put
+ * nothing on (off, away, called off) is never a gap.
  */
 export function jobGaps(
   days: readonly WeekViewDay[],
   jobs: readonly Job[],
   workWeekdays: ReadonlySet<number>,
+  jobDays: ReadonlyMap<string, ReadonlySet<number>> = new Map(),
 ): JobGap[] {
   const gaps: JobGap[] = [];
   for (const day of days) {
-    if (!workWeekdays.has(isoWeekday(day.date))) continue;
     if (day.capacityMin != null && day.capacityMin <= 0) continue;
-    for (const job of jobs)
+    const weekday = isoWeekday(day.date);
+    for (const job of jobs) {
+      if (!(jobDays.get(job.id) ?? workWeekdays).has(weekday)) continue;
       if (!day.chips.some((chip) => chip.areaId === job.id))
         gaps.push({ date: day.date, jobId: job.id, name: job.name });
+    }
   }
   return gaps;
 }
@@ -150,45 +158,77 @@ const dayName = (date: string) =>
     Date.parse(`${date}T00:00:00Z`),
   );
 
+/** The last day a task may go on: its finish-by or deadline, whichever is first. */
+function lastDayFor(chip: WeekChip): string | null {
+  const ends = [chip.finishBy, chip.dueDate].filter((date): date is string => !!date).sort();
+  return ends[0] ?? null;
+}
+
 /**
- * A day planned past what fits: its pencilled tasks, latest first, until it
- * fits, moved to the day with the most room that takes them all. Ink (yours
- * or a finish-by's) never moves. Null when nothing can.
+ * Tasks a suggestion may move: ones the packer placed (not yours: a task you
+ * put on a day stays there), not a step of a split task (it keeps its order),
+ * and on one day only (a task spread over days moves as a whole).
+ */
+function movable(
+  chip: WeekChip,
+  days: readonly WeekViewDay[],
+  placed: ReadonlyMap<string, Placed>,
+): boolean {
+  if (placed.get(chip.taskId)?.planned_by === "user") return false;
+  if (chip.parentId) return false;
+  return days.filter((day) => day.chips.some((each) => each.taskId === chip.taskId)).length === 1;
+}
+
+const placedOf = (chip: WeekChip, placed: ReadonlyMap<string, Placed>): Placed =>
+  placed.get(chip.taskId) ?? { id: chip.taskId, planned_date: null, planned_by: null };
+
+/**
+ * A day planned past what fits (by MOVE_OVER_MIN or more): tasks the packer
+ * placed there, latest first, until it fits, moved to the day with the most
+ * room that takes them all and is not after any of their finish-bys. Yours
+ * never move. Null when nothing can.
  */
 export function overMove(
   days: readonly WeekViewDay[],
   placed: ReadonlyMap<string, Placed>,
 ): { from: string; to: string; tasks: Placed[]; minutes: number } | null {
   for (const day of days) {
-    if (day.capacityMin == null || day.minutes <= day.capacityMin) continue;
-    const over = day.minutes - day.capacityMin;
-    const pencil = day.chips.filter((chip) => !chip.ink).reverse();
-    const pick: typeof pencil = [];
+    if (!isOver(day)) continue;
+    const over = day.minutes - (day.capacityMin ?? 0);
+    const candidates = day.chips.filter((chip) => movable(chip, days, placed)).reverse();
+    const pick: WeekChip[] = [];
     let moved = 0;
-    for (const chip of pencil) {
+    for (const chip of candidates) {
       if (moved >= over) break;
       pick.push(chip);
       moved += chip.minutes;
     }
     if (moved < over || pick.length === 0) continue;
+    const by = pick
+      .map(lastDayFor)
+      .filter((date): date is string => date !== null)
+      .sort()[0];
     const target = days
       .filter((other) => other.date !== day.date && other.capacityMin != null)
+      .filter((other) => by === undefined || other.date <= by)
       .map((other) => ({ date: other.date, room: (other.capacityMin ?? 0) - other.minutes }))
       .filter((other) => other.room >= moved)
       .sort((a, b) => b.room - a.room || a.date.localeCompare(b.date))[0];
     if (!target) continue;
-    const tasks = pick.map(
-      (chip) =>
-        placed.get(chip.taskId) ?? { id: chip.taskId, planned_date: null, planned_by: null },
-    );
-    return { from: day.date, to: target.date, tasks, minutes: moved };
+    return {
+      from: day.date,
+      to: target.date,
+      tasks: pick.map((chip) => placedOf(chip, placed)),
+      minutes: moved,
+    };
   }
   return null;
 }
 
 /**
- * A workday a job has nothing on: one of its tasks from a day where it has
- * two or more (pencil first), moved there. Without one to spare, a note.
+ * A workday a job has nothing on: one of its tasks the packer placed, from a
+ * day where it has two or more, moved there (never past its finish-by).
+ * Without one to spare, a note.
  */
 export function gapMove(
   gap: JobGap,
@@ -199,9 +239,11 @@ export function gapMove(
     if (day.date === gap.date) continue;
     const own = day.chips.filter((chip) => chip.areaId === gap.jobId);
     if (own.length < 2) continue;
-    const chip = own.find((each) => !each.ink) ?? null;
-    if (!chip) continue;
-    return placed.get(chip.taskId) ?? { id: chip.taskId, planned_date: null, planned_by: null };
+    const chip = own.find((each) => {
+      const by = lastDayFor(each);
+      return movable(each, days, placed) && (by === null || gap.date <= by);
+    });
+    if (chip) return placedOf(chip, placed);
   }
   return null;
 }
@@ -235,9 +277,9 @@ export interface SuggestInput {
 
 /**
  * Every change the week suggests, the most useful first: a day over what
- * fits, a workday a job has nothing on, a Forward bar far behind, and what
- * Sirna learned about your guesses. The page shows the first one not yet
- * answered this week.
+ * fits, the workdays a job has nothing on, a Forward bar far behind, and
+ * what Sirna learned about your guesses. The page shows the first one not
+ * yet answered this week, so answering one gap brings up the next.
  */
 export function suggestions(input: SuggestInput): Change[] {
   const out: Change[] = [];
@@ -272,7 +314,6 @@ export function suggestions(input: SuggestInput): Change[] {
         undo: [],
         repack: false,
       });
-    break; // one gap is enough to say
   }
   const behind = barBehind(input.bars, input.weekMostlyDone);
   if (behind) {

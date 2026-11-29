@@ -5,9 +5,11 @@ import { openTestDb } from "../../test/sqlite";
 import { type Conn, nodeConn, type SqlScalar } from "../../dev/conn";
 import { ledgerReplace } from "../../dev/commands";
 import { applyOps, type Op, undoContext } from "../../dev/tx";
+import { movesOps } from "../week/model";
 import { shiftDate } from "./carry";
 import { type Query } from "./dayplan";
 import {
+  applyAndPack,
   applyFinishBy,
   dayWord,
   type FinishByDeps,
@@ -228,6 +230,42 @@ describe("applyFinishBy and undoFinishBy", () => {
     expect(finishByOf("pay")).toBeNull();
     expect(ledger()).toEqual(before);
     expect(await followLedger(query, write, Date.now())).toBeNull();
+  });
+
+  it("applyAndPack: a moved task goes back to its own day on undo, not where a repack leaves it", async () => {
+    for (const title of [...small, "Plan trip", "Sort photos"])
+      addTask(title, { estimate_min: 60 });
+    await runLedger(query, write, Date.now());
+    const before = ledger();
+    const pencil = before.find((row) => String(row.logical_date) >= "2026-12-03");
+    expect(pencil).toBeDefined();
+    const id = String(pencil?.task_id);
+    const from = String(pencil?.logical_date);
+    const to = shiftDate(TODAY, 5);
+    expect(from).not.toBe(to);
+
+    vi.setSystemTime(MONDAY + 60_000);
+    const move = movesOps([{ id, planned_date: null, planned_by: "auto" }], to);
+    const undo = await applyAndPack(deps, move.ops, move.undo, `week:move:${to}`, Date.now());
+    expect(
+      ledger()
+        .filter((row) => row.task_id === id)
+        .map((row) => row.logical_date),
+    ).toEqual([to]);
+
+    vi.setSystemTime(MONDAY + 120_000);
+    await undoFinishBy(deps, undo, Date.now());
+    expect(conn.all("SELECT planned_date, planned_by FROM task_items WHERE id = ?", [id])).toEqual([
+      { planned_date: null, planned_by: "auto" },
+    ]);
+    expect(ledger()).toEqual(before);
+    // And the next pack keeps it there: the restored ledger is its previous run.
+    await runLedger(query, write, Date.now());
+    expect(
+      ledger()
+        .filter((row) => row.task_id === id)
+        .map((row) => row.logical_date),
+    ).toEqual([from]);
   });
 
   it("makes a new task with its finish-by, and undo removes it", async () => {
