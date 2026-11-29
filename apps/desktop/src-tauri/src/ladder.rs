@@ -130,6 +130,7 @@ fn finish_waits(input: &PushInput) -> bool {
         || input.idle_min >= push::IDLE_MIN
         || input.in_prayer
         || input.in_call
+        || input.in_interview
         || input.fullscreen
         || input.mic_in_use
         || input.dnd_level == Some(push::DND_ALARMS_ONLY)
@@ -852,6 +853,7 @@ mod tests {
             dnd_level: Some(0),
             in_prayer: false,
             in_call: false,
+            in_interview: false,
             later_until: None,
             quiet_until: None,
             done_min: 0,

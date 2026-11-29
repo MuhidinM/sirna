@@ -7,6 +7,10 @@
 //! - later than that (the laptop slept) → one summary toast;
 //! - more than 3 at once → one summary toast;
 //! - older than 12 hours → recorded as expired, not shown (the brief lists it).
+//!
+//! "How did it go?" after an interview (T-104) is a question, not a
+//! reminder: it gets its own toast however late, until 12 hours have passed
+//! (Today asks after that).
 
 use std::time::Duration;
 
@@ -24,6 +28,9 @@ pub const BURST: usize = 3;
 pub const SNOOZE_MS: i64 = 10 * MINUTE_MS;
 /// App-initiated nudges allowed per day (plan §8). Your own reminders don't count.
 pub const DAILY_NUDGE_CAP: i64 = 8;
+/// "How did it go?" comes this long after an interview starts (interview.ts ASK_AFTER_MIN).
+pub const INTERVIEW_ASK_MIN: i64 = 15;
+const INTERVIEW: &str = "interview";
 
 /// Your own timed reminders (tasks and calls, with or without a deadline)
 /// are important: they get through Do not disturb (plan "Sirna's
@@ -67,10 +74,13 @@ pub fn plan_tick(due: Vec<Due>, now_ms: i64) -> Vec<Action> {
     let mut actions = Vec::new();
     let mut fresh = Vec::new();
     let mut late = Vec::new();
+    let mut asks = Vec::new();
     for item in due {
         let age = now_ms - item.due_at;
         if age > EXPIRE_MS || (is_moment(&item.kind) && age > LATE_MS) {
             actions.push(Action::Expire(item));
+        } else if item.kind == INTERVIEW {
+            asks.push(item);
         } else if age > LATE_MS {
             late.push(item);
         } else {
@@ -80,6 +90,7 @@ pub fn plan_tick(due: Vec<Due>, now_ms: i64) -> Vec<Action> {
     if fresh.len() > BURST {
         late.append(&mut fresh);
     }
+    actions.extend(asks.into_iter().map(Action::Show));
     actions.extend(fresh.into_iter().map(Action::Show));
     if !late.is_empty() {
         late.sort_by_key(|item| item.fire_at);
@@ -94,13 +105,25 @@ pub fn due_now(conn: &Connection, now_ms: i64) -> rusqlite::Result<Vec<Due>> {
         "SELECT r.key, r.kind, r.entity_id, r.fire_at,
                 COALESCE(CASE WHEN n.outcome = 'snoozed' THEN n.snoozed_until END, r.fire_at),
                 r.title
-         FROM (SELECT * FROM v_reminders_task UNION ALL SELECT * FROM v_reminders_block) AS r
+         FROM (SELECT * FROM v_reminders_task UNION ALL SELECT * FROM v_reminders_block
+               UNION ALL
+               -- How did the interview go (T-104): 15 min after it, or 18:00 on
+               -- its day when no time was said, until it is answered.
+               SELECT 'interview:' || id || ':' || COALESCE(due_at, due_date), 'interview', id,
+                      COALESCE(due_at + ?2,
+                               CAST((julianday(due_date) - 2440587.5) * 86400000 AS INTEGER)
+                                 + 15 * 3600000),
+                      title, NULL
+               FROM task_items
+               WHERE deleted_at IS NULL AND status IN ('todo', 'done') AND lead IS NOT NULL
+                 AND title LIKE 'Interview: %' AND interview_outcome IS NULL
+                 AND due_date IS NOT NULL) AS r
          LEFT JOIN core_notifications AS n ON n.key = r.key
          WHERE r.fire_at <= ?1
            AND (n.key IS NULL OR (n.outcome = 'snoozed' AND n.snoozed_until <= ?1))
          ORDER BY r.fire_at",
     )?;
-    let rows = statement.query_map([now_ms], |row| {
+    let rows = statement.query_map([now_ms, INTERVIEW_ASK_MIN * MINUTE_MS], |row| {
         Ok(Due {
             key: row.get(0)?,
             kind: row.get(1)?,
@@ -311,9 +334,106 @@ fn show_block(app: &AppHandle, item: Due) {
     }
 }
 
+/// The answer to "How did it go?": on the interview task, which is done now
+/// (it happened). Logged under the interview, like Today's answer.
+pub fn record_interview(
+    conn: &mut Connection,
+    task_id: &str,
+    outcome: &str,
+    now_ms: i64,
+) -> Result<(), String> {
+    if !matches!(outcome, "good" | "meh" | "bad") {
+        return Err(format!("not an interview outcome: {outcome}"));
+    }
+    let txn = conn.transaction().map_err(|error| error.to_string())?;
+    let done: bool = txn
+        .query_row(
+            "SELECT status = 'done' FROM task_items WHERE id = ?1 AND deleted_at IS NULL",
+            [task_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    let mut values = serde_json::Map::new();
+    values.insert("interview_outcome".into(), serde_json::Value::from(outcome));
+    if !done {
+        values.insert("status".into(), serde_json::Value::from("done"));
+        values.insert("completed_at".into(), serde_json::Value::from(now_ms));
+    }
+    let op = crate::tx::Op::Update {
+        table: "task_items".into(),
+        id: task_id.into(),
+        values,
+    };
+    let context = format!("interview:{task_id}");
+    crate::tx::apply_ops(&txn, "user", Some(&context), &[op], now_ms)
+        .map_err(|error| error.to_string())?;
+    txn.commit().map_err(|error| error.to_string())
+}
+
+/// "How did it go?" [Good] [Meh] [Bad] after an interview (T-104).
+fn show_interview(app: &AppHandle, item: Due) {
+    let handle = app.clone();
+    let key = item.key.clone();
+    let task_id = item.entity_id.clone();
+    let company = item
+        .title
+        .strip_prefix(crate::push::INTERVIEW_PREFIX)
+        .unwrap_or(&item.title)
+        .to_string();
+    let buttons = [
+        Button {
+            label: "Good",
+            action: "good",
+        },
+        Button {
+            label: "Meh",
+            action: "meh",
+        },
+        Button {
+            label: "Bad",
+            action: "bad",
+        },
+    ];
+    let result = notify::show(
+        app,
+        notify::Kind::Normal,
+        "How did it go?",
+        &format!("The {company} interview. Then note the questions they asked on Today."),
+        &buttons,
+        move |action| {
+            let db = handle.state::<Db>();
+            let mut conn = db.write.lock();
+            let now = clock::now_ms();
+            let outcome = match action.as_deref() {
+                Some(answer @ ("good" | "meh" | "bad")) => {
+                    if let Err(error) = record_interview(&mut conn, &task_id, answer, now) {
+                        log::warn!("could not save how the interview went: {error}");
+                    }
+                    set_outcome(&conn, &key, "done", now, None)
+                }
+                _ => set_outcome(&conn, &key, "clicked", now, None),
+            };
+            drop(conn);
+            if let Err(error) = outcome {
+                log::warn!("could not record the toast outcome: {error}");
+            }
+            // Today asks for the questions next.
+            windows::spawn_open_main(handle.clone());
+            let _ = handle.emit("data-changed", ["task_items", "core_notifications"]);
+        },
+    );
+    if let Err(error) = result {
+        log::error!("could not show the interview question: {error}");
+    }
+}
+
 fn show_one(app: &AppHandle, item: Due) {
     if is_moment(&item.kind) {
         show_block(app, item);
+        return;
+    }
+    if item.kind == INTERVIEW {
+        show_interview(app, item);
         return;
     }
     let handle = app.clone();
@@ -650,6 +770,86 @@ mod tests {
         db::configure(&conn).expect("pragmas");
         migrate::run(&mut conn, migrate::MIGRATIONS, 0).expect("migrate");
         conn
+    }
+
+    #[test]
+    fn the_interview_question_is_shown_however_late_until_it_expires() {
+        let ask = |minutes_ago| Due {
+            kind: "interview".into(),
+            ..due("interview:i", minutes_ago)
+        };
+        assert_eq!(plan_tick(vec![ask(1)], NOW), vec![Action::Show(ask(1))]);
+        assert_eq!(plan_tick(vec![ask(300)], NOW), vec![Action::Show(ask(300))]);
+        assert_eq!(
+            plan_tick(vec![ask(13 * 60)], NOW),
+            vec![Action::Expire(ask(13 * 60))]
+        );
+        // A burst of reminders becomes a summary; the question still shows.
+        let mut items: Vec<Due> = (0..4).map(|n| due(&format!("t{n}"), 1)).collect();
+        items.push(ask(1));
+        let actions = plan_tick(items, NOW);
+        assert_eq!(actions[0], Action::Show(ask(1)));
+        assert!(matches!(&actions[1], Action::Summary(list) if list.len() == 4));
+    }
+
+    #[test]
+    fn asks_how_the_interview_went_15_min_after_it_once() {
+        let mut conn = conn();
+        conn.execute(
+            "INSERT INTO task_items (id, title, status, due_date, due_at, lead, created_at, updated_at)
+             VALUES ('i', 'Interview: Kifiya', 'todo', '2026-11-11', ?1, 'kifiya', 0, 0),
+                    ('x', 'Interview: Plain', 'todo', '2026-11-11', ?1, NULL, 0, 0)",
+            [NOW - 20 * MINUTE_MS],
+        )
+        .expect("seed");
+        let at = |minutes: i64| NOW - 20 * MINUTE_MS + minutes * MINUTE_MS;
+        assert!(due_now(&conn, at(14)).expect("due").is_empty());
+        let due = due_now(&conn, at(15)).expect("due");
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].kind, "interview");
+        assert_eq!(due[0].entity_id, "i");
+        assert_eq!(due[0].fire_at, at(15));
+        record(&conn, &due[0], at(15), None).expect("record");
+        assert!(due_now(&conn, at(16)).expect("due").is_empty());
+
+        record_interview(&mut conn, "i", "meh", at(17)).expect("answer");
+        let (status, outcome, completed): (String, String, i64) = conn
+            .query_row(
+                "SELECT status, interview_outcome, completed_at FROM task_items WHERE id = 'i'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("row");
+        assert_eq!(
+            (status.as_str(), outcome.as_str(), completed),
+            ("done", "meh", at(17))
+        );
+        assert!(record_interview(&mut conn, "i", "great", at(18)).is_err());
+        // Answered: never asked again, even with the toast record gone.
+        conn.execute("DELETE FROM core_notifications", [])
+            .expect("clear");
+        assert!(due_now(&conn, at(30)).expect("due").is_empty());
+    }
+
+    #[test]
+    fn an_interview_with_no_time_is_asked_about_at_six_pm() {
+        let conn = conn();
+        conn.execute(
+            "INSERT INTO task_items (id, title, status, due_date, lead, created_at, updated_at)
+             VALUES ('i', 'Interview: Awash', 'todo', '2026-11-11', 'awash', 0, 0)",
+            [],
+        )
+        .expect("seed");
+        // NOW is 12:00 Addis; 18:00 is 6 h later.
+        assert!(
+            due_now(&conn, NOW + 6 * 60 * MINUTE_MS - 1)
+                .expect("due")
+                .is_empty()
+        );
+        assert_eq!(
+            due_now(&conn, NOW + 6 * 60 * MINUTE_MS).expect("due").len(),
+            1
+        );
     }
 
     #[test]
