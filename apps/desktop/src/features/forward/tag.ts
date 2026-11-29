@@ -4,13 +4,12 @@
  * rows both tag through here, so "apply to Kifiya" counts the same either way.
  * Pure: no database, no clock.
  */
+import { interviewTitle, readInterview } from "../career/interview";
 
 export type ForwardKind = "apply" | "reach" | "follow" | "prep" | "learn";
 
 /** The Forward areas the seed made (migration 0036): where tagged work goes by default. */
 const FORWARD_IDS = new Set(["jobhunt", "coding"]);
-
-import { interviewTitle, readInterview } from "../career/interview";
 
 /** Shots: outward actions that can lead to a job (plan v3, "Shots, explained"). */
 export const SHOT_KINDS: readonly ForwardKind[] = ["apply", "reach", "follow"];

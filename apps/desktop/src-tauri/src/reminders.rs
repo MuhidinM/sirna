@@ -116,23 +116,30 @@ pub fn due_now(conn: &Connection, now_ms: i64) -> rusqlite::Result<Vec<Due>> {
                       title, NULL
                FROM task_items
                WHERE deleted_at IS NULL AND status IN ('todo', 'done') AND lead IS NOT NULL
-                 AND title LIKE 'Interview: %' AND interview_outcome IS NULL
+                 AND substr(title, 1, length(?3)) = ?3 AND interview_outcome IS NULL
                  AND due_date IS NOT NULL) AS r
          LEFT JOIN core_notifications AS n ON n.key = r.key
          WHERE r.fire_at <= ?1
            AND (n.key IS NULL OR (n.outcome = 'snoozed' AND n.snoozed_until <= ?1))
          ORDER BY r.fire_at",
     )?;
-    let rows = statement.query_map([now_ms, INTERVIEW_ASK_MIN * MINUTE_MS], |row| {
-        Ok(Due {
-            key: row.get(0)?,
-            kind: row.get(1)?,
-            entity_id: row.get(2)?,
-            fire_at: row.get(3)?,
-            due_at: row.get(4)?,
-            title: row.get(5)?,
-        })
-    })?;
+    let rows = statement.query_map(
+        rusqlite::params![
+            now_ms,
+            INTERVIEW_ASK_MIN * MINUTE_MS,
+            crate::push::INTERVIEW_PREFIX
+        ],
+        |row| {
+            Ok(Due {
+                key: row.get(0)?,
+                kind: row.get(1)?,
+                entity_id: row.get(2)?,
+                fire_at: row.get(3)?,
+                due_at: row.get(4)?,
+                title: row.get(5)?,
+            })
+        },
+    )?;
     rows.collect()
 }
 
@@ -798,7 +805,9 @@ mod tests {
         conn.execute(
             "INSERT INTO task_items (id, title, status, due_date, due_at, lead, created_at, updated_at)
              VALUES ('i', 'Interview: Kifiya', 'todo', '2026-11-11', ?1, 'kifiya', 0, 0),
-                    ('x', 'Interview: Plain', 'todo', '2026-11-11', ?1, NULL, 0, 0)",
+                    ('x', 'Interview: Plain', 'todo', '2026-11-11', ?1, NULL, 0, 0),
+                    -- Not made by interview mode: the prefix is exact-case, as in push.rs.
+                    ('l', 'interview: acme', 'todo', '2026-11-11', ?1, 'acme', 0, 0)",
             [NOW - 20 * MINUTE_MS],
         )
         .expect("seed");

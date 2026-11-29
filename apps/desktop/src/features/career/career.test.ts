@@ -64,6 +64,16 @@ describe("interview words", () => {
     ["US embassy interview", null, null],
     ["interview prep", null, null],
     ["prepare for the kifiya interview questions", null, null],
+    ["bank of abyssinia interview", "Bank Of Abyssinia", "bank of abyssinia"],
+    // Errands about an interview, not a company.
+    ["prepare for kifiya interview", null, null],
+    ["confirm kifiya interview", null, null],
+    ["reschedule interview", null, null],
+    ["reschedule kifiya interview", null, null],
+    ["ask about kifiya interview", null, null],
+    ["iron shirt for interview", null, null],
+    ["call hr about interview", null, null],
+    ["email recruiter after interview", null, null],
   ])("%s", (title, company, lead) => {
     const met = readInterview(title);
     expect(met?.company ?? null).toBe(company);
@@ -120,6 +130,19 @@ describe("interview mode from the capture box", () => {
     ]);
   });
 
+  it.each([
+    ["prepare for kifiya interview tue", "prep"],
+    ["confirm kifiya interview tue", undefined],
+    ["reschedule interview fri", undefined],
+  ])("%s stays a task, not a new interview", (line, kind) => {
+    const task = parseCapture(line, { nowMs, areas });
+    expect(task.kind).toBe("task");
+    if (task.kind !== "task") return;
+    expect(task.interview).toBeUndefined();
+    expect(task.title.startsWith(INTERVIEW_PREFIX)).toBe(false);
+    expect(task.forwardKind).toBe(kind);
+  });
+
   it("a line with no day stays a plain task", () => {
     const plainLine = parseCapture("kifiya interview", { nowMs, areas });
     expect(plainLine.kind === "task" ? plainLine.interview : undefined).toBeUndefined();
@@ -174,6 +197,25 @@ describe("interview mode from the capture box", () => {
       ["Tell me about a conflict", 1],
       ["Why Kifiya?", 1],
     ]);
+  });
+});
+
+describe("after an interview with no time", () => {
+  it("shows on its day once answered or from 18:00, when the toast asks", () => {
+    const c = nodeConn(openTestDb());
+    c.run(
+      "INSERT INTO task_items (id, title, status, due_date, lead, created_at, updated_at) VALUES ('a', 'Interview: Awash', 'todo', '2026-12-01', 'awash', 0, 0), ('l', 'interview: acme', 'todo', '2026-12-01', 'acme', 0, 0)",
+    );
+    const after = (now: number) =>
+      (c.all(AFTER_SQL, [now, logicalDate(now)]) as unknown as AfterRow[]).map((row) => row.id);
+    const at = (time: string) => Date.parse(`2026-12-01T${time}:00+03:00`);
+    expect(after(at("17:59"))).toEqual([]);
+    expect(after(at("18:00"))).toEqual(["a"]);
+    // Answered from the toast before 18:00 (a snooze, say): Today asks for the questions.
+    dbTx(c, { actor: "user", ops: [outcomeOp("a", "good", at("16:00"))] }, at("16:00"));
+    expect(after(at("16:01"))).toEqual(["a"]);
+    // The next day it still shows until noted.
+    expect(after(Date.parse("2026-12-02T09:00:00+03:00"))).toEqual(["a"]);
   });
 });
 

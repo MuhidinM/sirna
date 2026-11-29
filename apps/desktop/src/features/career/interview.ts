@@ -11,11 +11,17 @@
 import { type Op } from "../../kernel/db";
 import { shiftDate } from "../plan/carry";
 import { type DayWindow } from "../../capture/when";
+import { TASK_VERBS } from "../../capture/verbs";
 
 /** The title every interview task starts with: Rust finds them by it (reminders.rs). */
 export const INTERVIEW_PREFIX = "Interview: ";
 /** The toast asks this long after the interview starts (reminders.rs INTERVIEW_ASK_MIN). */
 export const ASK_AFTER_MIN = 15;
+/**
+ * With no time said, the toast asks at 18:00 Addis on the day: 15:00 UTC
+ * (reminders.rs).
+ */
+const UNTIMED_ASK_HOUR_UTC = 15;
 /** The interview's own reminder: an hour before, when pushes go quiet (push.rs). */
 export const REMIND_BEFORE_MIN = 60;
 /** How long the interview itself is planned for. */
@@ -70,6 +76,27 @@ const NOT_A_COMPANY = new Set([
   "tv",
 ]);
 
+/**
+ * Errands about an interview, not a company: "confirm kifiya interview",
+ * "reschedule interview", "iron shirt for interview". The parser's task verbs
+ * plus these may not open the company.
+ */
+const ERRAND_VERBS = new Set([
+  "reschedule",
+  "confirm",
+  "prep",
+  "iron",
+  "dress",
+  "wash",
+  "attend",
+  "join",
+  "rehearse",
+  "postpone",
+  "move",
+]);
+/** A linking word means a phrase, not a name ("call hr about interview"). "of" stays: Bank of Abyssinia. */
+const LINK_WORDS = new Set(["for", "about", "after", "before", "to", "with", "at", "on", "from"]);
+
 const WORD = String.raw`[\p{L}\p{N}][\p{L}\p{N}&.'-]*`;
 const COMPANY_FIRST = new RegExp(`^((?:${WORD}\\s+){0,3}?${WORD})\\s+interview$`, "iu");
 const INTERVIEW_FIRST = new RegExp(
@@ -90,7 +117,15 @@ export function readInterview(title: string): { company: string; lead: string } 
   const words = match[1].split(" ");
   while (words.length && KIND_WORDS.has(words[0]?.toLowerCase() ?? "")) words.shift();
   while (words.length && KIND_WORDS.has(words[words.length - 1]?.toLowerCase() ?? "")) words.pop();
-  if (!words.length || words.some((word) => NOT_A_COMPANY.has(word.toLowerCase()))) return null;
+  const first = words[0]?.toLowerCase() ?? "";
+  if (TASK_VERBS.has(first) || ERRAND_VERBS.has(first)) return null;
+  if (
+    !words.length ||
+    words.some(
+      (word) => NOT_A_COMPANY.has(word.toLowerCase()) || LINK_WORDS.has(word.toLowerCase()),
+    )
+  )
+    return null;
   const company = words.map(capitalise).join(" ");
   return { company, lead: words.join(" ").toLowerCase() };
 }
@@ -202,17 +237,24 @@ export interface AfterRow {
 }
 
 /**
- * Interviews to ask about on Today: started at least 15 minutes ago (or, with
- * no time, on a day before today), within the last week, questions not noted
- * or skipped. ?1 = now (ms), ?2 = today.
+ * Interviews to ask about on Today: started at least 15 minutes ago, within
+ * the last week, questions not noted or skipped. With no time said it shows
+ * from a day before today, or today once answered or once 18:00 has come (when
+ * the toast asks, reminders.rs). The prefix test is exact-case, as in Rust.
+ * ?1 = now (ms), ?2 = today.
  */
 export const AFTER_SQL = `
   SELECT id, title, area_id, interview_outcome FROM task_items
   WHERE deleted_at IS NULL AND status != 'dropped' AND lead IS NOT NULL
-    AND title LIKE '${INTERVIEW_PREFIX}%' AND interview_noted_at IS NULL
+    AND substr(title, 1, ${INTERVIEW_PREFIX.length}) = '${INTERVIEW_PREFIX}'
+    AND interview_noted_at IS NULL
     AND ((due_at IS NOT NULL AND due_at + ${ASK_AFTER_MIN} * 60000 <= ?1
           AND due_at > ?1 - 7 * 86400000)
-         OR (due_at IS NULL AND due_date < ?2 AND due_date >= date(?2, '-7 days')))
+         OR (due_at IS NULL AND due_date < ?2 AND due_date >= date(?2, '-7 days'))
+         OR (due_at IS NULL AND due_date = ?2
+             AND (interview_outcome IS NOT NULL
+                  OR ?1 >= CAST((julianday(?2) - 2440587.5) * 86400000 AS INTEGER)
+                           + ${UNTIMED_ASK_HOUR_UTC} * 3600000)))
   ORDER BY COALESCE(due_at, 0), id
   LIMIT 1`;
 
