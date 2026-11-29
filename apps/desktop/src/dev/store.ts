@@ -41,6 +41,8 @@ export interface SharedState {
   counter: number;
   /** kit::PendingSetup: the block the open sheet is for. */
   pendingSetup: string | null;
+  /** checkout::PendingCheckout: the run the sheet was opened to check out. */
+  pendingCheckout: string | null;
   /** review::PendingScreen: the screen the main window should open on. */
   pendingScreen: string | null;
   windows: WindowEntry[];
@@ -51,6 +53,7 @@ const emptyState = (): SharedState => ({
   machine: null,
   counter: 0,
   pendingSetup: null,
+  pendingCheckout: null,
   pendingScreen: null,
   windows: [],
   toasts: [],

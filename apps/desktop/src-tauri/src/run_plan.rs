@@ -165,6 +165,48 @@ pub fn proposal(
     Ok((!picked.is_empty()).then_some((picked, cap)))
 }
 
+/// The next run after a break (T-088): the last run's open tasks first,
+/// then Up next, filled for a run of `minutes` capped before the next
+/// anchor. Worked out when the toast's button is clicked, so a task ticked
+/// done during the break is not proposed again. Empty: nothing to do.
+pub fn next_run(
+    conn: &Connection,
+    now: i64,
+    minutes: i64,
+) -> rusqlite::Result<(Vec<(String, String)>, Cap)> {
+    let cap = capped(conn, now, minutes)?;
+    let mut rows: Vec<(String, String, Option<i64>)> = conn
+        .prepare(
+            "SELECT t.id, t.title, t.estimate_min FROM focus_run_tasks AS r
+             JOIN task_items AS t ON t.id = r.task_id
+             WHERE r.session_id = (
+                 SELECT s.id FROM focus_sessions AS s
+                 WHERE s.kind = 'focus' AND s.ended_at IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM focus_run_tasks AS k WHERE k.session_id = s.id)
+                 ORDER BY s.ended_at DESC, s.id DESC LIMIT 1)
+               AND t.status != 'done' AND t.deleted_at IS NULL
+             ORDER BY r.position",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for task in tasks::up_next(conn, now, OFFER_ROWS)? {
+        if !rows.iter().any(|(id, _, _)| *id == task.id) {
+            rows.push((task.id, task.title, task.estimate_min));
+        }
+    }
+    let fill: Vec<(String, Option<i64>)> = rows
+        .iter()
+        .map(|(id, _, estimate)| (id.clone(), *estimate))
+        .collect();
+    let ids = propose(&fill, cap.minutes);
+    let picked = rows
+        .into_iter()
+        .filter(|(id, _, _)| ids.contains(id))
+        .map(|(id, title, _)| (id, title))
+        .collect();
+    Ok((picked, cap))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +369,40 @@ mod tests {
         let (picked, cap) = proposal(&conn, TEN).expect("proposal").expect("some");
         assert_eq!(ids(picked), ["a", "b"]);
         assert_eq!(cap.minutes, 15);
+    }
+
+    #[test]
+    fn the_next_run_is_worked_out_when_its_button_is_clicked() {
+        let conn = conn();
+        conn.execute_batch(&format!(
+            "INSERT INTO task_items (id, title, status, estimate_min, created_at, updated_at) VALUES
+               ('a', 'Login bug', 'todo', 10, 1, 0),
+               ('b', 'Invoice export', 'todo', 10, 2, 0),
+               ('k', 'Kifiya application', 'todo', 15, 9, 0);
+             INSERT INTO focus_sessions (id, kind, started_at, planned_min, ended_at) VALUES
+               ('r1', 'focus', {start}, 30, {end});
+             INSERT INTO focus_run_tasks (session_id, task_id, position) VALUES ('r1', 'k', 1);",
+            start = TEN - 40 * MIN,
+            end = TEN - 10 * MIN,
+        ))
+        .expect("rows");
+        let ids = |conn: &Connection| -> Vec<String> {
+            next_run(conn, TEN, focus::RUN_MIN)
+                .expect("next")
+                .0
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        // The last run's open task first, then Up next until the run is full.
+        assert_eq!(ids(&conn), ["k", "a", "b"]);
+        // Ticked done during the break: the click no longer proposes it.
+        conn.execute("UPDATE task_items SET status = 'done' WHERE id = 'k'", [])
+            .expect("done");
+        assert_eq!(ids(&conn), ["a", "b"]);
+        // The 10-minute starter takes what fills 10 minutes.
+        let (starter, cap) = next_run(&conn, TEN, focus::STARTER_MIN).expect("next");
+        assert_eq!(starter.len(), 1);
+        assert_eq!(cap.minutes, focus::STARTER_MIN);
     }
 }

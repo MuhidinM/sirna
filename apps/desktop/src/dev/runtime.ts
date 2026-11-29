@@ -1,11 +1,12 @@
 /**
  * Dev-only port of the focus runtime around the Machine: focus::dispatch,
- * start_for, the toasts' buttons, and the commands setup_start,
+ * start_for, the toasts and their buttons (checkout.rs: the check-out, keep
+ * going, the next run), and the commands setup_start,
  * focus_start, focus_control, run_start and the lane commands. It runs on a
  * World the harness supplies
  * (one shared database and machine), so tests can drive it in node too.
  */
-import { type Conn, first, inTransaction } from "./conn";
+import { type Conn, inTransaction } from "./conn";
 import {
   addOtherBlock,
   afterComplete,
@@ -33,7 +34,7 @@ import {
   startResult,
   stoppedNow,
 } from "./focus";
-import { cappedRun } from "./run";
+import { cappedRun, nextRun } from "./run";
 import { logicalDay, markParsed } from "./commands";
 import { applyOps } from "./tx";
 import {
@@ -44,14 +45,28 @@ import {
   dueSoonSql,
   resumeOps,
 } from "../features/plan/daymark";
+import {
+  answer,
+  breakOverToast,
+  continued,
+  openTasks,
+  pending,
+  type Rest,
+  runEndToast,
+  runsToday,
+  runTarget,
+} from "./checkout";
+import { KEEP_GOING_MIN, STARTER_MIN } from "./focus";
 
 export interface Toast {
   at: number;
   title: string;
   body: string;
   buttons: { label: string; action: string }[];
-  /** What the buttons act on (the session whose intent is asked about). */
-  intentId?: string | null;
+  /** The run a check-out toast is about. */
+  sessionId?: string | null;
+  /** notify::show_tagged: a newer toast with the same tag replaces this one. */
+  tag?: string;
 }
 
 export interface World {
@@ -64,59 +79,35 @@ export interface World {
   toast(toast: Toast): void;
 }
 
-/** open_intent: the intent of the session that just ended, if unanswered. */
-export function openIntent(conn: Conn): [string, string] | undefined {
-  const row = first(
-    conn,
-    `SELECT id, intent_text FROM (
-       SELECT id, intent_text, intent_done FROM focus_sessions
-       WHERE kind = 'focus' AND ended_at IS NOT NULL
-       ORDER BY ended_at DESC LIMIT 1
-     ) WHERE intent_text IS NOT NULL AND intent_done IS NULL`,
-  );
-  return row ? [String(row.id), String(row.intent_text)] : undefined;
-}
-
-function toastFor(world: World, effect: Effect, now: number): Toast | undefined {
-  if (effect.type === "break_started") {
-    const title = effect.long
-      ? `Long break · ${effect.minutes} min`
-      : `Break · ${effect.minutes} min`;
-    const rest = effect.long
-      ? "Four sessions done. Walk around, drink water, rest your eyes."
-      : "Stand up, drink water, look away from the screen.";
-    const intent = openIntent(world.conn);
-    const buttons = intent
-      ? [
-          { label: "Yes", action: "done:yes" },
-          { label: "Partly", action: "done:partly" },
-          { label: "No", action: "done:no" },
-        ]
-      : [];
-    if (effect.can_extend) buttons.push({ label: "+5 min work, once", action: "extend" });
-    return {
-      at: now,
-      title,
-      body: intent ? `Done with: ${intent[1]}? ${rest}` : rest,
-      buttons,
-      intentId: intent?.[0] ?? null,
-    };
+/** focus::show_toasts: the check-out when a run ended (its break in it), the next run after a break. */
+function toastsFor(world: World, effects: readonly Effect[], now: number): Toast[] {
+  const started = effects.find((e) => e.type === "break_started");
+  const rest: Rest | null =
+    started?.type === "break_started"
+      ? { minutes: started.minutes, long: started.long, can_extend: started.can_extend }
+      : null;
+  const toasts: Toast[] = [];
+  for (const effect of effects) {
+    if (effect.type === "run_ended") {
+      const asked = pending(world.conn) === effect.id;
+      const open = asked ? openTasks(world.conn, effect.id).map(([, title]) => title) : [];
+      const runNo = Math.max(runsToday(world.conn, now), 1);
+      const text = runEndToast(runNo, runTarget(world.conn), open, effect.starter, rest);
+      toasts.push({ at: now, ...text, sessionId: effect.id, tag: "checkout" });
+    } else if (effect.type === "break_over") {
+      const titles = nextRun(world.conn, now, RUN_MIN).tasks.map((task) => task.title);
+      const text = breakOverToast(runsToday(world.conn, now) + 1, titles);
+      toasts.push({ at: now, ...text, tag: "next-run" });
+    }
   }
-  if (effect.type === "break_over")
-    return {
-      at: now,
-      title: "Break over",
-      body: "Start the next session?",
-      buttons: [
-        { label: "Start", action: "start" },
-        { label: "Done for now", action: "done" },
-      ],
-    };
-  return undefined;
+  return toasts;
 }
 
-/** focus::dispatch: runs an event, saves, and reports what Rust would emit. */
-export function dispatch(world: World, event: Event, now: number): Effect[] {
+/**
+ * focus::dispatch: runs an event, saves, and reports what Rust would emit.
+ * quiet is focus::dispatch_quiet: no check-out toast (a call-off).
+ */
+export function dispatch(world: World, event: Event, now: number, quiet = false): Effect[] {
   refreshDone(world.conn, world.machine);
   const effects = handle(world.machine, event, now);
   try {
@@ -124,10 +115,8 @@ export function dispatch(world: World, event: Event, now: number): Effect[] {
   } catch (error) {
     console.error("could not save the focus session:", error);
   }
-  for (const effect of effects) {
-    const toast = toastFor(world, effect, now);
-    if (toast) world.toast(toast);
-  }
+  for (const toast of toastsFor(world, effects, now))
+    if (!quiet || toast.tag !== "checkout") world.toast(toast);
   if (effects.some((e) => e.type === "close" && e.outcome === "completed")) {
     const capText = afterComplete(world.conn, now);
     if (capText) world.toast({ at: now, title: "Daily focus cap", body: capText, buttons: [] });
@@ -154,6 +143,8 @@ export function changedTables(effects: readonly Effect[]): string[] {
       ["focus_run_tasks", "focus_lane_spans"].forEach((t) => tables.add(t));
     else if (effect.type === "task_done")
       ["focus_run_tasks", "task_items"].forEach((t) => tables.add(t));
+    else if (effect.type === "continued")
+      ["focus_sessions", "focus_run_tasks"].forEach((t) => tables.add(t));
   }
   return [...tables];
 }
@@ -219,6 +210,8 @@ export function runStart(
   const minutes = typeof args.minutes === "number" ? args.minutes : RUN_MIN;
   const context = contextForRun(world.conn, ids, cappedRun(world.conn, now, minutes).minutes);
   if (!context) throw "Pick at least one task for the run.";
+  // "Just 10 min" and the break-over toast's [10 min]: a starter.
+  context.starter = minutes === STARTER_MIN;
   return startResult(startContext(world, context, args.force === true, now));
 }
 
@@ -318,20 +311,60 @@ export function setupStart(
   return { result, closed: true };
 }
 
-/** A toast button, as notify::show's callback would get it. */
-export function toastAction(world: World, toast: Toast, action: string, now: number) {
+const CHECKOUT_TABLES = ["task_items", "focus_sessions", "focus_run_tasks"];
+
+/** checkout::start_next: [Start ⏎] / [10 min]; the tasks are worked out now. */
+export function startNext(world: World, minutes: number | null, now: number) {
+  const ids = nextRun(world.conn, now, minutes ?? RUN_MIN).tasks.map((task) => task.id);
+  if (ids.length === 0) {
+    const [block, area] = lastTarget(world.conn);
+    startFor(world, block, area, false, now);
+    return;
+  }
+  runStart(world, { taskIds: ids, minutes: minutes ?? undefined }, now);
+}
+
+/** checkout::keep_going: the starter's open tasks go on for 20 minutes. */
+export function keepGoing(world: World, sessionId: string, now: number) {
+  const ids = openTasks(world.conn, sessionId).map(([id]) => id);
+  if (ids.length === 0) return;
+  const result = runStart(world, { taskIds: ids, minutes: KEEP_GOING_MIN, force: true }, now);
+  if (result !== "started") return;
+  continued(world.conn, sessionId, now);
+  world.emit("data-changed", CHECKOUT_TABLES);
+}
+
+/**
+ * A toast button, as notify::show's callback would get it. Returns
+ * "open-checkout" when the sheet should open in check-out mode (Some…).
+ */
+export function toastAction(
+  world: World,
+  toast: Toast,
+  action: string,
+  now: number,
+): "open-checkout" | undefined {
+  const session = toast.sessionId ?? null;
   if (action === "extend") {
     dispatch(world, { type: "extend", id: newId(now, world.nextCounter()) }, now);
   } else if (action === "start") {
-    const [block, area] = lastTarget(world.conn);
-    startFor(world, block, area, false, now);
-  } else if (action.startsWith("done:") && toast.intentId) {
-    world.conn.run(
-      "UPDATE focus_sessions SET intent_done = ? WHERE id = ? AND intent_done IS NULL",
-      [action.slice("done:".length), toast.intentId],
-    );
-    world.emit("data-changed", ["focus_sessions"]);
+    startNext(world, null, now);
+  } else if (action === "starter") {
+    startNext(world, STARTER_MIN, now);
+  } else if (action === "keep" && session) {
+    keepGoing(world, session, now);
+  } else if ((action === "checkout:all" || action === "checkout:none") && session) {
+    try {
+      answer(world.conn, session, action === "checkout:all" ? "all" : "none", now);
+      world.emit("data-changed", CHECKOUT_TABLES);
+      world.emit("focus-changed", null);
+    } catch (error) {
+      console.info("check-out not saved:", error);
+    }
+  } else if (action === "checkout:some" && session) {
+    return "open-checkout";
   }
+  return undefined;
 }
 
 // --- Day marks (daymark.rs) -----------------------------------------------------------
@@ -343,7 +376,7 @@ export function dayCallOff(
   now: number,
 ): CallOffResult {
   const reason = callOffReason(args.reason);
-  if (world.machine.current) dispatch(world, { type: "stop" }, now);
+  if (world.machine.current) dispatch(world, { type: "stop" }, now, true);
   const rawId = args.rawId === null || args.rawId === undefined ? null : Number(args.rawId);
   // daymark.rs day_context: one change set per call-off.
   const context = rawId === null ? `day:call-off:${now}` : `capture:${rawId}`;

@@ -1392,6 +1392,96 @@ pub fn run_info(db: State<'_, Db>) -> Result<RunInfo, String> {
     run_info_at(&db.write.lock(), clock::now_ms()).map_err(|error| error.to_string())
 }
 
+/// What the sheet shows of a check-out (T-088).
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct CheckoutSheet {
+    /// The sheet was opened for this check-out ("Some…"): it shows only it.
+    pub mode: bool,
+    /// The check-out to show: the one asked for, else the pending one.
+    pub info: Option<crate::checkout::Info>,
+}
+
+pub fn checkout_sheet_at(
+    conn: &rusqlite::Connection,
+    asked: Option<&str>,
+) -> rusqlite::Result<CheckoutSheet> {
+    let id = match asked {
+        Some(id) => Some(id.to_string()),
+        None => crate::checkout::pending(conn)?,
+    };
+    let info = match id {
+        Some(id) => crate::checkout::info(conn, &id)?,
+        None => None,
+    };
+    Ok(CheckoutSheet {
+        mode: asked.is_some(),
+        info,
+    })
+}
+
+/// The check-out the sheet shows: on top of a run sheet, or alone.
+#[tauri::command]
+pub fn checkout_info(
+    db: State<'_, Db>,
+    asked: State<'_, crate::checkout::PendingCheckout>,
+) -> Result<CheckoutSheet, String> {
+    let asked = asked.0.lock().clone();
+    checkout_sheet_at(&db.write.lock(), asked.as_deref()).map_err(|error| error.to_string())
+}
+
+const CHECKOUT_TABLES: [&str; 3] = ["task_items", "focus_sessions", "focus_run_tasks"];
+
+/// Answers a check-out: "all", "none" or "some" with each open task's
+/// tick, time left and next step. One undo (`checkout:<session>`).
+#[tauri::command]
+pub fn checkout_answer(
+    session_id: String,
+    answer: String,
+    tasks: Option<Vec<crate::checkout::TaskAnswer>>,
+    app: AppHandle,
+) -> Result<(), String> {
+    use crate::checkout::Answer;
+    let how = match answer.as_str() {
+        "all" => Answer::All,
+        "none" => Answer::None,
+        "some" => Answer::Some(tasks.unwrap_or_default()),
+        other => return Err(format!("Unknown check-out answer: {other}")),
+    };
+    {
+        let db = app.state::<Db>();
+        let conn = db.write.lock();
+        crate::checkout::answer(&conn, &session_id, &how, clock::now_ms())
+            .map_err(|error| error.to_string())?;
+    }
+    app.state::<crate::checkout::PendingCheckout>()
+        .0
+        .lock()
+        .take();
+    emit_changed(&app, CHECKOUT_TABLES.map(String::from).to_vec());
+    let _ = app.emit("focus-changed", ());
+    Ok(())
+}
+
+/// Takes a check-out back (tasks, time left, next steps); it is pending
+/// again when it is the newest unanswered one.
+#[tauri::command]
+pub fn checkout_undo(session_id: String, app: AppHandle) -> Result<(), String> {
+    {
+        let db = app.state::<Db>();
+        let conn = db.write.lock();
+        crate::checkout::undo(&conn, &session_id, clock::now_ms())
+            .map_err(|error| error.to_string())?;
+    }
+    emit_changed(&app, CHECKOUT_TABLES.map(String::from).to_vec());
+    Ok(())
+}
+
+/// "Some…" on Today's card: the sheet in check-out mode.
+#[tauri::command]
+pub fn checkout_open(session_id: Option<String>, app: AppHandle) {
+    crate::windows::spawn_open_checkout(app, session_id);
+}
+
 /// Enter on the sheet: starts the session (or the run of ticked tasks), then
 /// (off the UI thread) records the intent and applies the kit. Same answers
 /// as focus_start.

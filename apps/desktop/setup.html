@@ -12,6 +12,20 @@
         <h1 id="setup-title">Focus</h1>
         <span id="setup-minutes" class="setup-meta"></span>
       </header>
+      <section
+        id="setup-checkout"
+        class="setup-checkout"
+        aria-label="Check-out of the last run"
+        hidden
+      >
+        <p id="setup-checkout-line" class="setup-checkout-line"></p>
+        <div id="setup-checkout-ask" class="setup-run-more setup-checkout-ask">
+          <button id="setup-checkout-all" type="button" class="setup-small">All done</button>
+          <button id="setup-checkout-some" type="button" class="setup-small">Some…</button>
+          <button id="setup-checkout-none" type="button" class="setup-small">None</button>
+        </div>
+        <ul id="setup-checkout-rows" class="setup-run-rows setup-checkout-rows" hidden></ul>
+      </section>
       <div class="setup-for">
         <label for="setup-for" class="setup-label">For</label>
         <select id="setup-for" class="setup-select"></select>

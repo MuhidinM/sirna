@@ -12,6 +12,7 @@ use tauri_winrt_notification::{Scenario, Toast, ToastDismissalReason};
 use crate::windows;
 
 /// A toast button: its label and the action string Windows hands back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Button {
     pub label: &'static str,
     pub action: &'static str,
@@ -85,6 +86,24 @@ pub fn show<F>(
 where
     F: Fn(Option<String>) + Send + Sync + 'static,
 {
+    show_tagged(app, kind, None, title, body, buttons, on_action)
+}
+
+/// Like [`show`], but a toast with a `tag` replaces any earlier one with the
+/// same tag (a newer check-out replaces an older one; Windows keeps one per
+/// tag). A pop-up has no tag.
+pub fn show_tagged<F>(
+    app: &AppHandle,
+    kind: Kind,
+    tag: Option<&str>,
+    title: &str,
+    body: &str,
+    buttons: &[Button],
+    on_action: F,
+) -> tauri_winrt_notification::Result<()>
+where
+    F: Fn(Option<String>) + Send + Sync + 'static,
+{
     let buttons: Vec<(String, String)> = buttons
         .iter()
         .map(|button| (button.label.to_string(), button.action.to_string()))
@@ -111,7 +130,7 @@ where
             return Ok(());
         }
     }
-    toast(app, kind, title, body, &buttons, on_action)
+    toast_tagged(app, kind, tag, title, body, &buttons, on_action)
 }
 
 /// The Windows toast itself; important ones use the urgent scenario.
@@ -123,7 +142,22 @@ pub fn toast(
     buttons: &[(String, String)],
     on_action: OnAction,
 ) -> tauri_winrt_notification::Result<()> {
+    toast_tagged(app, kind, None, title, body, buttons, on_action)
+}
+
+fn toast_tagged(
+    app: &AppHandle,
+    kind: Kind,
+    tag: Option<&str>,
+    title: &str,
+    body: &str,
+    buttons: &[(String, String)],
+    on_action: OnAction,
+) -> tauri_winrt_notification::Result<()> {
     let mut toast = Toast::new(&app_id(app)).title(title).text1(body);
+    if let Some(tag) = tag {
+        toast = toast.tag(tag);
+    }
     if kind == Kind::Important {
         toast = toast.scenario(Scenario::Urgent);
     }

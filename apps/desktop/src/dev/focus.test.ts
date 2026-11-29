@@ -25,15 +25,7 @@ import {
   soloMs,
   todayBlocks,
 } from "./focus";
-import {
-  laneCommand,
-  openIntent,
-  runStart,
-  setupStart,
-  tickThrough,
-  type Toast,
-  type World,
-} from "./runtime";
+import { laneCommand, runStart, setupStart, tickThrough, type Toast, type World } from "./runtime";
 import { runInfo } from "./run";
 import { undoContext } from "./tx";
 
@@ -156,6 +148,7 @@ describe("the focus machine", () => {
     ]);
     expect(handle(m, { type: "stop" }, T0 + 3)).toEqual([
       { type: "close", id: "s1", at: T0 + 3, outcome: "stopped" },
+      { type: "run_ended", id: "s1", starter: false },
     ]);
     expect(m.current).toBeNull();
   });
@@ -170,12 +163,10 @@ describe("the focus machine", () => {
       minutes(45),
       null,
     ]);
-    expect(effects.at(-1)).toEqual({
-      type: "close",
-      id: "s1",
-      at: T0 + minutes(50),
-      outcome: "stopped",
-    });
+    expect(effects.slice(-2)).toEqual([
+      { type: "close", id: "s1", at: T0 + minutes(50), outcome: "stopped" },
+      { type: "run_ended", id: "s1", starter: false },
+    ]);
   });
 
   it("counts distractions on the session", () => {
@@ -279,21 +270,6 @@ describe("focus in the database", () => {
     expect(contextFor(c, null).focus_min).toBe(25);
   });
 
-  const ended = (c: Conn, id: string, endedAt: number, intent: string | null) =>
-    c.run(
-      `INSERT INTO focus_sessions (id, kind, started_at, planned_min, ended_at, outcome, intent_text)
-       VALUES (?, 'focus', ?, 25, ?, 'completed', ?)`,
-      [id, endedAt - minutes(25), endedAt, intent],
-    );
-
-  it("asks only about the session that just ended", () => {
-    const c = conn();
-    ended(c, "a", T0, "finish the login form");
-    expect(openIntent(c)).toEqual(["a", "finish the login form"]);
-    ended(c, "b", T0 + minutes(40), null);
-    expect(openIntent(c)).toBeUndefined();
-  });
-
   it("the intent survives a restart as the title", () => {
     const c = conn();
     c.run(
@@ -390,7 +366,7 @@ describe("focus in the database", () => {
     );
   });
 
-  it("counts focus outside job blocks", () => {
+  it("counts every run, job blocks too", () => {
     const c = conn();
     const noon = T0;
     c.exec(`INSERT INTO day_blocks (id, logical_date, start_at, end_at, kind, title, created_at, updated_at)
@@ -402,7 +378,8 @@ describe("focus in the database", () => {
         ('c', 'job', 'focus', ${noon - minutes(60)}, 25, 0, ${noon - minutes(30)}),
         ('d', NULL, 'break', ${noon - minutes(60)}, 5, 0, ${noon - minutes(30)}),
         ('e', NULL, 'focus', ${noon - minutes(24 * 60)}, 25, 0, ${noon - minutes(24 * 60 - 25)});`);
-    expect(focusedToday(c, noon)).toBe(75);
+    // Every run counts, job blocks too (T-089): 50 + 25 + 30.
+    expect(focusedToday(c, noon)).toBe(105);
   });
 });
 
@@ -458,8 +435,9 @@ describe("the harness runtime", () => {
         intent_text: null,
       },
     ]);
-    expect(toasts.map((toast) => toast.title)).toEqual(["Break · 10 min", "Break over"]);
-    expect(toasts[0]?.body).toContain("Done with: write tests?");
+    // A session with no task asks nothing at its end; the break rides in its toast.
+    expect(toasts.map((toast) => toast.title)).toEqual(["Run 1 done · 1 of 8", "Break over"]);
+    expect(toasts[0]?.body).toBe("Break · 10 min: stand up, drink water.");
   });
 
   it("past the hard stop asks for a second tap and takes back an Other block", () => {

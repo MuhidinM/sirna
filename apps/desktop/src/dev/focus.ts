@@ -12,7 +12,9 @@
 import { type Conn, first } from "./conn";
 import { localMinutes, logicalDay, logicalMinutes, parseHhmm, settingString } from "./commands";
 import { applyOps, undoContext } from "./tx";
-import { RUN_MIN } from "../features/focus/runPlan";
+import { continued, onClose } from "./checkout";
+import { RUN_MIN, STARTER_MIN } from "../features/focus/runPlan";
+import { KEEP_GOING_MIN } from "../features/focus/checkout";
 
 const MINUTE_MS = 60_000;
 export const ROW_GAP_MS = 15 * MINUTE_MS;
@@ -22,8 +24,10 @@ export const LONG_BREAK_LOCK_MS = 10 * MINUTE_MS;
 export const SLEEP_GRACE_MS = 30 * MINUTE_MS;
 export const EXTEND_MIN = 5;
 export const CLEAN_SHARE = 0.7;
-/** focus::RUN_MIN, from the one TypeScript copy. */
-export { RUN_MIN };
+/** focus::SLEEP_JUMP_MS: a longer gap between minute ticks while a run is on is a sleep. */
+export const SLEEP_JUMP_MS = 2 * MINUTE_MS;
+/** focus::RUN_MIN, STARTER_MIN and KEEP_GOING_MIN, from the one TypeScript copy. */
+export { KEEP_GOING_MIN, RUN_MIN, STARTER_MIN };
 
 export type Kind = "focus" | "break" | "long_break";
 
@@ -77,6 +81,8 @@ export interface Session {
   distractions: number;
   lanes: Lane[];
   run_of: string | null;
+  /** A 10-minute starter: it ends with "Keep going +20?". */
+  starter: boolean;
 }
 
 export const endsAt = (session: Session) =>
@@ -93,6 +99,7 @@ export interface Context {
   focus_min: number;
   break_min: number;
   lanes: Lane[];
+  starter?: boolean;
 }
 
 export type Outcome = "completed" | "stopped" | "interrupted";
@@ -123,7 +130,9 @@ export type Effect =
   | { type: "span_open"; session_id: string; task_id: string; at: number }
   | { type: "span_close"; session_id: string; task_id: string; at: number; end: "done" | "pause" }
   | { type: "lane_removed"; session_id: string; task_id: string }
-  | { type: "task_done"; session_id: string; task_id: string; at: number };
+  | { type: "task_done"; session_id: string; task_id: string; at: number }
+  | { type: "run_ended"; id: string; starter: boolean }
+  | { type: "continued"; run_id: string; at: number };
 
 /** A session as an effect carries it: its own copy of the lanes. */
 const snapshot = (session: Session): Session => ({ ...session, lanes: copyLanes(session.lanes) });
@@ -132,12 +141,36 @@ export interface Machine {
   current: Session | null;
   in_row: number;
   last_focus_end: number | null;
+  /** The caller ticks at least once a minute: a longer gap while a run is on is a sleep. */
+  minute_ticks?: boolean;
+  last_tick?: number | null;
 }
 
 export const emptyMachine = (): Machine => ({ current: null, in_row: 0, last_focus_end: null });
 
 /** Machine::handle: pure, mutates `machine` like the Rust one. */
 export function handle(machine: Machine, event: Event, now: number): Effect[] {
+  const effects = slept(machine, now);
+  if (machine.minute_ticks) machine.last_tick = now;
+  effects.push(...handleAwake(machine, event, now));
+  return effects;
+}
+
+/** Machine::slept: a sleep closes the run at the last tick seen; no break, pending check-out. */
+function slept(machine: Machine, now: number): Effect[] {
+  const last = machine.minute_ticks ? machine.last_tick : null;
+  const session = machine.current;
+  if (last === null || last === undefined || now - last <= SLEEP_JUMP_MS) return [];
+  if (!session || session.kind !== "focus" || session.paused_at !== null) return [];
+  const at = Math.max(Math.min(last, endsAt(session)), session.started_at);
+  for (const l of session.lanes) stopRunning(l, at);
+  machine.current = null;
+  machine.in_row = 0;
+  machine.last_focus_end = at;
+  return [{ type: "close", id: session.id, at, outcome: "interrupted" }];
+}
+
+function handleAwake(machine: Machine, event: Event, now: number): Effect[] {
   switch (event.type) {
     case "start":
       return start(machine, event.context, event.force, event.id, now);
@@ -174,6 +207,8 @@ export function handle(machine: Machine, event: Event, now: number): Effect[] {
       }
       for (const l of session.lanes) stopRunning(l, now);
       effects.push({ type: "close", id: session.id, at: now, outcome: "stopped" });
+      if (session.kind === "focus")
+        effects.push({ type: "run_ended", id: session.id, starter: session.starter });
       return effects;
     }
     case "distracted": {
@@ -317,6 +352,7 @@ function start(machine: Machine, context: Context, force: boolean, id: string, n
     distractions: 0,
     lanes: copyLanes(context.lanes),
     run_of: null,
+    starter: context.starter ?? false,
   };
   // The first open task's lane starts with the run.
   const opened = session.lanes.find((l) => !l.done);
@@ -343,7 +379,10 @@ function tick(machine: Machine, now: number): Effect[] {
     machine.last_focus_end = ended;
     const long = machine.in_row % LONG_BREAK_EVERY === 0;
     const minutes = long ? LONG_BREAK_MIN : session.break_min;
-    const effects: Effect[] = [{ type: "close", id: session.id, at: ended, outcome: "completed" }];
+    const effects: Effect[] = [
+      { type: "close", id: session.id, at: ended, outcome: "completed" },
+      { type: "run_ended", id: session.id, starter: session.starter },
+    ];
     if (minutes === 0) {
       machine.current = null;
       effects.push({ type: "break_over" });
@@ -360,6 +399,7 @@ function tick(machine: Machine, now: number): Effect[] {
       distractions: 0,
       lanes: session.lanes.map((l) => ({ ...l, running_since: null, paused_since: null })),
       run_of: session.run_of ?? session.id,
+      starter: false,
     };
     effects.push({ type: "save", session: snapshot(rest) });
     effects.push({ type: "break_started", minutes, long, can_extend: !long && !session.extended });
@@ -393,13 +433,16 @@ function extend(machine: Machine, id: string, now: number): Effect[] {
       paused_since: null,
     })),
     run_of: current.run_of,
+    starter: false,
   };
   machine.in_row = Math.max(0, machine.in_row - 1);
   machine.current = focus;
-  return [
+  const effects: Effect[] = [
     { type: "close", id: current.id, at: now, outcome: "stopped" },
     { type: "save", session: snapshot(focus) },
   ];
+  if (current.run_of !== null) effects.push({ type: "continued", run_id: current.run_of, at: now });
+  return effects;
 }
 
 /** What the UI and tray show (focus::Status). */
@@ -453,8 +496,9 @@ export function applyDb(conn: Conn, effects: readonly Effect[]) {
       const s = effect.session;
       conn.run(
         `INSERT INTO focus_sessions
-           (id, block_id, area_id, task_id, kind, started_at, planned_min, paused_at, paused_ms, extended, run_of)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           (id, block_id, area_id, task_id, kind, started_at, planned_min, paused_at, paused_ms, extended, run_of,
+            starter)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET planned_min = ?7, paused_at = ?8, paused_ms = ?9, extended = ?10,
            area_id = ?3, task_id = ?4`,
         [
@@ -469,6 +513,7 @@ export function applyDb(conn: Conn, effects: readonly Effect[]) {
           s.paused_ms,
           s.extended ? 1 : 0,
           s.run_of,
+          s.starter ? 1 : 0,
         ],
       );
       if (s.kind === "focus")
@@ -489,6 +534,9 @@ export function applyDb(conn: Conn, effects: readonly Effect[]) {
         [effect.at, effect.id],
       );
       finishRun(conn, effect.id);
+      onClose(conn, effect.id, effect.at);
+    } else if (effect.type === "continued") {
+      continued(conn, effect.run_id, effect.at);
     } else if (effect.type === "span_open") {
       conn.run("INSERT INTO focus_lane_spans (session_id, task_id, start_at) VALUES (?, ?, ?)", [
         effect.session_id,
@@ -832,7 +880,7 @@ export function restore(conn: Conn, now: number): Machine {
   const open = first(
     conn,
     `SELECT s.id, s.kind, s.started_at, s.planned_min, s.paused_at, s.paused_ms, s.block_id,
-            s.area_id, s.task_id, s.extended, s.distractions, s.run_of,
+            s.area_id, s.task_id, s.extended, s.distractions, s.run_of, s.starter,
             COALESCE(f.intent_text, b.title) AS named, COALESCE(a.name, 'Focus') AS area_name,
             COALESCE(a.break_min, 5) AS break_min
      FROM focus_sessions AS s
@@ -858,6 +906,7 @@ export function restore(conn: Conn, now: number): Machine {
         distractions: Number(open.distractions),
         lanes: [],
         run_of: open.run_of as string | null,
+        starter: Number(open.starter) === 1,
       }
     : null;
   if (current) {
@@ -944,14 +993,15 @@ export function lastTarget(conn: Conn): [string | null, string | null] {
 
 // --- guard.rs ---------------------------------------------------------------------
 
-const DEFAULT_CAP_MIN = 4 * 60;
+/** guard::DEFAULT_CAP_MIN: 7 h, every run counted (T-089). */
+export const DEFAULT_CAP_MIN = 7 * 60;
 const DEFAULT_HARD_STOP_MIN = 22 * 60 + 30;
 
+/** guard::FOCUSED_TODAY_SQL: every run and session, job blocks too. */
 const FOCUSED_TODAY_SQL = `
   SELECT COALESCE(SUM(MAX(0, (COALESCE(f.ended_at, ?2) - f.started_at - f.paused_ms) / 60000)), 0) AS n
   FROM focus_sessions AS f
-  LEFT JOIN day_blocks AS b ON b.id = f.block_id
-  WHERE f.kind = 'focus' AND f.started_at >= ?1 AND COALESCE(b.kind, '') != 'fixed'`;
+  WHERE f.kind = 'focus' AND f.started_at >= ?1`;
 
 export function focusedToday(conn: Conn, now: number): number {
   const [, dayStart] = logicalDay(now);

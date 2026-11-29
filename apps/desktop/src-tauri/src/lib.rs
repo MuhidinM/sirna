@@ -5,6 +5,7 @@ mod away;
 mod backup;
 mod bills;
 mod calendar;
+mod checkout;
 mod clock;
 mod commands;
 mod daymark;
@@ -95,6 +96,7 @@ pub fn run() {
             app.manage(focus_state.clone());
             review::manage(app.handle());
             app.manage(kit::PendingSetup::default());
+            app.manage(checkout::PendingCheckout::default());
             tray::create(app.handle(), capture_key.as_deref())?;
             // Any write (capture, Today screen, tray) refreshes the tray menu.
             let handle = app.handle().clone();
@@ -162,6 +164,10 @@ pub fn run() {
             commands::ledger_replace,
             commands::day_call_off,
             commands::day_resume,
+            commands::checkout_answer,
+            commands::checkout_info,
+            commands::checkout_open,
+            commands::checkout_undo,
             commands::run_start,
             commands::secret_status,
             commands::set_away,

@@ -30,6 +30,7 @@ import {
 import { type BlockRow, lightDayTop, TODAY_BLOCKS_SQL } from "../features/plan/now";
 import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
+import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
 import { Missed } from "./Missed";
 import { TodayMoney } from "./Money";
@@ -372,6 +373,7 @@ export function Today({
                 Couldn&apos;t load today: {error}
               </p>
             )}
+            <CheckoutCard dayStart={dayStart} />
 
             {/* Away mode pauses the brief (plan §3.11), as the banner says. */}
             {!backOn && !top.loading && !blocks.loading && (

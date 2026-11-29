@@ -237,14 +237,14 @@ When a session starts, a small set-up sheet (capture-sized window) shows for a f
 
 - Per-area defaults: Coding kit opens VS Code and docs; Job hunt opens the CV folder and job board; Quran kit opens the Quran app and nothing else; Gym kit has no screen steps.
 - Never: closing apps, editing the hosts file or anything needing admin, blocking websites (cut list: comes back on a distraction trigger).
-- Session end: "Done with: finish the login form?" [Yes] [Partly] [No]. That answer feeds the review's step 1.
+- Session end (since T-088): the check-out. Every task ticked: "Run 3 done · 3 of 8". Otherwise "What got finished?" [All done] [Some…] [None]; Some… opens the sheet with ticks, the big task's time left and a next step. The Yes/Partly/No question is retired.
 
 ### 3.7 Burnout guard
 
 | Rule | Default | What the app does |
 |---|---|---|
 | Breaks | 5 min after each session; 20 min after 4 | Called by toast; early start needs a second tap |
-| Daily focus cap (outside job blocks) | 4 h | At the cap: "That's 4 h. Stop here; tomorrow is planned." Later sessions are allowed but marked overrun. |
+| Daily focus cap (every run, job blocks too, since T-089) | 7 h | At the cap: "That's 4 h. Stop here; tomorrow is planned." Later sessions are allowed but marked overrun. |
 | Hard stop | 22:30 | Toast: "Hard stop. Good day." The tray shows "Stopped for today"; new sessions need a second tap. |
 | Weekly load | ≤ 85% of free time | Adding work past it triggers the timing check (§3.8) |
 | Active personal projects | At most 2 (outside jobs) | A third goes to "Next up" until one finishes or pauses |

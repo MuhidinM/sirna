@@ -34,9 +34,31 @@ pub fn spawn_open_capture(app: AppHandle) {
 /// is open retargets it to the newer block.
 pub fn spawn_open_setup(app: AppHandle, block_id: Option<String>) {
     *app.state::<crate::kit::PendingSetup>().0.lock() = Some(block_id);
+    *app.state::<crate::checkout::PendingCheckout>().0.lock() = None;
     tauri::async_runtime::spawn(async move {
         if let Err(error) = open_setup(&app) {
             log::error!("could not open the focus set-up: {error}");
+        }
+    });
+}
+
+/// The same sheet in check-out mode ("Some…", T-088): the open tasks of
+/// `session_id` (None: the pending check-out) with ticks, time left and the
+/// next step.
+pub fn spawn_open_checkout(app: AppHandle, session_id: Option<String>) {
+    *app.state::<crate::kit::PendingSetup>().0.lock() = None;
+    let session = session_id.or_else(|| {
+        let db = app.state::<crate::db::Db>();
+        let conn = db.write.lock();
+        crate::checkout::pending(&conn).ok().flatten()
+    });
+    let Some(session) = session else {
+        return;
+    };
+    *app.state::<crate::checkout::PendingCheckout>().0.lock() = Some(session);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = open_setup(&app) {
+            log::error!("could not open the check-out: {error}");
         }
     });
 }
