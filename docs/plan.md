@@ -119,6 +119,8 @@ The questions to answer before M0: §16.
 
 ### 3.1 First-run setup (about 5 minutes)
 
+> Replaced by open days (ADR 0013, T-098/T-105): setup is one screen (wake, night review, a good day's hours, jobs by name with a daily report switch, prayer city, push mode, Start with Windows). Jobs have no days or hours; no job or focus blocks are made. Someone set up before gets the switch once on startup.
+
 1. **Hotkey practice:** "Type something you need to do tomorrow." It becomes a real task.
 2. **Your day:** wake time (default 06:00), hard stop (default 22:30), review time (default 21:00).
 3. **Your jobs:** for each job, days and hours. Becomes fixed blocks.
@@ -128,6 +130,8 @@ The questions to answer before M0: §16.
 The app then generates tomorrow's plan, so the first brief is not empty. Further setup (prayer-time anchors, gym days, a first project) arrives as one "Setup, 1 min" line at the top of the brief, at most one a day.
 
 ### 3.2 The weekly routine
+
+> Replaced by open days (ADR 0013, T-105) for job hours and free slots: the routine holds set times only (Quran, gym, lunch, email checks, the night review, the rest day). Job (`fixed` with a job area) and `area` blocks are no longer planned or offered in My week; ones saved before stay readable.
 
 A routine is a template of blocks per weekday. The app ships one built from your setup answers; you edit it rarely (Sunday card). Example, with placeholder job hours until you answer §16:
 
@@ -146,6 +150,8 @@ A routine is a template of blocks per weekday. The app ships one built from your
 Block kinds: `fixed` (jobs, calendar), `routine` (Quran, gym, email checks, protected), `area` (filled by the generator), `rest`.
 
 ### 3.3 Day-plan generation (deterministic TypeScript)
+
+> Replaced by open days (ADR 0013, T-105): a day holds only what is at a set time (routine blocks, calendar events, timed tasks), made by `generate.ts`. Steps 3–6 below (area fill, tasks in blocks, the buffer, the default top 3) and part-of-day blocks are gone; work runs from Up next and the week ledger (`ledger.ts`), and Plan → Week shows the ledger's days. Days planned before the switch keep their blocks as history.
 
 Runs when the night review accepts tomorrow, and again at the first unlock if nothing was accepted.
 
@@ -286,6 +292,8 @@ Without AI (no key, offline, quota): the same card with numbers and a template r
 
 ### 3.9 Night review
 
+> Replaced by open days (ADR 0013, T-099/T-105) for step 1 and the top 3: the review is the day in one line, open loops, job reports, Moved, spending, energy and tomorrow's start (the short form on a day off). Block ticks, Still open and All the rest to tomorrow are gone; the week packer moves open tasks, and a day off's carry moves only tasks you dated.
+
 **Trigger.** 21:00 toast [Start] [In 30 min] [Skip tonight]. Locked or asleep → toast at the next unlock before hard stop. Stays in the tray menu until 03:00. Never opens by itself.
 
 | Step | Shows | Default if you close it |
@@ -389,6 +397,8 @@ A cheat sheet is a short card you keep coming back to: not a journal. Examples: 
 - Stored as `note_items(kind='cheat', title, area_id, body, sort_order)`; edits are versioned in `core_activity`, so an overwrite can be undone.
 
 ### 3.16 Widgets
+
+> Replaced by open days (ADR 0013, T-105) for Now and the top 3: the tray and the desktop widget show the next run and Up next (and the widget the finish-line dots).
 
 Three kinds, cheapest first:
 

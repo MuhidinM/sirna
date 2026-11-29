@@ -223,4 +223,4 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-102 | [#204](https://github.com/MuhidinM/sirna/issues/204) | Strict push ladder                                                     | R-PUSH-02 | L    | done   |
 | T-103 | [#205](https://github.com/MuhidinM/sirna/issues/205) | Sirna learns your pace                                                 | R-LRN-01  | L    | done   |
 | T-104 | [#206](https://github.com/MuhidinM/sirna/issues/206) | Career engine: interview mode, drill cards, story bank, holidays       | R-FWD-02  | L    | done   |
-| T-105 | [#207](https://github.com/MuhidinM/sirna/issues/207) | Remove the block planner                                               | —         | M    | todo   |
+| T-105 | [#207](https://github.com/MuhidinM/sirna/issues/207) | Remove the block planner                                               | —         | M    | done   |
