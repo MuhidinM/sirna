@@ -209,7 +209,7 @@ Work happens in runs of tasks from any job; days hold only set times; capture re
 | T-088 | [#190](https://github.com/MuhidinM/sirna/issues/190) | Check-out: what got done, time left, next step                         | R-RUN-05  | L    | done   |
 | T-089 | [#191](https://github.com/MuhidinM/sirna/issues/191) | Runs: sleep close, cap counts all runs, focus kit for single-area runs | R-RUN-06  | M    | done   |
 | T-090 | [#192](https://github.com/MuhidinM/sirna/issues/192) | Smart capture in your own words                                        | R-CAP-01  | L    | todo   |
-| T-091 | [#193](https://github.com/MuhidinM/sirna/issues/193) | Capture learns your words; time guesses with their source              | R-CAP-02  | M    | todo   |
+| T-091 | [#193](https://github.com/MuhidinM/sirna/issues/193) | Capture learns your words; time guesses with their source              | R-CAP-02  | M    | done   |
 | T-092 | [#194](https://github.com/MuhidinM/sirna/issues/194) | Prayer times from where you are                                        | R-PRAY-01 | L    | todo   |
 | T-093 | [#195](https://github.com/MuhidinM/sirna/issues/195) | Important notifications through Do not disturb                         | R-NOT-04  | M    | todo   |
 | T-094 | [#196](https://github.com/MuhidinM/sirna/issues/196) | Day marks: call off the day, resume, off/light/sick/blank              | R-DAY-01  | L    | done   |
