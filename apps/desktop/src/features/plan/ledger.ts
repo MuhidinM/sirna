@@ -11,7 +11,9 @@
  *
  * Order of work:
  * 1. Ink days the last run already made keep their slots.
- * 2. Tasks you dated (or pinned, or pulled ahead) go on their day.
+ * 2. Tasks you dated (or pinned, or pulled ahead) go on their day. A task
+ *    the system moved to a later day ("Not today", a night carry: planned
+ *    by auto with a future date) is not placed before that day.
  * 3. Pass 1: every other task keeps its pencil slot while that day is less
  *    than 15 min over and the slot is still before its finish-by.
  * 4. Pass 2: the rest, most urgent first: finish-by and hard deadlines by
@@ -166,6 +168,8 @@ interface Info {
   canInk: boolean;
   /** The day it must start on: yours, a pin, or pulled ahead. */
   fixedDay: string | null;
+  /** Not placed before this day: moved on by the system (planned by auto, a future date). */
+  notBefore: string | null;
   /** Dated after the ledger's last day: no slot this week. */
   beyond: boolean;
   /** The open step before it, if any. */
@@ -270,6 +274,13 @@ export function packWeek(input: PackInput): PackResult {
           : task.plannedBy === "user" && task.plannedDate && task.plannedDate >= today
             ? task.plannedDate
             : null;
+      const notBefore =
+        fixedDay === null &&
+        task.plannedBy === "auto" &&
+        task.plannedDate &&
+        task.plannedDate > today
+          ? task.plannedDate
+          : null;
       return {
         task,
         need,
@@ -280,7 +291,8 @@ export function packWeek(input: PackInput): PackResult {
         rank: 0,
         canInk: false,
         fixedDay,
-        beyond: fixedDay !== null && fixedDay > last,
+        notBefore,
+        beyond: (fixedDay ?? notBefore ?? today) > last,
         before: null,
       };
     });
@@ -363,6 +375,7 @@ export function packWeek(input: PackInput): PackResult {
   const earliestFor = (info: Info): string | null => {
     let earliest = today;
     if (info.fixedDay) earliest = maxDate(earliest, info.fixedDay);
+    if (info.notBefore) earliest = maxDate(earliest, info.notBefore);
     if (info.before) {
       const days = [...slotsOf(info.before.task.id).keys()].sort();
       const lastDay = days[days.length - 1];
@@ -391,6 +404,13 @@ export function packWeek(input: PackInput): PackResult {
       if (!frozen.has(date)) continue;
       if (fixed !== null && (date < fixed || !startedThere)) {
         note(id, "dated");
+        continue;
+      }
+      // Moved on ("Not today"): its ink moves to that day when that day is ink too.
+      const later = info.notBefore;
+      if (later !== null && date < later) {
+        note(id, "dated");
+        if (frozen.has(later) && cap(later) > 0) add(id, later, Math.min(minutes, remaining(info)));
         continue;
       }
       if (cap(date) === 0) {
