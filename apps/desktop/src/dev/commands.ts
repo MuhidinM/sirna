@@ -129,13 +129,6 @@ export function dbTx(
 
 // --- Captures (commands.rs, db.rs) ------------------------------------------------
 
-/**
- * capture_ops_allowed: a capture may only insert tasks, notes, money and
- * ideas, set a block's status to done or skipped (`gym done`), move a
- * task's day and its due and reminder instants (ADR-0014), set the
- * prayer city (T-092), mark a day off or light (T-094) and learn or
- * forget a phrase for an area (T-091).
- */
 /** commands::alias_values_allowed: an area, a hit count, who taught it. */
 function aliasValuesAllowed(values: Record<string, unknown>): boolean {
   const { kind, target_id, hits, origin } = values;
@@ -150,6 +143,13 @@ function aliasValuesAllowed(values: Record<string, unknown>): boolean {
   );
 }
 
+/**
+ * capture_ops_allowed: a capture may only insert tasks, notes, money and
+ * ideas, set a block's status to done or skipped (`gym done`), move a
+ * task's day and its due and reminder instants (ADR-0014), set the
+ * prayer city (T-092), mark a day off or light (T-094) and learn or
+ * forget a phrase for an area (T-091).
+ */
 export function captureOpsAllowed(ops: readonly Op[]): boolean {
   return ops.every((op) => {
     if (op.op === "insert")
