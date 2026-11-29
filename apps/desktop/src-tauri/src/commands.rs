@@ -2106,6 +2106,23 @@ pub fn ledger_replace(
     Ok(written)
 }
 
+/// Replaces the task calibration with the nightly result (T-103). Derived
+/// rows: one transaction, no core_activity, no undo. Returns how many were written.
+#[tauri::command]
+pub fn calib_replace(
+    rows: Vec<crate::ledger::CalibRow>,
+    app: AppHandle,
+    db: State<'_, Db>,
+) -> Result<usize, String> {
+    let written = {
+        let mut conn = db.write.lock();
+        crate::ledger::replace_calib(&mut conn, &rows, clock::now_ms())
+            .map_err(|error| error.to_string())?
+    };
+    emit_changed(&app, vec!["plan_calib".into()]);
+    Ok(written)
+}
+
 /// Call off the day (T-094) from Today, the widget or the capture box
 /// (`call off today`, `sick`: `raw_id` logs it under that capture, so undoing
 /// or fixing the capture undoes it). Ends the run, marks today off with the

@@ -549,3 +549,39 @@ export function ledgerReplace(conn: Conn, args: { slots?: unknown }, now: number
   });
   return { result: slots.length, changed: ["ledger_slots"] };
 }
+
+const CALIB_SOURCES = ["typed", "history", "ai", "default"];
+const CALIB_BUCKETS = ["15", "30", "60", "120", "more", "all"];
+
+/** ledger::replace_calib: every calibration row replaced in one transaction, never logged (T-103). */
+export function calibReplace(conn: Conn, args: { rows?: unknown }, now: number): Done<number> {
+  if (!Array.isArray(args.rows)) throw new Error("invalid args `rows` for calib_replace");
+  const rows = args.rows.map((value: unknown) => {
+    const row = (value ?? {}) as Record<string, unknown>;
+    const area = typeof row.area_id === "string" ? row.area_id : "";
+    const source = typeof row.source === "string" ? row.source : "";
+    const bucket = typeof row.bucket === "string" ? row.bucket : "";
+    const multiplier = typeof row.multiplier === "number" ? row.multiplier : NaN;
+    const n = typeof row.n === "number" ? row.n : -1;
+    if (
+      !CALIB_SOURCES.includes(source) ||
+      !CALIB_BUCKETS.includes(bucket) ||
+      !(Number.isFinite(multiplier) && multiplier > 0) ||
+      n < 0
+    )
+      throw new Error(`bad calibration row: ${area} ${source} ${bucket}`);
+    const p50 = typeof row.p50_min === "number" ? row.p50_min : null;
+    const p80 = typeof row.p80_ratio === "number" ? row.p80_ratio : null;
+    return [area, source, bucket, p50, p80, multiplier, n] as const;
+  });
+  inTransaction(conn, () => {
+    conn.run("DELETE FROM plan_calib");
+    for (const row of rows)
+      conn.run(
+        `INSERT INTO plan_calib (area_id, source, bucket, p50_min, p80_ratio, multiplier, n, computed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...row, now],
+      );
+  });
+  return { result: rows.length, changed: ["plan_calib"] };
+}

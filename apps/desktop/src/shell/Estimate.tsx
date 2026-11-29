@@ -2,12 +2,16 @@
  * A task's time guess and where it came from: "~45 min · AI guess" (plan v3
  * "How big is a size?", T-091). Clicking it offers 15m · 30m · 1h · 2h ·
  * half day · several days; a chip is your choice, so it is saved as typed.
+ * Once Sirna has learned how your guesses run in the task's area (T-103), it
+ * shows the corrected time: "~40 min · your Job A tasks run 1.3× your guesses".
  */
 import { useState } from "react";
 
 import { transact } from "../kernel/db";
 import { formatEstimate } from "../features/plan/now";
 import { chipOps, ESTIMATE_CHIPS, shownEstimate } from "../features/tasks/estimate";
+import { correctedShown } from "../features/plan/calib";
+import { useCalib } from "./useCalib";
 
 export interface EstimateTask {
   id: string;
@@ -15,12 +19,16 @@ export interface EstimateTask {
   estimate_min: number | null;
   estimate_source?: string | null;
   estimate_basis?: string | null;
+  area_id?: string | null;
 }
 
 export function Estimate({ task }: { task: EstimateTask }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const shown = shownEstimate(task);
+  const corrected = correctedShown(shown, task.area_id, useCalib());
+  const minutes = corrected?.minutes ?? shown.minutes;
+  const note = corrected?.note ?? shown.note;
   const pick = (minutes: number) => {
     setOpen(false);
     transact("user", chipOps(task.id, minutes)).then(
@@ -34,11 +42,11 @@ export function Estimate({ task }: { task: EstimateTask }) {
         type="button"
         className="estimate-time"
         aria-expanded={open}
-        aria-label={`${task.title}: ${formatEstimate(shown.minutes)}, ${shown.note}. Change`}
+        aria-label={`${task.title}: ${formatEstimate(minutes)}, ${note}. Change`}
         onClick={() => setOpen((was) => !was)}
       >
-        {formatEstimate(shown.minutes)}
-        <span className="estimate-source">{shown.note}</span>
+        {formatEstimate(minutes)}
+        <span className="estimate-source">{note}</span>
       </button>
       {open && (
         <span className="estimate-chips" role="group" aria-label="How long it takes">

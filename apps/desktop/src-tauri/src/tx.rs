@@ -870,7 +870,8 @@ mod tests {
         "focus_sessions",
         "focus_run_tasks",
         "focus_lane_spans",
-        // Derived by the week packer, replaced whole by `ledger_replace`
+        // Derived by the week packer and the nightly calibration, replaced
+        // whole by `ledger_replace` and `calib_replace`
         // (ledger.rs); never in core_activity or undo (T-095).
         "ledger_slots",
         "plan_calib",

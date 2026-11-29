@@ -95,6 +95,7 @@ fn main() {
         "prayer_times",
         "run_info",
         "ledger_replace",
+        "calib_replace",
         "day_call_off",
         "day_resume",
         "run_start",

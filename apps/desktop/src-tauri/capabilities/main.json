@@ -43,6 +43,7 @@
     "allow-widget-apply",
     "allow-prayer-times",
     "allow-ledger-replace",
+    "allow-calib-replace",
     "allow-day-call-off",
     "allow-day-resume"
   ]

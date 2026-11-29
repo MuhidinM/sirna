@@ -113,6 +113,15 @@ Against the installed build (`pnpm ship`), Settings → Pushes to start a run on
 - Finish a run that reaches the finish line: "<k> of <target>. Day done." once, the tray turns green, and no pushes follow. The next day the tray is back to normal.
 - Settings → Gentle: one nudge only. Off: nothing, and the tray keeps its normal icon.
 
+## Sirna learns your pace (T-103)
+
+Against the installed build (`pnpm ship`), after some days of runs:
+
+- Finish the night review: `plan_calib` has rows. A task typed `~30m` in a job whose tasks ran long shows "~40 min · your Job A tasks run 1.3× your guesses".
+- With fewer than 5 days of runs the days hold 60% of the good day; after that, about what you really did on such days, less on a day with a long calendar event.
+- Run the same task twice without its time left dropping (check out "same" twice): its row on Today shows "Stuck? [Split] [Next step] Not now". Not now hides it for 3 days.
+- On the week card, "Looking back": Fresh start moves overdue tasks with no deadline to next Monday or Someday, and Undo puts them back; after the switch to open days, time vs pay per job; shots over 8 weeks.
+
 ## Restore a backup (T-032)
 
 Sirna makes a checked copy once a day (`VACUUM INTO`, then `quick_check`) and before every migration. It keeps the newest 14 daily copies (`sirna-YYYY-MM-DD.db`) and 5 pre-migration copies in `D:\Sirna\backups` (next to the data when there is no D:).

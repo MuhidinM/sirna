@@ -595,3 +595,47 @@
 .plan-day .canvas > .empty {
   margin-bottom: var(--space-3);
 }
+
+/* The Sunday section (T-103): fresh start, time vs pay, shots, your pace. */
+.plan-week .pw-sunday-part + .pw-sunday-part {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--panel-line);
+}
+
+.plan-week .pw-sunday-part h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.plan-week .pw-sunday-part ~ .pw-sunday-empty {
+  display: none;
+}
+
+.plan-week .pw-shots {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-1);
+  height: 48px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-week .pw-shots li {
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+}
+
+.plan-week .pw-shot-bar {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--area-jobhunt);
+}
+
+.plan-week .pw-shots li:last-child .pw-shot-bar {
+  background: var(--accent, var(--area-jobhunt));
+}

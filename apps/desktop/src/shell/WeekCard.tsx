@@ -48,6 +48,7 @@ import { InsightList } from "./Insights";
 import { MonthReviewCard } from "./Money";
 import { WeekPreview } from "./WeekPreview";
 import { WeekAhead } from "./WeekAhead";
+import { SundayPanel } from "./Sunday";
 import { IconChart, IconClock, IconMoney, IconPlan, IconProjects } from "./icons";
 import { PanelHead } from "./kit";
 import { MonthPanel } from "./MonthPanel";
@@ -615,6 +616,8 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
                 ))}
               </ul>
             </section>
+
+            <SundayPanel today={today} nowMs={nowMs} />
 
             <section className="panel pw-insights" aria-labelledby="week-insights">
               <PanelHead id="week-insights" title="Insights" sub="From the last 4 weeks" />

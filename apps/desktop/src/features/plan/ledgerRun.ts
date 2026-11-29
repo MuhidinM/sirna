@@ -13,7 +13,6 @@ import { shiftDate } from "./carry";
 import { type DayStatusRow, dayStatusSql, packMode, readDayStatus } from "./daymark";
 import { CHOSEN_TOP_SQL, type Query } from "./dayplan";
 import {
-  dayCapacity,
   DEFAULT_ESTIMATE_MIN,
   DEFAULT_GOOD_HOURS,
   LEDGER_DAYS,
@@ -24,6 +23,18 @@ import {
   packWeek,
 } from "./ledger";
 import { timeLeft } from "./left";
+import { type CalibMap, CALIB_SQL, correctedMinutes, readCalib } from "./calib";
+import {
+  ANCHOR_MIN_SQL,
+  interruptReserve,
+  PACE_DAYS_SQL,
+  PACE_LOOKBACK_DAYS,
+  paceCapacity,
+  type PastDay,
+  RESERVE_DAYS,
+  RESERVE_SQL,
+} from "./pace";
+import { shownEstimate } from "../tasks/estimate";
 
 /**
  * Open to-do tasks with the effort since their time left was last told:
@@ -33,7 +44,8 @@ import { timeLeft } from "./left";
 export const LEDGER_TASKS_SQL = `
   SELECT t.id, t.title, t.area_id, a.kind AS area_kind, t.created_at, t.due_at, t.finish_by,
          CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date,
-         t.planned_by, t.planned_date, t.estimate_min, t.left_min, t.parent_id, t.step_no,
+         t.planned_by, t.planned_date, t.estimate_min, t.estimate_source, t.left_min,
+         t.parent_id, t.step_no,
          COALESCE(SUM(s.minutes), 0) AS spent_min
   FROM task_items AS t
   LEFT JOIN area_items AS a ON a.id = t.area_id
@@ -115,6 +127,7 @@ export type LedgerTaskRow = {
   planned_by: string | null;
   planned_date: string | null;
   estimate_min: number | null;
+  estimate_source?: string | null;
   left_min: number | null;
   parent_id: string | null;
   step_no: number | null;
@@ -131,11 +144,23 @@ type LedgerRow = {
 
 /**
  * A task row as the packer sees it. Time left: what you last told
- * (left_min) or the estimate (30 min without one), minus effort since,
- * never under the floor while it is open (left.ts).
+ * (left_min) or the estimate (30 min without one) corrected by what Sirna
+ * learned about your guesses in its area (calib.ts; never a history guess),
+ * minus effort since, never under the floor while it is open (left.ts).
  */
-export function packTask(row: LedgerTaskRow, pinned: ReadonlySet<string>): PackTask {
-  const base = row.left_min ?? row.estimate_min ?? DEFAULT_ESTIMATE_MIN;
+export function packTask(
+  row: LedgerTaskRow,
+  pinned: ReadonlySet<string>,
+  calib?: CalibMap,
+): PackTask {
+  const base =
+    row.left_min ??
+    correctedMinutes(
+      row.estimate_min ?? DEFAULT_ESTIMATE_MIN,
+      shownEstimate(row).source,
+      row.area_id,
+      calib,
+    );
   const left =
     timeLeft({ remainingMin: Math.round(base - row.spent_min), estimateMin: base }) ?? base;
   return {
@@ -171,7 +196,9 @@ function goodHours(valueJson: string | null | undefined): number {
 export async function loadPackInput(query: Query, nowMs: number): Promise<PackInput> {
   const today = logicalDate(nowMs);
   const dates = Array.from({ length: LEDGER_DAYS }, (_, n) => shiftDate(today, n));
-  const [tasks, top, report, weekdays, answers, jobs, hours, previous, statuses] =
+  const lookFrom = shiftDate(today, -PACE_LOOKBACK_DAYS);
+  const yesterday = shiftDate(today, -1);
+  const [tasks, top, report, weekdays, answers, jobs, hours, previous, statuses, calibRows, past] =
     await Promise.all([
       query<LedgerTaskRow>(LEDGER_TASKS_SQL),
       query<{ task_id: string }>(CHOSEN_TOP_SQL, [today]),
@@ -183,14 +210,44 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
       query<LedgerRow>(LEDGER_SQL),
       // Each day's mode (day_status.sql): a mark, away, the rest day, or normal.
       Promise.all(dates.map((date) => query<DayStatusRow>(dayStatusSql, [date]))),
+      query<{ area_id: string; source: string; multiplier: number; area_name: string | null }>(
+        CALIB_SQL,
+      ),
+      query<{ date: string; throughput_min: number }>(PACE_DAYS_SQL, [lookFrom, yesterday]),
     ]);
+  const [anchors, reserveRows, pastStatuses] = await Promise.all([
+    query<{ date: string; minutes: number }>(ANCHOR_MIN_SQL, [lookFrom, dates.at(-1) ?? today]),
+    query<{ date: string; minutes: number }>(RESERVE_SQL, [
+      shiftDate(today, -RESERVE_DAYS),
+      yesterday,
+    ]),
+    // Each past day's mode, so a light day is compared with light days.
+    Promise.all(past.map((day) => query<DayStatusRow>(dayStatusSql, [day.date]))),
+  ]);
+  const calib = readCalib(calibRows);
+  const anchorOn = new Map(anchors.map((row) => [row.date, Number(row.minutes) || 0]));
+  const history: PastDay[] = past.map((day, n) => ({
+    date: day.date,
+    mode: packMode(readDayStatus(day.date, pastStatuses[n]?.[0])),
+    throughputMin: Number(day.throughput_min) || 0,
+    anchorMin: anchorOn.get(day.date) ?? 0,
+  }));
+  const reserve = interruptReserve(reserveRows);
   const pinned = new Set(top.map((row) => row.task_id));
   const good = goodHours(hours[0]?.value_json);
-  // Day marks (T-094): off and called-off days hold nothing, a light day
-  // half. Free time after anchors joins here later.
+  // Day marks (T-094): off and called-off days hold nothing. Each day holds
+  // your real pace on days of its mode, scaled by its free time after
+  // anchors (pace.ts; the cold start until there are 5 such days). Today
+  // keeps room for what turns up (the interrupt reserve).
   const days = dates.map((date, n) => {
     const status = readDayStatus(date, statuses[n]?.[0]);
-    return { date, capacityMin: dayCapacity({ goodHours: good, mode: packMode(status) }) };
+    const capacity = paceCapacity({
+      goodHours: good,
+      mode: packMode(status),
+      history,
+      anchorMin: anchorOn.get(date) ?? 0,
+    });
+    return { date, capacityMin: date === today ? Math.max(0, capacity - reserve) : capacity };
   });
   const ranAt = previous.reduce((at, row) => Math.max(at, row.computed_at), 0);
   return {
@@ -201,7 +258,7 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
       jobs.map((row) => row.id),
       weekdays.map((row) => row.weekday),
     ),
-    tasks: tasks.map((row) => packTask(row, pinned)),
+    tasks: tasks.map((row) => packTask(row, pinned, calib)),
     reportDaily: new Set(report.map((row) => row.id)),
     previous: {
       computedFor: previous.length > 0 ? logicalDate(ranAt) : null,
