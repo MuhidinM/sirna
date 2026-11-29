@@ -49,7 +49,7 @@ export function movedLine(moved: readonly MovedTask[]): string | null {
 
 /**
  * The slots to write back for Undo: the ones from before the re-pack, for
- * tasks still in the ledger, from today on. Null when that can't be done:
+ * tasks still in the ledger or moved out of the week, from today on. Null when that can't be done:
  * nothing moved, a task now in the ledger had no slot before (it would be
  * left out), or a day would end up more than MOVE_OVER_MIN over what it holds.
  */
@@ -66,7 +66,9 @@ export function undoMovedSlots(
   const had = new Set(before.map((slot) => slot.taskId));
   const now = new Set(current.map((slot) => slot.taskId));
   for (const id of now) if (!had.has(id)) return null;
-  const restored = before.filter((slot) => now.has(slot.taskId));
+  // A task pushed out of the week ("→later") has no slot now but goes back too.
+  const keep = new Set([...now, ...moved.map((move) => move.taskId)]);
+  const restored = before.filter((slot) => keep.has(slot.taskId));
   for (const day of days) {
     const load = restored
       .filter((slot) => slot.date === day.date)

@@ -1,22 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import checkoutRs from "../../../src-tauri/src/checkout.rs?raw";
 import { openTestDb } from "../../test/sqlite";
 import { type BlockRow } from "./now";
 import {
   AHEAD_SQL,
   type AheadRow,
   aheadRows,
-  BLOCK_SECTIONS,
   DONE_TODAY_LIST_SQL,
   enterStartsRun,
   type EnterKey,
   INK_LEFT_SQL,
   nextRunText,
-  OPEN_SECTIONS,
+  RUN_COUNTS_FROM_MIN,
   RUNS_TODAY_SQL,
   runDots,
+  runsTodayParams,
   setTimeRows,
-  todaySections,
+  todayMode,
 } from "./openToday";
 
 // Wednesday 11 Nov 2026, 10:00 in Addis Ababa.
@@ -32,22 +33,13 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Today's sections", () => {
-  it("keeps the block day before the switch and shows the five open-day sections after", () => {
-    expect(todaySections(null, TODAY)).toEqual(BLOCK_SECTIONS);
-    expect(todaySections("2026-11-12", TODAY)).toEqual(BLOCK_SECTIONS);
-    expect(todaySections(TODAY, TODAY)).toEqual(OPEN_SECTIONS);
-    expect(todaySections("2026-11-01", TODAY)).toEqual([
-      "next-run",
-      "up-next",
-      "set-times",
-      "bars",
-      "done-today",
-    ]);
-    // Top 3, Also due, Missed and the hour board are gone after the switch.
-    for (const old of ["top3", "also-due", "missed", "board", "now-card"] as const)
-      expect(todaySections(TODAY, TODAY)).not.toContain(old);
+  it("keeps the block day before the switch and shows the open day after", () => {
+    expect(todayMode(null, TODAY)).toBe("block");
+    expect(todayMode("2026-11-12", TODAY)).toBe("block");
+    expect(todayMode(TODAY, TODAY)).toBe("open");
+    expect(todayMode("2026-11-01", TODAY)).toBe("open");
     // Still loading: neither, so the old day doesn't flash.
-    expect(todaySections(undefined, TODAY)).toEqual([]);
+    expect(todayMode(undefined, TODAY)).toBe("loading");
   });
 });
 
@@ -154,13 +146,21 @@ describe("the finish line and done today", () => {
         ('y', 'focus', ${at("20:00", "2026-11-10")}, 30, 0, ${at("20:30", "2026-11-10")}, NULL);
       INSERT INTO focus_run_tasks (session_id, task_id, position) VALUES
         ('r1', 'a', 1), ('short', 'c', 1), ('plus5', 'a', 1), ('r2', 'b', 1), ('going', 'c', 1), ('y', 'c', 1);`);
-    expect(db.prepare(RUNS_TODAY_SQL).get(DAY_START)).toEqual({ n: 2 });
+    expect(db.prepare(RUNS_TODAY_SQL).get(...runsTodayParams(DAY_START))).toEqual({ n: 2 });
     expect(
       db
         .prepare(DONE_TODAY_LIST_SQL)
         .all(DAY_START)
         .map((row) => row.id),
     ).toEqual(["b", "a"]);
+  });
+});
+
+describe("what counts as a run", () => {
+  it("uses checkout.rs's minimum, so Today counts as the toast's Run N", () => {
+    const rust = /pub const RUN_COUNTS_FROM_MIN: i64 = (\d+);/.exec(checkoutRs)?.[1];
+    expect(Number(rust)).toBe(RUN_COUNTS_FROM_MIN);
+    expect(checkoutRs).toContain("features/focus/queries/counted_run.sql");
   });
 });
 

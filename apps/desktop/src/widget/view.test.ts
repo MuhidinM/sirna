@@ -87,6 +87,14 @@ describe("the desktop widget", () => {
       },
     });
     expect(running.lanes?.map((lane) => lane.title)).toEqual(["Login bug"]);
+    // The proposal is the run you are in: not shown as the next one.
+    expect(running.now).toBe("Run on");
+    const resting = widgetView({
+      ...base,
+      open,
+      focus: { kind: "break", title: "", remaining_ms: 60_000, planned_min: 5, paused: false },
+    });
+    expect(resting.now).toBe("On a break");
   });
 
   it("shows the block now, with its task", () => {

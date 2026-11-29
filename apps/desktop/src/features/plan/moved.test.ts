@@ -91,6 +91,15 @@ describe("Undo of the night's moves", () => {
     ]);
   });
 
+  it("puts back a task the re-pack pushed out of the week", () => {
+    const later: MovedTask[] = [
+      { taskId: "d", title: "Deck", from: "2026-11-13", to: null, reason: "over" },
+    ];
+    const previous = [slot("d", "2026-11-13", 90, true), slot("i", "2026-11-12", 60)];
+    const current = [slot("i", "2026-11-12", 60)];
+    expect(undoMovedSlots(previous, current, later, days)).toEqual(previous);
+  });
+
   it("drops a task finished since, and refuses when it can't be done", () => {
     const previous = [slot("i", "2026-11-12", 60, true), slot("gone", "2026-11-12", 30)];
     expect(undoMovedSlots(previous, [slot("i", "2026-11-13", 60)], moved, days)).toEqual([

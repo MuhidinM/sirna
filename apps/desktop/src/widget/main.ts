@@ -22,7 +22,7 @@ import {
   targetRuns,
 } from "../features/plan/daymark";
 import { isOpenOn, OPEN_SINCE_SQL, readOpenSince } from "../features/plan/open";
-import { RUNS_TODAY_SQL } from "../features/plan/openToday";
+import { RUNS_TODAY_SQL, runsTodayParams } from "../features/plan/openToday";
 import { OFFER_ROWS, proposeRun, RUN_MIN } from "../features/focus/runPlan";
 import { type UpNextRow, upNextParams, upNextSql } from "../features/tasks/upNext";
 import {
@@ -270,7 +270,7 @@ async function loadData(): Promise<void> {
   if (isOpenOn(readOpenSince(since[0]?.value_json), date)) {
     const [next, runs] = await Promise.all([
       query<UpNextRow>(upNextSql, upNextParams(nowMs, OFFER_ROWS)),
-      query<{ n: number }>(RUNS_TODAY_SQL, [dayStart]),
+      query<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart)),
     ]);
     const picked = new Set(proposeRun(next, RUN_MIN));
     openDay = {

@@ -43,7 +43,7 @@ import { isDrillTask } from "../features/career/drill";
 import { Missed } from "./Missed";
 import { OpenDaysCard } from "./OpenDays";
 import { useOpenSince } from "./useOpenSince";
-import { todaySections } from "../features/plan/openToday";
+import { todayMode } from "../features/plan/openToday";
 import { Bars, DoneToday, NextRun, SetTimes, UpNext } from "./TodayOpen";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
@@ -350,8 +350,8 @@ export function Today({
   // Each area's tasks inside its blocks (rule 6); the board is editable (rule 8).
   const board = useBoard(today, blocks.rows, minuteNow);
   // Open days (ADR 0013, T-099): five sections, no Top 3, board or Missed.
-  const sections = todaySections(useOpenSince(), today);
-  const open = sections.includes("next-run");
+  const mode = todayMode(useOpenSince(), today);
+  const open = mode === "open";
   const away = useLiveQuery<{ value_json: string }>(AWAY_SQL);
   const backOn = awayUntil(away.rows[0]?.value_json, today);
   const focus = useFocus();
@@ -394,7 +394,6 @@ export function Today({
       )}
     </p>
   );
-  const idle = focus !== undefined && focus.kind === null;
   const brief = !backOn && !top.loading && !blocks.loading && (
     <Brief nowMs={minuteNow} today={today} blocks={blocks.rows} top={light.top} />
   );
@@ -404,14 +403,14 @@ export function Today({
       <div className="layout-split">
         <aside className="side" aria-label="Today at a glance">
           <MonthPanel today={today} onOpen={onOpenPlan} />
-          {sections.includes("now-card") && <div className="today-now in-side">{nowCards}</div>}
+          {mode === "block" && <div className="today-now in-side">{nowCards}</div>}
           <LooseEnds inbox={inbox.rows} total={inboxTotal} waiting={waiting.rows} today={today} />
         </aside>
 
         <div className="main">
           {/* Below 1200px the side column drops under the board; the Now card
               (Start focus) shows here instead, at the top. CSS shows one of the two. */}
-          {sections.includes("now-card") && <div className="today-now in-main">{nowCards}</div>}
+          {mode === "block" && <div className="today-now in-main">{nowCards}</div>}
           <section className="canvas" aria-labelledby="today-title">
             <header className="canvas-head">
               <h1 id="today-title" className="page-title">
@@ -457,7 +456,7 @@ export function Today({
                 <div className="today-tasks">
                   <NextRun focus={focus} dayStart={dayStart} />
                   <WeekOutcomes monday={weekStart(today)} />
-                  <UpNext nowMs={minuteNow} today={today} idle={idle}>
+                  <UpNext nowMs={minuteNow} today={today}>
                     <AddForToday today={today} />
                   </UpNext>
                 </div>
@@ -469,7 +468,7 @@ export function Today({
                 <div className="today-brief">{brief}</div>
               </div>
             ) : (
-              sections.length > 0 && (
+              mode === "block" && (
                 <div className="today-cols">
                   <div className="today-tasks">
                     <WeekOutcomes monday={weekStart(today)} />

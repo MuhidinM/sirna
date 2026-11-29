@@ -97,13 +97,15 @@ export function widgetView(input: {
   const live = input.blocks.filter((block) => block.status !== "skipped");
   const { now, next } = nowAndNext(live, input.nowMs);
   const open = input.open ?? null;
+  const focus = input.focus;
   let line = "Nothing planned right now";
-  // Open days: the next run, not a block (set times are only anchors).
-  if (open) line = nextRunText(open.proposal.map((task) => task.title));
+  // Open days: the next run, not a block (set times are only anchors). While
+  // a run or break is on, the proposal would be the run you are in: no "Next".
+  if (open && focus && focus.kind !== null) line = focus.kind === "focus" ? "Run on" : "On a break";
+  else if (open) line = nextRunText(open.proposal.map((task) => task.title));
   else if (now) line = `Now · ${firstStep(now)}`;
   else if (next) line = `Next ${clockFmt.format(next.start_at)} · ${firstStep(next)}`;
 
-  const focus = input.focus;
   const timer =
     focus && focus.kind !== null
       ? {

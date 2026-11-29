@@ -33,6 +33,7 @@ import {
   INK_LEFT_SQL,
   RUNS_TODAY_SQL,
   runDots,
+  runsTodayParams,
   setTimeRows,
 } from "../features/plan/openToday";
 import { type UpNextRow, upNextParams, upNextSql } from "../features/tasks/upNext";
@@ -58,7 +59,7 @@ const UP_NEXT_ROWS = 5;
  * Starts a run of these tasks. Past the hard stop or in a long break Rust
  * asks first: then the run sheet opens to ask, as from the tray.
  */
-export async function startRun(taskIds: readonly string[], minutes: number): Promise<void> {
+async function startRun(taskIds: readonly string[], minutes: number): Promise<void> {
   const result = await invoke<string>("run_start", { taskIds, minutes });
   if (result === "confirm" || result === "confirm-stop") await startFocus(null);
 }
@@ -180,8 +181,8 @@ function RunTaskLine({ task }: { task: RunTask }) {
   );
 }
 
-/** One Up next task: start a run with it, its time guess, Finish by… and Can't now. */
-function UpNextLine({ task, canStart }: { task: UpNextRow; canStart: boolean }) {
+/** One Up next task: its time guess, Finish by… and Can't now. */
+function UpNextLine({ task }: { task: UpNextRow }) {
   const [finishing, setFinishing] = useState(false);
   const [cantNow, setCantNow] = useState(false);
   const done = () =>
@@ -201,15 +202,6 @@ function UpNextLine({ task, canStart }: { task: UpNextRow; canStart: boolean }) 
       </label>
       <span className="meta">
         <Estimate task={task} />
-        {canStart && (
-          <Button
-            className="split-button"
-            aria-label={`Start a run with ${task.title}`}
-            onClick={() => void startRun([task.id], 30).catch(() => undefined)}
-          >
-            ▶ Run
-          </Button>
-        )}
         {!finishing && (
           <Button className="split-button" onClick={() => setFinishing(true)}>
             Finish by…
@@ -240,12 +232,10 @@ function UpNextLine({ task, canStart }: { task: UpNextRow; canStart: boolean }) 
 export function UpNext({
   nowMs,
   today,
-  idle,
   children,
 }: {
   nowMs: number;
   today: string;
-  idle: boolean;
   children?: ReactNode;
 }) {
   const rows = useLiveQuery<UpNextRow & Record<string, string | number | null>>(
@@ -274,7 +264,7 @@ export function UpNext({
       ) : (
         <ul className="task-rows">
           {rows.rows.map((task) => (
-            <UpNextLine key={task.id} task={task} canStart={idle} />
+            <UpNextLine key={task.id} task={task} />
           ))}
         </ul>
       )}
@@ -285,7 +275,7 @@ export function UpNext({
           </p>
           <ul className="task-rows">
             {ahead.tasks.map((task) => (
-              <UpNextLine key={task.id} task={task} canStart={idle} />
+              <UpNextLine key={task.id} task={task} />
             ))}
           </ul>
         </>
@@ -334,7 +324,7 @@ export function SetTimes({
 
 /** Today's runs against the finish line ("3 of 8 runs" and its dots). */
 function useRuns(today: string, dayStart: number) {
-  const runs = useLiveQuery<{ n: number }>(RUNS_TODAY_SQL, [dayStart]);
+  const runs = useLiveQuery<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart));
   const day = useLiveQuery<DayStatusRow>(dayStatusSql, [today]);
   return runDots(runs.rows[0]?.n ?? 0, targetRuns(readDayStatus(today, day.rows[0])));
 }
@@ -361,7 +351,18 @@ export function Bars({
   );
 }
 
-/** (e) Done today: tasks finished today, and the runs as dots. */
+/** Unticks a task done by mistake: back to to-do, so it returns to Up next. */
+const untick = (id: string) =>
+  void transact("user", [
+    {
+      op: "update",
+      table: "task_items",
+      id,
+      values: { status: "todo", completed_at: null },
+    },
+  ]);
+
+/** (e) Done today: tasks finished today (untick one to undo it), and the runs as dots. */
 export function DoneToday({ today, dayStart }: { today: string; dayStart: number }) {
   const done = useLiveQuery<{ id: string; title: string; completed_at: number }>(
     DONE_TODAY_LIST_SQL,
@@ -380,7 +381,10 @@ export function DoneToday({ today, dayStart }: { today: string; dayStart: number
         <ul className="task-rows">
           {done.rows.map((task) => (
             <li key={task.id} className="task">
-              <span className="done">{task.title}</span>
+              <label>
+                <input type="checkbox" checked onChange={() => untick(task.id)} />
+                <span className="done">{task.title}</span>
+              </label>
               <span className="meta">{clockFmt.format(task.completed_at)}</span>
             </li>
           ))}

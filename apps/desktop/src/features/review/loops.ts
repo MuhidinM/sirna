@@ -50,15 +50,17 @@ const PLACES = 3;
 /**
  * Pins `taskId` as `date`'s first task (chosen by you): it takes place 1 and
  * the pins after it move down one; a fourth falls off. A task already pinned
- * that day moves up to first. One undo puts every place back.
+ * that day moves up to first. `undo` puts every place back, valid while the
+ * pins are still `after` (the task ids in place order once this is applied).
  */
 export function firstOnOps(
   date: string,
   top: readonly TopPin[],
   taskId: string,
-): { ops: Op[]; undo: Op[] } {
+): { ops: Op[]; undo: Op[]; after: string[] } {
   const sorted = [...top].sort((a, b) => a.position - b.position);
-  if (sorted[0]?.task_id === taskId && sorted[0].position === 1) return { ops: [], undo: [] };
+  if (sorted[0]?.task_id === taskId && sorted[0].position === 1)
+    return { ops: [], undo: [], after: sorted.map((row) => row.task_id) };
   const order = [
     { task_id: taskId, chosen_by: "user" },
     ...sorted.filter((row) => row.task_id !== taskId),
@@ -110,7 +112,70 @@ export function firstOnOps(
       undo.push({ op: "delete", table: "task_daily_top", id });
     }
   }
-  return { ops, undo };
+  return { ops, undo, after: order.map((row) => row.task_id) };
+}
+
+/**
+ * Takes `taskId`'s pin off `date`: the pins after it move up one place. For
+ * an Undo after other pins have moved the places since.
+ */
+export function unpinOps(date: string, top: readonly TopPin[], taskId: string): Op[] {
+  const sorted = [...top].sort((a, b) => a.position - b.position);
+  if (!sorted.some((row) => row.task_id === taskId)) return [];
+  const order = sorted.filter((row) => row.task_id !== taskId);
+  const ops: Op[] = [];
+  for (let position = 1; position <= PLACES; position += 1) {
+    const had = sorted.find((row) => row.position === position);
+    const want = order[position - 1];
+    if (!want) {
+      if (had) ops.push({ op: "delete", table: "task_daily_top", id: had.id });
+    } else if (!had) {
+      ops.push({
+        op: "insert",
+        table: "task_daily_top",
+        id: `${date}:${position}`,
+        values: { logical_date: date, position, task_id: want.task_id, chosen_by: want.chosen_by },
+      });
+    } else if (had.task_id !== want.task_id || had.chosen_by !== want.chosen_by) {
+      ops.push({
+        op: "update",
+        table: "task_daily_top",
+        id: had.id,
+        values: { task_id: want.task_id, chosen_by: want.chosen_by },
+      });
+    }
+  }
+  return ops;
+}
+
+/**
+ * Undo of a First tomorrow: the exact undo while the pins are as that pin
+ * left them (`after`), so a pin it pushed off comes back; once another pin
+ * has moved the places, just that task's pin comes off and the rest move up.
+ */
+export function undoFirstOps(
+  date: string,
+  top: readonly TopPin[],
+  taskId: string,
+  after: readonly string[],
+  exact: readonly Op[],
+): Op[] {
+  const now = [...top].sort((a, b) => a.position - b.position).map((row) => row.task_id);
+  if (now.length === after.length && now.every((id, i) => id === after[i])) return [...exact];
+  return unpinOps(date, top, taskId);
+}
+
+/**
+ * A waiting follow-up put first tomorrow goes back to to-do, or Up next and
+ * Tomorrow starts with (both to-do only) would never show its pin. The undo
+ * sets it waiting again.
+ */
+export function wakeOps(loop: Pick<OpenLoop, "id" | "kind">): { ops: Op[]; undo: Op[] } {
+  if (loop.kind !== "waiting") return { ops: [], undo: [] };
+  return {
+    ops: [{ op: "update", table: "task_items", id: loop.id, values: { status: "todo" } }],
+    undo: [{ op: "update", table: "task_items", id: loop.id, values: { status: "waiting" } }],
+  };
 }
 
 /**

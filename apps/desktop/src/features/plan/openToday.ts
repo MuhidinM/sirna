@@ -3,29 +3,25 @@
  * the switch (`plan.open_since`) Today is five sections, in order: the next
  * run, Up next, what is at set times, the bars and what got done. Before the
  * switch it stays the block day it was. Pure parts, so they are tested: which
- * sections show, Enter to start, the set-times list, the finish-line dots and
+ * day shows, Enter to start, the set-times list, the finish-line dots and
  * the "Ahead" rows once today's ink is done.
  */
+import countedRunSql from "../focus/queries/counted_run.sql?raw";
 import { type BlockRow } from "./now";
 import { isOpenOn } from "./open";
 
-/** Today's sections after the switch, top to bottom. */
-export const OPEN_SECTIONS = ["next-run", "up-next", "set-times", "bars", "done-today"] as const;
-/** The block day's sections, before the switch. */
-export const BLOCK_SECTIONS = ["top3", "also-due", "missed", "board", "now-card"] as const;
-
-export type TodaySection = (typeof OPEN_SECTIONS)[number] | (typeof BLOCK_SECTIONS)[number];
+/** Which Today shows: still loading, the block day (before the switch) or the open day. */
+export type TodayMode = "loading" | "block" | "open";
 
 /**
- * The sections Today shows: none while the switch is still loading (so the
- * old day doesn't flash), the block day's before it, the open day's after.
+ * Before the switch Today stays the block day (Top 3, Also due, Missed, the
+ * board, the Now card); after it, the open day's five sections: the next
+ * run, Up next, set times, the bars and Done today. Loading shows neither,
+ * so the old day doesn't flash.
  */
-export function todaySections(
-  openSince: string | null | undefined,
-  today: string,
-): readonly TodaySection[] {
-  if (openSince === undefined) return [];
-  return isOpenOn(openSince, today) ? OPEN_SECTIONS : BLOCK_SECTIONS;
+export function todayMode(openSince: string | null | undefined, today: string): TodayMode {
+  if (openSince === undefined) return "loading";
+  return isOpenOn(openSince, today) ? "open" : "block";
 }
 
 /** The bits of a keydown Enter-to-start looks at. */
@@ -91,13 +87,22 @@ export function setTimeRows(blocks: readonly BlockRow[], nowMs: number): SetTime
     }));
 }
 
-/** Runs today: as checkout.rs `runs_today` counts them (RUN_COUNTS_FROM_MIN = 10). */
-export const RUNS_TODAY_SQL = `
-  SELECT count(*) AS n FROM focus_sessions AS s
-  WHERE s.kind = 'focus' AND s.run_of IS NULL AND s.ended_at IS NOT NULL
-    AND s.ended_at - s.started_at - s.paused_ms >= 600000
-    AND EXISTS (SELECT 1 FROM focus_run_tasks AS r WHERE r.session_id = s.id)
-    AND s.started_at >= ?`;
+/** checkout.rs RUN_COUNTS_FROM_MIN: a run counts from this many focus minutes. */
+export const RUN_COUNTS_FROM_MIN = 10;
+
+/** A session `s` that counts as a run; shared with checkout.rs (?2 = minimum in ms). */
+export { countedRunSql };
+
+/** Runs today, as checkout.rs `runs_today` counts them: `runsTodayParams(dayStart)`. */
+export const RUNS_TODAY_SQL = `SELECT count(*) AS n FROM focus_sessions AS s
+  WHERE ${countedRunSql}
+    AND s.started_at >= ?1`;
+
+/** RUNS_TODAY_SQL's parameters: the start of the logical day, the minimum in ms. */
+export const runsTodayParams = (dayStart: number): [number, number] => [
+  dayStart,
+  RUN_COUNTS_FROM_MIN * 60_000,
+];
 
 /** "3 of 8 runs" and its dots "●●●○○○○○"; with no finish line (a day off) just the count. */
 export function runDots(done: number, target: number): { label: string; dots: string } {

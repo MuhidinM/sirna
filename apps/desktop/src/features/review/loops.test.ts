@@ -13,6 +13,8 @@ import {
   swapIndex,
   TOMORROW_START_SQL,
   type TopPin,
+  undoFirstOps,
+  wakeOps,
 } from "./loops";
 
 // Wednesday 11 Nov 2026, 21:30 in Addis Ababa: the night review.
@@ -140,7 +142,60 @@ describe("First tomorrow", () => {
     // Already first: nothing to do.
     expect(
       firstOnOps(TOMORROW, conn.all(DAY_TOP_SQL, [TOMORROW]) as unknown as TopPin[], "b"),
-    ).toEqual({ ops: [], undo: [] });
+    ).toEqual({ ops: [], undo: [], after: ["b", "a", "d"] });
+  });
+
+  const top = () => conn.all(DAY_TOP_SQL, [TOMORROW]) as unknown as TopPin[];
+  const status = (id: string) =>
+    (conn.all("SELECT status FROM task_items WHERE id = ?", [id])[0] as { status: string }).status;
+
+  it("undoes an earlier pin after a later one moved it: only that pin comes off", () => {
+    const pinA = firstOnOps(TOMORROW, top(), "a");
+    change(pinA.ops);
+    const pinB = firstOnOps(TOMORROW, top(), "b");
+    change(pinB.ops);
+    expect(pins().map((row) => row[1])).toEqual(["b", "a"]);
+    change(undoFirstOps(TOMORROW, top(), "a", pinA.after, pinA.undo));
+    expect(pins()).toEqual([[1, "b", "user"]]);
+    // The latest pin still undoes exactly.
+    change(undoFirstOps(TOMORROW, top(), "b", pinB.after, pinB.undo));
+    expect(pins()).toEqual([]);
+  });
+
+  it("brings back a pin that fell off when nothing changed since", () => {
+    for (const [position, task] of [
+      [1, "d"],
+      [2, "e"],
+      [3, "f"],
+    ] as const)
+      change([
+        {
+          op: "insert",
+          table: "task_daily_top",
+          id: `${TOMORROW}:${position}`,
+          values: { logical_date: TOMORROW, position, task_id: task, chosen_by: "default" },
+        },
+      ]);
+    const before = pins();
+    const pin = firstOnOps(TOMORROW, top(), "a");
+    change(pin.ops);
+    expect(pins().map((row) => row[1])).toEqual(["a", "d", "e"]);
+    change(undoFirstOps(TOMORROW, top(), "a", pin.after, pin.undo));
+    expect(pins()).toEqual(before);
+  });
+
+  it("puts a waiting follow-up back to to-do so tomorrow shows it, and undo waits again", () => {
+    const wake = wakeOps({ id: "w1", kind: "waiting" });
+    const pin = firstOnOps(TOMORROW, top(), "w1");
+    change([...pin.ops, ...wake.ops]);
+    expect(status("w1")).toBe("todo");
+    const start = conn.all(TOMORROW_START_SQL, [TOMORROW]) as { id: string }[];
+    expect(start[0]?.id).toBe("w1");
+    change([...undoFirstOps(TOMORROW, top(), "w1", pin.after, pin.undo), ...wake.undo]);
+    expect(status("w1")).toBe("waiting");
+    expect(pins()).toEqual([]);
+    // Other kinds keep their status.
+    expect(wakeOps({ id: "a", kind: "paused" })).toEqual({ ops: [], undo: [] });
   });
 });
 

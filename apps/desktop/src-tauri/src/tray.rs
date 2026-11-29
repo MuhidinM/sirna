@@ -101,6 +101,21 @@ pub fn up_next_text(title: &str) -> String {
     format!("Run · {}", short(title))
 }
 
+/// Up next tasks for the "Run · <task>" items: those not in the run
+/// proposal (`in_run`), at most `keep`, in Up next's order.
+pub fn outside_run<T>(
+    up_next: Vec<T>,
+    in_run: &[String],
+    id: impl Fn(&T) -> &str,
+    keep: usize,
+) -> Vec<T> {
+    up_next
+        .into_iter()
+        .filter(|task| !in_run.iter().any(|run_id| run_id == id(task)))
+        .take(keep)
+        .collect()
+}
+
 /// "Open loops · 3", or None with none hanging.
 pub fn loops_text(count: usize) -> Option<String> {
     (count > 0).then(|| format!("Open loops · {count}"))
@@ -162,7 +177,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             None
         };
         let up_next = if idle {
-            tasks::up_next(&conn, now, TRAY_UP_NEXT).unwrap_or_default()
+            // Not the tasks "Start run" above already holds: the menu stays short.
+            let in_run: Vec<String> = run
+                .as_ref()
+                .map(|(tasks, _)| tasks.iter().map(|task| task.id.clone()).collect())
+                .unwrap_or_default();
+            let rows =
+                tasks::up_next(&conn, now, TRAY_UP_NEXT + in_run.len() as i64).unwrap_or_default();
+            outside_run(
+                rows,
+                &in_run,
+                |task| task.id.as_str(),
+                TRAY_UP_NEXT as usize,
+            )
         } else {
             Vec::new()
         };
@@ -815,7 +842,7 @@ pub fn create(app: &AppHandle, capture_key: Option<&str>) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, loops_text, opens_main, short,
+        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, loops_text, opens_main, outside_run, short,
         start_run_text, tint, tooltip, up_next_text,
     };
     use crate::focus::{Kind, LaneStatus, Status};
@@ -923,6 +950,17 @@ mod tests {
         assert!(up_next_text(&"x".repeat(80)).ends_with('…'));
         assert_eq!(loops_text(3).as_deref(), Some("Open loops · 3"));
         assert_eq!(loops_text(0), None);
+    }
+
+    #[test]
+    fn run_items_skip_the_tasks_start_run_already_holds() {
+        let up_next = vec!["a", "b", "c", "d", "e"];
+        let in_run = vec!["a".to_string(), "c".to_string()];
+        assert_eq!(
+            outside_run(up_next.clone(), &in_run, |id| id, 3),
+            ["b", "d", "e"]
+        );
+        assert_eq!(outside_run(up_next, &[], |id| id, 3), ["a", "b", "c"]);
     }
 
     #[test]

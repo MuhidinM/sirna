@@ -31,7 +31,12 @@ import {
   workWeekdays,
 } from "../features/plan/ledgerRun";
 import { movedLine, undoMovedSlots } from "../features/plan/moved";
-import { DONE_TODAY_LIST_SQL, RUNS_TODAY_SQL, runDots } from "../features/plan/openToday";
+import {
+  DONE_TODAY_LIST_SQL,
+  RUNS_TODAY_SQL,
+  runDots,
+  runsTodayParams,
+} from "../features/plan/openToday";
 import {
   DAY_TOP_SQL,
   firstOnOps,
@@ -42,6 +47,8 @@ import {
   swapIndex,
   TOMORROW_START_SQL,
   type TopPin,
+  undoFirstOps,
+  wakeOps,
 } from "../features/review/loops";
 import {
   AREAS_ON_DAY_SQL,
@@ -70,7 +77,7 @@ export function DayCard({
   dayStart: number;
   nowMs: number;
 }) {
-  const runs = useLiveQuery<{ n: number }>(RUNS_TODAY_SQL, [dayStart]);
+  const runs = useLiveQuery<{ n: number }>(RUNS_TODAY_SQL, runsTodayParams(dayStart));
   const day = useLiveQuery<DayStatusRow>(dayStatusSql, [today]);
   const bars = useLiveQuery<BarRow>(shotsSql, shotsParams(nowMs));
   const done = useLiveQuery<{ id: string; title: string }>(DONE_TODAY_LIST_SQL, [dayStart]);
@@ -94,12 +101,24 @@ export function DayCard({
   );
 }
 
-/** Pins a task as tomorrow's first; returns the undo. */
-async function pinFirst(tomorrow: string, taskId: string): Promise<Op[]> {
+/** Pins a task as tomorrow's first (a waiting follow-up back to to-do too). */
+async function pinFirst(
+  tomorrow: string,
+  taskId: string,
+  wake: Op[] = [],
+): Promise<{ after: string[]; exact: Op[] }> {
   const top = await query<TopPin & Record<string, string | number>>(DAY_TOP_SQL, [tomorrow]);
-  const { ops, undo } = firstOnOps(tomorrow, top, taskId);
-  if (ops.length > 0) await transact("user", ops, `review:first:${taskId}`);
-  return undo;
+  const { ops, undo, after } = firstOnOps(tomorrow, top, taskId);
+  if (ops.length + wake.length > 0)
+    await transact("user", [...ops, ...wake], `review:first:${taskId}`);
+  return { after, exact: undo };
+}
+
+/** What a pinned loop's Undo needs: the pins it left, their exact undo, the status back. */
+interface PinUndo {
+  after: string[];
+  exact: Op[];
+  wake: Op[];
 }
 
 /** Step 2: open loops, each with [First tomorrow] (and Undo). */
@@ -114,7 +133,7 @@ export function LoopsStep({
 }) {
   // Read once: a pinned loop stays in the list with its Undo.
   const [loops, setLoops] = useState<OpenLoop[] | null>(null);
-  const [pinned, setPinned] = useState<Map<string, Op[]>>(() => new Map());
+  const [pinned, setPinned] = useState<Map<string, PinUndo>>(() => new Map());
   useEffect(() => {
     let live = true;
     void query<OpenLoop>(openLoopsSql, loopsParams(nowMs))
@@ -124,18 +143,28 @@ export function LoopsStep({
       live = false;
     };
   }, [nowMs]);
-  const first = (id: string) =>
-    void pinFirst(tomorrow, id).then((undo) => setPinned((old) => new Map(old).set(id, undo)));
+  const first = (loop: OpenLoop) => {
+    const wake = wakeOps(loop);
+    void pinFirst(tomorrow, loop.id, wake.ops).then(({ after, exact }) =>
+      setPinned((old) => new Map(old).set(loop.id, { after, exact, wake: wake.undo })),
+    );
+  };
+  // Read the pins again: a later pin may have moved this one's place.
   const undo = (id: string) => {
     const back = pinned.get(id);
     if (!back) return;
-    void transact("user", back, `review:first:${id}:undo`).then(() =>
-      setPinned((old) => {
-        const left = new Map(old);
-        left.delete(id);
-        return left;
-      }),
-    );
+    void query<TopPin & Record<string, string | number>>(DAY_TOP_SQL, [tomorrow])
+      .then((top) => {
+        const ops = [...undoFirstOps(tomorrow, top, id, back.after, back.exact), ...back.wake];
+        return ops.length > 0 ? transact("user", ops, `review:first:${id}:undo`) : undefined;
+      })
+      .then(() =>
+        setPinned((old) => {
+          const left = new Map(old);
+          left.delete(id);
+          return left;
+        }),
+      );
   };
   return (
     <div className="rv-step-body">
@@ -168,7 +197,7 @@ export function LoopsStep({
                       </button>
                     </span>
                   ) : (
-                    <Button className="rv-pill" onClick={() => first(loop.id)}>
+                    <Button className="rv-pill" onClick={() => first(loop)}>
                       First tomorrow
                     </Button>
                   )}
@@ -338,7 +367,8 @@ export function ReportsStep({
   );
 }
 
-type Packed = { line: string | null; undo: LedgerSlot[] | null };
+/** `undone` lives here, not in the step, so going back to the step keeps it. */
+type Packed = { line: string | null; undo: LedgerSlot[] | null; undone: boolean };
 /** One pack per review (React may run an effect twice): keyed by the review's start. */
 const packs = new Map<number, Promise<Packed>>();
 
@@ -352,6 +382,7 @@ function packOnce(nowMs: number): Promise<Packed> {
     return {
       line: movedLine(result.moved),
       undo: undoMovedSlots(input.previous?.slots ?? [], result.slots, result.moved, input.days),
+      undone: false,
     };
   });
   packs.set(nowMs, run);
@@ -383,7 +414,7 @@ export function MovedStep({
     void packOnce(nowMs)
       .then((result) => {
         packed.current = true;
-        if (live) setState({ kind: "done", ...result, undone: false });
+        if (live) setState({ kind: "done", ...result });
       })
       .catch((error: unknown) => {
         if (live) setState({ kind: "failed", why: String(error) });
@@ -395,7 +426,12 @@ export function MovedStep({
   const undo = () => {
     if (state.kind !== "done" || !state.undo) return;
     const slots = state.undo;
-    void serialLedger(() => replaceLedger(slots)).then(() => setState({ ...state, undone: true }));
+    void serialLedger(() => replaceLedger(slots))
+      .then(() => packOnce(nowMs))
+      .then((cached) => {
+        cached.undone = true;
+        setState({ ...state, undone: true });
+      });
   };
   return (
     <div className="rv-step-body">
