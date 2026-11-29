@@ -400,7 +400,14 @@ pub fn call_off_from_tray(app: &AppHandle, reason: &str) {
         Ok(result) => {
             let (today, day_start) = tasks::logical_day(clock::now_ms());
             let text = call_off_text(&result, &today, &next_day(day_start));
-            if let Err(error) = notify::show(app, notify::Kind::Normal, "Day called off", &text, &[], |_| {}) {
+            if let Err(error) = notify::show(
+                app,
+                notify::Kind::Normal,
+                "Day called off",
+                &text,
+                &[],
+                |_| {},
+            ) {
                 log::warn!("could not show the call-off toast: {error}");
             }
         }
