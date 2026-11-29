@@ -603,3 +603,338 @@
 .plan-week .pw-shots li:last-child .pw-shot-bar {
   background: var(--accent, var(--area-jobhunt));
 }
+
+/* --- Open days: the ledger's week (R-DAY-07) ------------------------------------------------ */
+
+.plan-week .pw-load-text {
+  margin: 0;
+  color: var(--canvas-ink-3);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.plan-week .pw-day.off {
+  opacity: 0.7;
+}
+
+.plan-week .pw-day.drop {
+  box-shadow: inset 0 0 0 2px var(--yellow);
+}
+
+.plan-week .pw-chip-wrap {
+  position: relative;
+}
+
+.plan-week .pw-days.editable .pw-chip-wrap[draggable="true"] {
+  cursor: grab;
+}
+
+.plan-week .pw-chip-wrap.dragging {
+  opacity: 0.4;
+}
+
+.plan-week .pw-chip-menu {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--canvas);
+  color: var(--canvas-ink);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plan-week .pw-chip-pop {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1.5px var(--canvas-line);
+}
+
+.plan-week .pw-chip-pop select {
+  width: 100%;
+}
+
+.plan-week .pw-moved {
+  margin: 0 0 var(--space-2);
+}
+
+/* The aside's next-7-days card: a bar per day, jobs, late tasks. */
+.plan-week .pw-mini-days,
+.plan-week .pw-run-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.plan-week .pw-mini-days li,
+.plan-week .pw-run-days li {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.plan-week .pw-mini-bar {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 22px;
+  height: 36px;
+  border-radius: 4px;
+  background: var(--bar);
+  overflow: hidden;
+}
+
+.plan-week .pw-mini-bar > span {
+  display: block;
+  width: 100%;
+  background: var(--leaf);
+}
+
+.plan-week .pw-mini-days li.over .pw-mini-bar > span {
+  background: var(--pink);
+}
+
+.plan-week .pw-mini-days li.off .pw-mini-bar {
+  opacity: 0.4;
+}
+
+.plan-week .pw-mini-name {
+  color: var(--ink-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.plan-week .pw-run-count {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: 40px;
+  min-height: 30px;
+  border-radius: var(--radius);
+  background: var(--bar);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-week .pw-run-count .soft {
+  font-weight: 500;
+  font-size: var(--text-xs);
+}
+
+.plan-week .pw-run-days li.met .pw-run-count {
+  background: var(--mint);
+  color: var(--mint-ink);
+}
+
+.plan-week .pw-run-days li.off .pw-run-count {
+  opacity: 0.5;
+}
+
+.plan-week .pw-jobs {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.plan-week .pw-jobs li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1.5px dashed var(--panel-line);
+}
+
+.plan-week .pw-job-gap {
+  flex-basis: 100%;
+  font-size: var(--text-xs);
+}
+
+.plan-week .pw-late h3,
+.plan-week .pw-sub {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.plan-week .pw-late li {
+  margin-bottom: var(--space-1);
+}
+
+/* --- Plan next week: four steps ------------------------------------------------------------- */
+
+.plan-week .pw-plan {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.plan-week .pw-plan > .pw-section-head {
+  margin-bottom: 0;
+}
+
+.plan-week .pw-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plan-week .pw-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  border: 0;
+  border-radius: var(--pill);
+  background: var(--canvas-2);
+  color: var(--canvas-ink-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plan-week .pw-stepper-btn .pw-step-no {
+  background: var(--canvas-line);
+  color: var(--canvas-ink);
+}
+
+.plan-week .pw-stepper-btn[aria-current="step"] {
+  background: var(--canvas-ink);
+  color: var(--canvas);
+}
+
+.plan-week .pw-stepper-btn[aria-current="step"] .pw-step-no {
+  background: var(--yellow);
+  color: var(--on-loud);
+}
+
+.plan-week .pw-plan-body {
+  min-height: 160px;
+}
+
+.plan-week .pw-plan-nav {
+  justify-content: flex-end;
+}
+
+.plan-week .pw-dump {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.plan-week .pw-dump > :not(.pw-loose-ends) {
+  grid-column: 1;
+}
+
+.plan-week .pw-dump > .pw-loose-ends {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+@media (max-width: 900px) {
+  .plan-week .pw-dump {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan-week .pw-dump > .pw-loose-ends {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+.plan-week .pw-dump-form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.plan-week .pw-dump-label {
+  color: var(--canvas-ink-2);
+  font-size: var(--text-sm);
+}
+
+.plan-week .pw-dump-text {
+  width: 100%;
+  min-height: 9em;
+  padding: var(--space-3);
+  border: 1.5px solid var(--canvas-line);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  color: var(--canvas-ink);
+  font: inherit;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.plan-week .pw-dump-list {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.plan-week .pw-dump-line {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--canvas-2);
+}
+
+.plan-week .pw-dump-said {
+  color: var(--canvas-ink-3);
+  font-size: var(--text-xs);
+}
+
+.plan-week .pw-dump-made {
+  display: grid;
+  gap: 2px;
+  font-weight: 500;
+}
+
+.plan-week label.pw-dump-made,
+.plan-week .pw-dump-made label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.plan-week .pw-first {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-2);
+}
+
+.plan-week .pw-first-pick {
+  width: 100%;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--canvas-2);
+  color: var(--canvas-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-week .pw-first-pick[aria-pressed="true"] {
+  background: var(--yellow);
+  color: var(--on-loud);
+}
+
+.plan-week .pw-first-more {
+  margin-top: var(--space-3);
+}
+
+.plan-week .pw-first-more summary {
+  margin-bottom: var(--space-2);
+  cursor: pointer;
+  font-weight: 600;
+}

@@ -6,6 +6,7 @@ import { occurrences, readRule } from "../features/money/regulars";
 import { IconArrowUpRight, IconBolt } from "./icons";
 import { MonthGrid, PanelHead, shiftMonth } from "./kit";
 import { useLiveQuery } from "./useLiveQuery";
+import { MONTH_DUE_SQL } from "../features/week/model";
 
 type Show = "due" | "bills" | "pay";
 
@@ -39,12 +40,6 @@ const SHOW: {
   },
 ];
 
-const DUE_SQL = `
-  SELECT COALESCE(planned_date, due_date) AS day, title FROM task_items
-  WHERE deleted_at IS NULL AND status IN ('todo', 'waiting')
-    AND COALESCE(planned_date, due_date) BETWEEN ?1 AND ?2
-  ORDER BY day, title`;
-
 const RULES_SQL = `
   SELECT kind, name, amount_minor, rule_json FROM money_regulars
   WHERE deleted_at IS NULL AND active = 1
@@ -67,7 +62,7 @@ export function MonthPanel({
   const [picked, setPicked] = useState<string | null>(null);
   const to = shiftMonth(month, 1);
   const end = new Date(Date.parse(`${to}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-  const due = useLiveQuery<{ day: string; title: string }>(DUE_SQL, [month, end]);
+  const due = useLiveQuery<{ day: string; title: string }>(MONTH_DUE_SQL, [month, end]);
   const rules = useLiveQuery<{
     kind: string;
     name: string;

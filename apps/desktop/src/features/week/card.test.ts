@@ -1,20 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { openTestDb } from "../../test/sqlite";
-import { weekLoad } from "../projects/capacity";
 import {
   AREA_WEEK_SQL,
   type AreaWeek,
-  dismissOps,
   FOCUS_WEEK_SQL,
   FOCUSED_BY_DAY_SQL,
   TIME_SESSIONS_SQL,
   type FocusWeek,
   historyWeeks,
-  isHandled,
-  applyOps,
-  nextWeek,
-  oneChange,
   progressLabel,
   PROJECTS_WEEK_SQL,
   type ProjectWeek,
@@ -174,115 +168,6 @@ describe("money", () => {
     const bare = spendLines(rows, 3);
     expect(bare.lines[0]?.week).toBe(42000);
     expect(bare.conversion.missing.get("USD")).toBe(1500);
-  });
-});
-
-describe("one change", () => {
-  const areas: AreaWeek[] = [
-    { id: "coding", name: "Coding skills", color: "coding", target_min: 240, done_min: 80 },
-    { id: "gym", name: "Gym", color: "gym", target_min: 135, done_min: 90 },
-  ];
-  const projects = [
-    {
-      id: "p1",
-      title: "Portfolio site",
-      status: "active",
-      estimate_min: 180,
-      weekly_min: 120,
-      deadline: "2026-12-20",
-      forecast_finish: null,
-      done_min: 0,
-      week_min: 0,
-    },
-    {
-      id: "p2",
-      title: "Learn Go",
-      status: "active",
-      estimate_min: 600,
-      weekly_min: 240,
-      deadline: null,
-      forecast_finish: null,
-      done_min: 0,
-      week_min: 0,
-    },
-  ];
-  const calm = { sessions: 4, distractions: 0, overrun_days: 0 };
-  const light = nextWeek({ capacity: 1000, areaCommitted: 500 }, [], MONDAY);
-  const heavy = nextWeek({ capacity: 1000, areaCommitted: 900 }, [], MONDAY);
-
-  it("counts the projects running this week the way the Projects page does (#174)", () => {
-    const running = [
-      // Ends this Sunday: running now, not next week.
-      {
-        id: "a",
-        status: "active",
-        weekly_min: 300,
-        start_date: null,
-        forecast_finish: "2026-11-15",
-      },
-      { id: "b", status: "active", weekly_min: 600, start_date: null, forecast_finish: null },
-    ];
-    const next = nextWeek({ capacity: 3000, areaCommitted: 0 }, running, MONDAY);
-    expect(next.activeProjects).toBe(1);
-    expect(next.runningNow).toBe(
-      weekLoad({ capacity: 3000, areaCommitted: 0 }, running, MONDAY).activeProjects,
-    );
-    expect(next.runningNow).toBe(2);
-  });
-
-  it("pauses the project without a deadline when next week is too full", () => {
-    expect(heavy).toMatchObject({ monday: "2026-11-16", ratio: 0.9, over: true });
-    const change = oneChange({ next: heavy, focus: calm, areas, projects, weekMostlyDone: true });
-    expect(change?.text).toBe("Next week is at 90% of your free time. Pause Learn Go for now?");
-    expect(change?.apply).toEqual([
-      { op: "update", table: "project_items", id: "p2", values: { status: "paused" } },
-    ]);
-  });
-
-  it("takes an hour off the biggest project after 3 days past the cap", () => {
-    const change = oneChange({
-      next: light,
-      focus: { ...calm, overrun_days: 3 },
-      areas,
-      projects,
-      weekMostlyDone: true,
-    });
-    expect(change?.key).toBe("less:p2");
-    expect(change?.apply[0]).toMatchObject({ values: { weekly_min: 180 } });
-  });
-
-  it("offers a target an area can meet, once the week is mostly done", () => {
-    const change = oneChange({ next: light, focus: calm, areas, projects, weekMostlyDone: true });
-    // 80 min done × 1.25 = 100 → rounded up to 120 (2 h), under the 4 h target.
-    expect(change?.text).toBe(
-      "Coding skills got 1 h 20 min of 4 h this week. Set its target to 2 h so it's one you can meet?",
-    );
-    expect(
-      oneChange({ next: light, focus: calm, areas, projects, weekMostlyDone: false }),
-    ).toBeNull();
-  });
-
-  it("doesn't cut a target over days you were away", () => {
-    // Away 5 of 7 days: nothing to judge the area on.
-    expect(
-      oneChange({ next: light, focus: calm, areas, projects, weekMostlyDone: true, awayDays: 5 }),
-    ).toBeNull();
-    // Away 3 days: Coding's 4 h target is 2 h 17 for the 4 days here; 80 min is over half of it.
-    expect(
-      oneChange({ next: light, focus: calm, areas, projects, weekMostlyDone: true, awayDays: 3 }),
-    ).toBeNull();
-  });
-
-  it("is done for the week once applied or declined", () => {
-    const [op] = dismissOps(MONDAY, "target:coding");
-    const value = op && op.op === "upsert" ? String(op.values.value_json) : null;
-    expect(isHandled(value, MONDAY)).toBe(true);
-    expect(isHandled(value, "2026-11-16")).toBe(false);
-    expect(isHandled(null, MONDAY)).toBe(false);
-    const change = oneChange({ next: heavy, focus: calm, areas, projects, weekMostlyDone: true });
-    if (!change) throw new Error("no change");
-    const ops = applyOps(change, MONDAY);
-    expect(ops.at(-1)).toMatchObject({ table: "core_settings", id: "week.change_dismissed" });
   });
 });
 
