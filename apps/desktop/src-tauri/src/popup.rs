@@ -39,6 +39,9 @@ pub struct Notice {
     /// Since when (epoch ms) a full-screen app has held it, for the 30-minute
     /// limit. None while nothing holds it but the pop-up queue.
     pub held_since: Option<i64>,
+    /// As on the toast (`notify::Style`): a newer notice with the same tag
+    /// replaces the older one, waiting or shown.
+    pub tag: Option<&'static str>,
 }
 
 /// What the minute check does with a waiting notice.
@@ -81,6 +84,25 @@ impl State {
             current: None,
             closing: false,
         }
+    }
+
+    /// Adds a notice. One with a tag drops the waiting ones with the same tag
+    /// and takes the place of a shown one with that tag; true when it did
+    /// (the open pop-up must show it).
+    fn add(&mut self, notice: Notice) -> bool {
+        if let Some(tag) = notice.tag {
+            self.waiting.retain(|waiting| waiting.tag != Some(tag));
+            let shown = self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.tag == Some(tag));
+            if shown && !self.closing {
+                self.current = Some(notice);
+                return true;
+            }
+        }
+        self.waiting.push_back(notice);
+        false
     }
 
     /// Moves the next waiting notice on screen when nothing is shown, the
@@ -151,7 +173,13 @@ static STATE: Mutex<State> = Mutex::new(State::new());
 
 /// Takes a notice Windows would hide: shows it now, or holds it.
 pub fn queue(app: &AppHandle, notice: Notice) {
-    STATE.lock().waiting.push_back(notice);
+    let replaced = STATE.lock().add(notice);
+    if replaced
+        && let Some(window) = app.get_webview_window(POPUP_LABEL)
+        && let Err(error) = window.emit("popup-changed", ())
+    {
+        log::warn!("pop-up: {error}");
+    }
     pump(app);
 }
 
@@ -186,10 +214,19 @@ pub fn tick(app: &AppHandle, now_ms: i64) {
             body,
             buttons,
             on_action,
+            tag,
             ..
         } = notice;
-        if let Err(error) = notify::toast(app, Kind::Important, &title, &body, &buttons, on_action)
-        {
+        let style = notify::Style { tag, long: false };
+        if let Err(error) = notify::toast_styled(
+            app,
+            Kind::Important,
+            style,
+            &title,
+            &body,
+            &buttons,
+            on_action,
+        ) {
             log::error!("could not show a held important toast: {error}");
         }
     }
@@ -325,7 +362,38 @@ mod tests {
             buttons: vec![("Done".into(), "done".into())],
             on_action: Arc::new(|_| {}),
             held_since: None,
+            tag: None,
         }
+    }
+
+    fn push(title: &str) -> Notice {
+        Notice {
+            tag: Some("push"),
+            ..notice(title)
+        }
+    }
+
+    #[test]
+    fn a_tagged_notice_replaces_the_one_with_its_tag() {
+        let mut state = State::new();
+        assert!(!state.add(push("Nudge1")));
+        state.next(false);
+        state.add(notice("Asr"));
+        state.add(push("Nudge2"));
+        // The shown push is replaced in place; the untagged one still waits.
+        assert_eq!(shown(&state), "Nudge2");
+        assert_eq!(titles(&state.waiting), vec!["Asr"]);
+        // Waiting pushes give way to the newest.
+        let (_, more) = state.answer(false, true);
+        assert!(more);
+        assert_eq!(shown(&state), "Asr");
+        state.add(push("Sticky"));
+        state.add(push("Repeat"));
+        assert_eq!(titles(&state.waiting), vec!["Repeat"]);
+        // Untagged notices never replace each other.
+        state.add(notice("Rent"));
+        state.add(notice("Rent"));
+        assert_eq!(titles(&state.waiting), vec!["Repeat", "Rent", "Rent"]);
     }
 
     fn titles(queue: &VecDeque<Notice>) -> Vec<&str> {

@@ -8,6 +8,8 @@ import { CHEATS_SQL, WIDGET_ENABLED_KEY, WIDGET_NOTE_KEY, WIDGET_SQL } from "../
 import {
   checkCap,
   cleanSecret,
+  PUSH_MODES,
+  pushModeFrom,
   readSettings,
   SECRETS,
   SETTINGS_SQL,
@@ -215,6 +217,22 @@ function FocusAndLook({ initial }: { initial: SettingsValues }) {
         />
         Turn on Do not disturb during focus
       </label>
+      <label className="field">
+        <span>Pushes to start a run</span>
+        <select
+          value={values.pushMode}
+          onChange={(event) => change({ ...values, pushMode: pushModeFrom(event.target.value) })}
+        >
+          {PUSH_MODES.map(({ mode, label }) => (
+            <option key={mode} value={mode}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="meta">
+        Strict nudges firmer until your finish line; Gentle nudges once; Off never pushes.
+      </p>
       <fieldset className="field set-theme">
         <legend>Theme</legend>
         <div className="seg">

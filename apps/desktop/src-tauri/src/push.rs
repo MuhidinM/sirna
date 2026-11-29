@@ -9,8 +9,8 @@
 //!
 //! `gather` fills `PushInput` from the live state (the focus timer, the
 //! session, Do not disturb, the microphone, the database). The minute tick
-//! (reminders.rs) calls `tick`, which only logs the decision at debug level
-//! for now: the ladder that sends pushes is #204.
+//! (reminders.rs) calls `tick`, which logs the decision at debug level and
+//! hands it to the ladder (ladder.rs, #204), which sends the pushes.
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -43,7 +43,7 @@ pub const REPEAT_EVERY_MIN: i64 = 15;
 /// A good day until `day.good_hours` is set (features/plan/ledger.ts).
 pub const DEFAULT_GOOD_HOURS: f64 = 4.0;
 /// Windows Do not disturb "Alarms only" (dnd::applied_level).
-const DND_ALARMS_ONLY: u32 = 2;
+pub const DND_ALARMS_ONLY: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -86,6 +86,8 @@ pub struct PushInput {
     pub break_running: bool,
     /// Minutes the current session has been paused, when it is.
     pub paused_min: Option<i64>,
+    /// When the current session was paused (epoch ms), when it is.
+    pub paused_at_ms: Option<i64>,
     pub locked: bool,
     /// Minutes since the last keyboard or mouse input.
     pub idle_min: i64,
@@ -199,6 +201,18 @@ pub fn minutes_since(input: &PushInput) -> i64 {
         .last_activity_ms
         .map_or(day_begins_ms(input), |at| at.max(day_begins_ms(input)));
     (input.now_ms - from).max(0) / MINUTE_MS
+}
+
+/// Where the current climb of the ladder started: the pause, or the last run
+/// (or break) end, never before the day begins. A new value is a new
+/// occurrence, so every level may be sent once more.
+pub fn occurrence(input: &PushInput) -> i64 {
+    if let Some(at) = input.paused_at_ms {
+        return at;
+    }
+    input
+        .last_activity_ms
+        .map_or(day_begins_ms(input), |at| at.max(day_begins_ms(input)))
 }
 
 /// Pure: stay silent (and why) or push (and how firmly). The first rule that
@@ -402,6 +416,7 @@ pub fn db_facts(conn: &Connection, now_ms: i64) -> PushInput {
         run_running: false,
         break_running: false,
         paused_min: None,
+        paused_at_ms: None,
         locked: false,
         idle_min: 0,
         fullscreen: false,
@@ -445,7 +460,10 @@ pub fn gather(app: &AppHandle, now_ms: i64) -> PushInput {
         let machine = focus.machine.lock();
         if let Some(current) = &machine.current {
             match current.paused_at {
-                Some(at) => input.paused_min = Some((now_ms - at).max(0) / MINUTE_MS),
+                Some(at) => {
+                    input.paused_min = Some((now_ms - at).max(0) / MINUTE_MS);
+                    input.paused_at_ms = Some(at);
+                }
                 None if current.kind == focus::Kind::Focus => input.run_running = true,
                 None => input.break_running = true,
             }
@@ -459,7 +477,7 @@ pub fn gather(app: &AppHandle, now_ms: i64) -> PushInput {
     input
 }
 
-/// Once a minute (reminders.rs): decide and log. Nothing is sent yet (#204).
+/// Once a minute (reminders.rs): decide, then the ladder sends (ladder.rs).
 /// With pushes off nothing is gathered: no registry walk or idle read.
 pub fn tick(app: &AppHandle, now_ms: i64) {
     let mode = {
@@ -468,10 +486,12 @@ pub fn tick(app: &AppHandle, now_ms: i64) {
         Mode::parse(crate::db::setting_string(&conn, MODE_KEY).as_deref())
     };
     if mode == Mode::Off {
+        crate::tray::set_look(app, crate::tray::Look::Normal);
         return;
     }
     let input = gather(app, now_ms);
     log::debug!("push: {:?}", decide(&input));
+    crate::ladder::tick(app, &input);
 }
 
 /// Minutes since the last keyboard or mouse input (0 when unknown).
@@ -634,6 +654,7 @@ mod tests {
             run_running: false,
             break_running: false,
             paused_min: None,
+            paused_at_ms: None,
             locked: false,
             idle_min: 0,
             fullscreen: false,

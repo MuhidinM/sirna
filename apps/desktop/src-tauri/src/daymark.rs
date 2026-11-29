@@ -125,6 +125,15 @@ pub fn call_off_ops(
     ops
 }
 
+/// Pure: "Make today Light?" answered Yes (the push ladder, #204): half the
+/// finish line, nothing else about the day changes.
+pub fn light_ops(today: &str) -> Vec<Op> {
+    let mut values = Map::new();
+    values.insert("mode".into(), "light".into());
+    values.insert("reason".into(), "user".into());
+    vec![mark(today, values)]
+}
+
 /// Pure: Resume day. The day is normal again; stopped_at stays, so the
 /// finish line is cut to the time left (daymark.ts targetRuns).
 pub fn resume_ops(today: &str, now_ms: i64) -> Vec<Op> {
@@ -368,6 +377,32 @@ pub fn call_off_app(app: &AppHandle, reason: &str, raw_id: Option<i64>) -> Resul
     Ok(result)
 }
 
+/// Makes today light, logged under its own change set (undoable).
+pub fn make_light(conn: &mut Connection, now_ms: i64) -> Result<(), String> {
+    let (today, _) = tasks::logical_day(now_ms);
+    let txn = conn.transaction().map_err(|error| error.to_string())?;
+    tx::apply_ops(
+        &txn,
+        "user",
+        Some(&day_context("light", now_ms, None)),
+        &light_ops(&today),
+        now_ms,
+    )
+    .map_err(|error| error.to_string())?;
+    txn.commit().map_err(|error| error.to_string())
+}
+
+/// Makes today light from a toast; everything that reads the day is told.
+pub fn make_light_app(app: &AppHandle) -> Result<(), String> {
+    {
+        let db = app.state::<Db>();
+        let mut conn = db.write.lock();
+        make_light(&mut conn, clock::now_ms())?;
+    }
+    changed(app, false);
+    Ok(())
+}
+
 /// Resume day from anywhere. When it fails (the call-off already ended, say
 /// at 03:00), the tray is rebuilt anyway, so a stale Resume day goes away.
 pub fn resume_app(app: &AppHandle, raw_id: Option<i64>) -> Result<(), String> {
@@ -462,6 +497,25 @@ mod tests {
             params![id, title, due],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn make_light_halves_the_day_and_keeps_a_call_off() {
+        let mut conn = conn();
+        make_light(&mut conn, NOON).unwrap();
+        let day = status(&conn, "2026-11-11").unwrap();
+        assert_eq!(
+            (day.mode.as_str(), day.reason.as_deref(), day.stopped),
+            ("light", Some("user"), false)
+        );
+        let logged: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM core_activity WHERE context LIKE 'day:light:%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(logged, 1, "undoable like any tray change");
     }
 
     #[test]
