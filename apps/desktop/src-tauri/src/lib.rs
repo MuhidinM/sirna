@@ -15,6 +15,7 @@ mod focus;
 mod guard;
 mod hotkey;
 mod kit;
+mod ladder;
 mod ledger;
 mod migrate;
 mod notify;

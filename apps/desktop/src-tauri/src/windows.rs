@@ -63,6 +63,21 @@ pub fn spawn_open_checkout(app: AppHandle, session_id: Option<String>) {
     });
 }
 
+/// The run sheet from the push ladder (+50 min): shown without taking focus,
+/// so typing elsewhere goes on; left alone when it is already open.
+pub fn spawn_open_setup_quiet(app: AppHandle) {
+    if app.get_webview_window(SETUP_LABEL).is_some() {
+        return;
+    }
+    *app.state::<crate::kit::PendingSetup>().0.lock() = Some(None);
+    *app.state::<crate::checkout::PendingCheckout>().0.lock() = None;
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = build_setup(&app, false) {
+            log::error!("could not open the run sheet: {error}");
+        }
+    });
+}
+
 /// The set-up sheet's size (src/setup/setup.css says the same).
 pub const SETUP_WIDTH: f64 = 480.0;
 pub const SETUP_HEIGHT: f64 = 540.0;
@@ -74,6 +89,12 @@ fn open_setup(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         return window.set_focus();
     }
+    build_setup(app, true)
+}
+
+/// Builds the sheet. It closes when it loses focus, so one shown unfocused
+/// stays until you click into it and away again, or press Esc.
+fn build_setup(app: &AppHandle, focused: bool) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, SETUP_LABEL, WebviewUrl::App("setup.html".into()))
         .title("Sirna focus")
         .inner_size(SETUP_WIDTH, SETUP_HEIGHT)
@@ -82,7 +103,7 @@ fn open_setup(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .center()
-        .focused(true)
+        .focused(focused)
         .background_color(BACKGROUND)
         .build()?;
     let closing = window.clone();

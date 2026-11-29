@@ -32,6 +32,8 @@ const REVIEW_ID: &str = "review";
 /// Call off the day (T-094): `call-off:<reason>` from the reason chips.
 const CALL_OFF_PREFIX: &str = "call-off:";
 const DAY_RESUME_ID: &str = "day-resume";
+/// Quiet 1 h (T-102): no pushes for an hour.
+const QUIET_ID: &str = "push-quiet";
 const CITY_PREFIX: &str = "city:";
 /// The Location submenu (T-092): where prayer times are calculated for.
 pub const CITIES: [(&str, &str); 2] = [("addis", "Addis Ababa"), ("adama", "Adama")];
@@ -236,6 +238,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             )?));
         }
     }
+    items.push(Box::new(MenuItem::with_id(
+        app,
+        QUIET_ID,
+        "Quiet 1 h",
+        true,
+        None::<&str>,
+    )?));
     items.push(day_item(app, called_off)?);
     if offer_review {
         items.push(Box::new(MenuItem::with_id(
@@ -411,9 +420,10 @@ fn lane_item(app: &AppHandle, lane: &focus::LaneStatus) -> tauri::Result<Box<dyn
     )?))
 }
 
-/// The tray's Start run: Up next's proposal, capped before the next anchor.
-/// Past the hard stop or during a long break the sheet opens to ask.
-fn start_run(app: &AppHandle) {
+/// The tray's Start run (and a push's Start): Up next's proposal, capped
+/// before the next anchor. Past the hard stop or during a long break the
+/// sheet opens to ask.
+pub fn start_run(app: &AppHandle) {
     let proposal = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
@@ -461,6 +471,71 @@ pub fn refresh_tooltip(app: &AppHandle) {
     });
     if let Err(error) = tray.set_tooltip(Some(text)) {
         log::warn!("could not update the tray tooltip: {error}");
+    }
+}
+
+/// How the tray icon looks: amber while the push ladder is sticky or firmer,
+/// green once the day's finish line is reached (until the next day).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Normal,
+    Amber,
+    Green,
+}
+
+const AMBER: [u8; 3] = [0xf2, 0xa1, 0x2c];
+const GREEN: [u8; 3] = [0x3f, 0xb9, 0x50];
+/// How much of the colour goes into each pixel.
+const TINT_SHARE: u32 = 60;
+
+/// Pure: the icon's RGBA pixels pulled towards `color` (alpha kept), so the
+/// amber and green icons are made from the app icon with no extra asset.
+pub fn tint(rgba: &[u8], color: [u8; 3]) -> Vec<u8> {
+    let (pixels, _) = rgba.as_chunks::<4>();
+    pixels
+        .iter()
+        .flat_map(|pixel| {
+            let mix = |own: u8, to: u8| -> u8 {
+                let value =
+                    (u32::from(own) * (100 - TINT_SHARE) + u32::from(to) * TINT_SHARE) / 100;
+                u8::try_from(value).unwrap_or(u8::MAX)
+            };
+            [
+                mix(pixel[0], color[0]),
+                mix(pixel[1], color[1]),
+                mix(pixel[2], color[2]),
+                pixel[3],
+            ]
+        })
+        .collect()
+}
+
+static LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
+
+/// Sets the tray icon's look; a no-op when it already looks that way.
+pub fn set_look(app: &AppHandle, look: Look) {
+    {
+        let mut current = LOOK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *current == Some(look) || (current.is_none() && look == Look::Normal) {
+            return;
+        }
+        *current = Some(look);
+    }
+    let (Some(tray), Some(icon)) = (app.tray_by_id(TRAY_ID), app.default_window_icon()) else {
+        return;
+    };
+    let image = match look {
+        Look::Normal => icon.clone().to_owned(),
+        Look::Amber | Look::Green => tauri::image::Image::new_owned(
+            tint(icon.rgba(), if look == Look::Amber { AMBER } else { GREEN }),
+            icon.width(),
+            icon.height(),
+        ),
+    };
+    if let Err(error) = tray.set_icon(Some(image)) {
+        log::warn!("could not change the tray icon: {error}");
     }
 }
 
@@ -588,6 +663,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             windows::spawn_open_setup(app.clone(), block);
         }
         RUN_START_ID => start_run(app),
+        QUIET_ID => crate::ladder::quiet(app),
         FOCUS_PAUSE_ID => {
             focus::dispatch(app, focus::Event::Pause);
         }
@@ -674,7 +750,8 @@ pub fn create(app: &AppHandle, capture_key: Option<&str>) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, opens_main, short, start_run_text, tooltip,
+        MENU_ON_LEFT_CLICK, focus_tooltip, lane_text, opens_main, short, start_run_text, tint,
+        tooltip,
     };
     use crate::focus::{Kind, LaneStatus, Status};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -785,6 +862,17 @@ mod tests {
             .map(|(_, label)| *label)
             .collect();
         assert_eq!(labels, ["Emergency", "Sick", "Family", "Other"]);
+    }
+
+    #[test]
+    fn the_tint_pulls_colour_in_and_keeps_alpha() {
+        let pixels = [255, 255, 255, 255, 0, 0, 0, 0];
+        let tinted = tint(&pixels, [0xf2, 0xa1, 0x2c]);
+        assert_eq!(tinted.len(), pixels.len());
+        // White moves towards amber; transparent stays transparent.
+        assert_eq!(&tinted[..4], &[247, 198, 128, 255]);
+        assert_eq!(tinted[7], 0);
+        assert_eq!(&tinted[4..7], &[145, 96, 26]);
     }
 
     #[test]
