@@ -5,27 +5,19 @@ import { useEffect, useRef, useState } from "react";
 
 import { systemClock } from "../kernel/clock";
 import { logicalDate, showDate } from "../kernel/dates";
-import { query, transact } from "../kernel/db";
+import { type Op, query, transact } from "../kernel/db";
 import { formatAmount, formatWhole, parseAmount } from "../kernel/money";
 import { ask } from "../features/ai/ask";
 import { STRICT_SQL, strictOrNull } from "../features/ai/strict";
 import { WEEK } from "../features/ai/touchpoints";
 import { isoWeekday, weekStart } from "../features/plan/dayplan";
-import { hoursLabel, loadWeek, MAX_ACTIVE, type Query } from "../features/projects/capacity";
+import { hoursLabel, MAX_ACTIVE } from "../features/projects/capacity";
 import {
-  AREA_WEEK_SQL,
   type AreaWeek,
-  DISMISSED_KEY,
-  dismissOps,
   FOCUS_WEEK_SQL,
-  TIME_SESSIONS_SQL,
   type FocusWeek,
-  applyOps,
+  HABIT_WEEK_SQL,
   historyWeeks,
-  isHandled,
-  type NextWeek,
-  nextWeek,
-  oneChange,
   progressLabel,
   PROJECTS_WEEK_SQL,
   projectStatusOps,
@@ -37,17 +29,49 @@ import {
   spendParams,
   type SpendRow,
 } from "../features/week/card";
+import {
+  answerOps,
+  type Change,
+  DISMISSED_KEY,
+  finishLineDays,
+  firstOpen,
+  type Job,
+  jobGaps,
+  jobSplit,
+  RUN_MINUTES_SQL,
+  type RunDay,
+  runDays,
+  runsByDayParams,
+  RUNS_BY_DAY_SQL,
+  type RunMinutes,
+  suggestions,
+  type WeekTotals,
+  weekTotals,
+} from "../features/week/model";
+import { type BarRow, barText, shotsParams, shotsSql } from "../features/forward/forward";
+import {
+  dayStatusSql,
+  readDayStatus,
+  type DayStatusRow,
+  targetRuns,
+} from "../features/plan/daymark";
+import {
+  calibInsights,
+  CALIB_DAYS,
+  type CalibInsight,
+  loadDoneTasks,
+  MOVE_DAYS,
+} from "../features/plan/calib";
 
 import { ulid } from "../kernel/ulid";
 import { type GoalRow, GOALS_SQL, putAsideOps, WEEK_SAVED_SQL } from "../features/savings/savings";
 import { type AccountRow, ACCOUNTS_SQL } from "../features/money/accounts";
 import { shiftDate } from "../features/plan/dayplan";
 import { overCap, weekSummary } from "../features/dashboard/insights";
-import { AWAY_HISTORY_SQL, type AwayChange, awayDays } from "../features/dashboard/streak";
 import { InsightList } from "./Insights";
 import { MonthReviewCard } from "./Money";
-import { WeekLedger } from "./WeekLedger";
-import { WeekAhead } from "./WeekAhead";
+import { repack, useWeek, type WeekData, WeekLedger } from "./WeekLedger";
+import { PlanWeek } from "./PlanWeek";
 import { SundayPanel } from "./Sunday";
 import { IconChart, IconClock, IconMoney, IconPlan, IconProjects } from "./icons";
 import { PanelHead } from "./kit";
@@ -59,6 +83,10 @@ import { type AreaColor, Bar, Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
 const PARAGRAPH_KEY = "ai.week_paragraph";
+/** The paragraph's facts since open days (no job targets). */
+const PARAGRAPH_VERSION = 2;
+const JOBS_SQL = `SELECT id, name FROM area_items
+  WHERE report_daily = 1 AND active = 1 AND deleted_at IS NULL ORDER BY priority_rank, name`;
 const SETTINGS_SQL = `SELECT key, value_json FROM core_settings WHERE key IN ('${DISMISSED_KEY}', '${PARAGRAPH_KEY}')`;
 const pct = (ratio: number) => (Number.isFinite(ratio) ? `${Math.round(ratio * 100)}%` : "—");
 
@@ -70,24 +98,6 @@ function useMinute(): number {
     return () => clearInterval(timer);
   }, []);
   return now;
-}
-
-/** Next week's load, reloaded after any write. */
-function useNextWeek(monday: string): NextWeek | null {
-  const [next, setNext] = useState<NextWeek | null>(null);
-  useEffect(() => {
-    const load = () => {
-      loadWeek(query as Query, logicalDate(systemClock.now()))
-        .then(({ week, projects }) => setNext(nextWeek(week, projects, monday)))
-        .catch(() => setNext(null));
-    };
-    load();
-    const unlisten = listen("data-changed", load);
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
-  }, [monday]);
-  return next;
 }
 
 /** The AI's paragraph for card 1: once a week, from Friday, kept in settings. */
@@ -103,18 +113,19 @@ function WeekParagraph({
   saved: string | undefined;
   areas: AreaWeek[];
   focus: FocusWeek | undefined;
-  next: NextWeek | null;
+  next: WeekTotals | null;
   ready: boolean;
 }) {
   const strict = strictOrNull(useLiveQuery<{ value_json: string | null }>(STRICT_SQL));
   const asked = useRef(false);
-  let stored: { monday?: string; text?: string | null } = {};
+  let stored: { monday?: string; text?: string | null; v?: number } = {};
   try {
     stored = JSON.parse(saved ?? "{}") as typeof stored;
   } catch {
     stored = {};
   }
-  const fresh = stored.monday === monday;
+  // A paragraph written before open days (no `v`) spoke of job targets: ask again.
+  const fresh = stored.monday === monday && stored.v === PARAGRAPH_VERSION;
   useEffect(() => {
     // Area names and numbers only, so strict mode changes nothing here; it still waits for it.
     if (!ready || fresh || asked.current || !focus || !next || strict === null) return;
@@ -142,6 +153,7 @@ function WeekParagraph({
             values: {
               value_json: JSON.stringify({
                 monday,
+                v: PARAGRAPH_VERSION,
                 text: result.value.paragraph,
               }),
             },
@@ -283,23 +295,250 @@ function SavingQuestion({ monday, nowMs }: { monday: string; nowMs: number }) {
   );
 }
 
+/** Reloads on any data change, for reads that take several queries. */
+function useLoaded<T>(load: () => Promise<T>, deps: unknown[]): T | null {
+  const [value, setValue] = useState<T | null>(null);
+  useEffect(() => {
+    let live = true;
+    const run = () =>
+      void load()
+        .then((next) => {
+          if (live) setValue(next);
+        })
+        .catch(() => undefined);
+    run();
+    const unlisten = listen("data-changed", run);
+    return () => {
+      live = false;
+      void unlisten.then((stop) => stop());
+    };
+    // The caller names what the load depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return value;
+}
+
+const shortDay = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
+const dayShort = (date: string) => shortDay.format(Date.parse(`${date}T00:00:00Z`));
+
 /**
- * The week card (plan §3.10; R-CHK-04), Plan → This week. `onOpenDay` opens
- * Plan → Day on a date (a Next 7 days column).
+ * Next 7 days (R-DAY-07): what the ledger planned against what the packer can
+ * fit, tasks that won't make their finish-by, and each job that reports daily
+ * against your workdays.
+ */
+function NextWeekCard({
+  week,
+  totals,
+  jobs,
+  today,
+}: {
+  week: WeekData;
+  totals: WeekTotals;
+  jobs: Job[];
+  today: string;
+}) {
+  const pack = week.pack;
+  const gaps = pack ? jobGaps(week.days, jobs, pack.workWeekdays) : [];
+  const split = jobSplit(week.days, jobs);
+  const over = totals.overDays.length > 0;
+  return (
+    <section className="panel pw-next" aria-labelledby="next">
+      <PanelHead
+        id="next"
+        icon={<IconClock size={18} />}
+        title="Next 7 days"
+        sub="Planned against what fits"
+      />
+      {pack ? (
+        <>
+          <p className={over ? "pw-big over" : "pw-big"}>
+            {pct(totals.ratio)}{" "}
+            <span className="soft">
+              {hoursLabel(totals.planned)} of {hoursLabel(totals.capacity)}
+            </span>
+          </p>
+          <Bar value={Math.min(1, totals.ratio)} label="Next 7 days' load" />
+          <ol className="pw-mini-days" aria-label="Load per day">
+            {week.days.map((day) => (
+              <li
+                key={day.date}
+                className={day.load > 1 ? "over" : day.capacityMin === 0 ? "off" : undefined}
+                title={`${dayShort(day.date)}: ${hoursLabel(day.minutes)}${day.capacityMin != null ? ` of ${hoursLabel(day.capacityMin)}` : ""}`}
+              >
+                <span className="pw-mini-bar">
+                  <span style={{ height: `${Math.min(100, day.load * 100)}%` }} />
+                </span>
+                <span className="pw-mini-name">{dayShort(day.date).slice(0, 2)}</span>
+              </li>
+            ))}
+          </ol>
+          {over && (
+            <p className="warn-text">
+              Over on {totals.overDays.map(dayShort).join(", ")}: the packer moves what doesn&apos;t
+              fit tonight.
+            </p>
+          )}
+          {pack.late.length > 0 && (
+            <div className="pw-late">
+              <h3>Won&apos;t make its finish-by</h3>
+              <ul>
+                {pack.late.map((task) => (
+                  <li key={task.taskId}>
+                    <b>{task.title}</b>{" "}
+                    <span className="meta">
+                      by {showDate(task.finishBy, today)} · {hoursLabel(task.shortMin)} short
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {split.length > 0 && (
+            <ul className="pw-jobs">
+              {split.map((job) => {
+                const missing = gaps.filter((gap) => gap.jobId === job.jobId);
+                return (
+                  <li key={job.jobId}>
+                    <span className="pw-bar-name">{job.name}</span>
+                    <span className="pw-bar-value">
+                      {hoursLabel(job.minutes)} · {job.days} day{job.days === 1 ? "" : "s"}
+                    </span>
+                    {missing.length > 0 && (
+                      <span className="warn-text pw-job-gap">
+                        Nothing on {missing.map((gap) => dayShort(gap.date)).join(", ")}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      ) : (
+        <p className="meta">Reading the week…</p>
+      )}
+    </section>
+  );
+}
+
+/** One change from the ledger's week: Apply (with Undo) or No; a note only says OK. */
+function OneChange({
+  change,
+  monday,
+  saved,
+}: {
+  change: Change;
+  monday: string;
+  saved: string | undefined;
+}) {
+  const [undo, setUndo] = useState<{ ops: Op[]; repack: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fail = (failure: unknown) =>
+    setError(`Couldn't save: ${failure instanceof Error ? failure.message : String(failure)}`);
+  const answer = () => transact("user", answerOps(saved, monday, change.key), "settings");
+  const apply = () => {
+    setError(null);
+    transact("user", [...change.apply, ...answerOps(saved, monday, change.key)], `week:${monday}`)
+      .then(() => (change.repack ? repack() : undefined))
+      .then(() => setUndo({ ops: change.undo, repack: change.repack }))
+      .catch(fail);
+  };
+  return (
+    <section className="panel one-change" aria-labelledby="change">
+      <PanelHead
+        id="change"
+        icon={<span className="pw-one">1</span>}
+        title="One change"
+        sub="For the days ahead"
+      />
+      {undo && (
+        <p className="meta" role="status">
+          Done.{" "}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              const was = undo;
+              setUndo(null);
+              transact("user", was.ops, `week:${monday}:undo`)
+                .then(() => (was.repack ? repack() : undefined))
+                .catch(fail);
+            }}
+          >
+            Undo
+          </button>
+        </p>
+      )}
+      <p>{change.text}</p>
+      <div className="pw-actions">
+        {change.apply.length > 0 ? (
+          <>
+            <Button className="btn-orange" onClick={apply}>
+              Apply
+            </Button>
+            <Button onClick={() => void answer().catch(fail)}>No</Button>
+          </>
+        ) : (
+          <Button onClick={() => void answer().catch(fail)}>OK</Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Runs per day this week against each day's finish line. */
+function useRunDays(monday: string, today: string, startMs: number, nowMs: number): RunDay[] {
+  const runs = useLiveQuery<{ day: string; runs: number }>(
+    RUNS_BY_DAY_SQL,
+    runsByDayParams(startMs, nowMs),
+  );
+  const dates: string[] = [];
+  for (let date = monday; date <= today; date = shiftDate(date, 1)) dates.push(date);
+  const targets = useLoaded<Map<string, number>>(async () => {
+    const rows = await Promise.all(dates.map((date) => query<DayStatusRow>(dayStatusSql, [date])));
+    return new Map(dates.map((date, n) => [date, targetRuns(readDayStatus(date, rows[n]?.[0]))]));
+  }, [monday, today]);
+  return runDays(dates, runs.rows, targets ?? new Map());
+}
+
+/**
+ * The week card (plan §3.10; R-CHK-04, R-DAY-07), Plan → This week. On Sunday
+ * the planning flow opens at the top; "Plan next week" opens it any day.
+ * `onOpenDay` opens Plan → Day on a date.
  */
 export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } = {}) {
   const nowMs = useMinute();
   const today = logicalDate(nowMs);
   const monday = weekStart(today);
   const startMs = Date.parse(`${monday}T00:00:00Z`); // 03:00 in Addis: the logical day's start
-  const areas = useLiveQuery<AreaWeek & Record<string, string | number>>(AREA_WEEK_SQL, [
+  const sunday = isoWeekday(today) === 7;
+  const [planning, setPlanning] = useState(sunday);
+  const week = useWeek(today);
+  const totals = weekTotals(week.days);
+  const areas = useLiveQuery<AreaWeek & Record<string, string | number>>(HABIT_WEEK_SQL, [
     startMs,
     nowMs,
   ]);
   const focus = useLiveQuery<FocusWeek & Record<string, number>>(FOCUS_WEEK_SQL, [startMs, nowMs]);
-  // The sessions behind the minutes below, a running one included (reg1-5).
-  const timeSessions =
-    useLiveQuery<{ sessions: number }>(TIME_SESSIONS_SQL, [startMs, nowMs]).rows[0]?.sessions ?? 0;
+  const runMinutes = useLiveQuery<RunMinutes & Record<string, string | number | null>>(
+    RUN_MINUTES_SQL,
+    [startMs, nowMs],
+  );
+  const bars = useLiveQuery<BarRow>(shotsSql, shotsParams(nowMs));
+  const jobRows = useLiveQuery<Job & Record<string, string>>(JOBS_SQL);
+  const runs = useRunDays(monday, today, startMs, nowMs);
+  const calib = useLoaded<CalibInsight[]>(async () => {
+    const [tasks, names] = await Promise.all([
+      loadDoneTasks(query, nowMs, CALIB_DAYS + MOVE_DAYS),
+      query<{ id: string; name: string }>("SELECT id, name FROM area_items"),
+    ]);
+    return calibInsights(tasks, nowMs, new Map(names.map((area) => [area.id, area.name])));
+  }, [today]);
   const projects = useLiveQuery<ProjectWeek & Record<string, string | number | null>>(
     PROJECTS_WEEK_SQL,
     [startMs, nowMs],
@@ -314,36 +553,31 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
   );
   const settings = useLiveQuery<{ key: string; value_json: string }>(SETTINGS_SQL);
   const rateRows = useLiveQuery<{ value_json: string }>(RATES_SQL);
-  const awayHistory = useLiveQuery<AwayChange & Record<string, string | number | null>>(
-    AWAY_HISTORY_SQL,
-  );
-  const next = useNextWeek(monday);
   const [error, setError] = useState<string | null>(null);
 
   const weekMostlyDone = isoWeekday(today) >= 5;
-  // Days away this week (planned to the Sunday): they never count against an area.
-  const away = awayDays(awayHistory.rows, monday, shiftDate(monday, 6)).size;
   const setting = (key: string) => settings.rows.find((row) => row.key === key)?.value_json;
-  const change =
-    next && focus.rows[0] && !awayHistory.loading
-      ? oneChange({
-          awayDays: away,
-          next,
-          focus: focus.rows[0],
-          areas: areas.rows,
-          projects: projects.rows,
+  const jobs = jobRows.rows;
+  const change = week.pack
+    ? firstOpen(
+        suggestions({
+          days: week.days,
+          gaps: jobGaps(week.days, jobs, week.pack.workWeekdays),
+          bars: bars.rows,
+          calib: calib ?? [],
+          placed: week.placed,
           weekMostlyDone,
-        })
-      : null;
-  const showChange = change && !isHandled(setting(DISMISSED_KEY), monday);
+        }),
+        setting(DISMISSED_KEY),
+        monday,
+      )
+    : null;
   // Dollars count at the saved rate, not as birr (F4).
   const rates = readRates(rateRows.rows[0]?.value_json);
   const money = spendLines(spend.rows, historyWeeks(since.rows[0]?.since ?? null, monday), rates);
   const spendNotes = conversionNotes(money.conversion, rates);
   const approx = approxMark(spendNotes);
   const activeCount = projects.rows.filter((p) => p.status === "active").length;
-  // The same count as the Projects page: projects running this week (#174).
-  const runningNow = next?.runningNow ?? activeCount;
   const write = (ops: Parameters<typeof transact>[1], context: string) =>
     transact("user", ops, context).catch((failure: unknown) =>
       setError(`Couldn't save: ${failure instanceof Error ? failure.message : String(failure)}`),
@@ -351,62 +585,26 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
   const ready = !areas.loading && !focus.loading && !settings.loading;
   const maxSpend = Math.max(1, ...money.lines.map((l) => Math.max(l.week, l.average ?? 0)));
 
-  const doneMin = areas.rows.reduce((sum, area) => sum + area.done_min, 0);
-  const targetMin = areas.rows.reduce((sum, area) => sum + area.target_min, 0);
+  const runTotal = runMinutes.rows.reduce((sum, row) => sum + Number(row.minutes), 0);
+  const maxRun = Math.max(1, ...runMinutes.rows.map((row) => Number(row.minutes)));
+  const runCount = runs.reduce((sum, day) => sum + day.runs, 0);
+  const line = finishLineDays(runs);
   const range = weekRange(monday, today);
 
   return (
     <main className="page plan-week">
       <div className="layout-split">
         <aside className="side" aria-label="The week at a glance">
-          <MonthPanel today={today} />
-
-          <section className="panel pw-next" aria-labelledby="next">
-            <PanelHead
-              id="next"
-              icon={<IconClock size={18} />}
-              title="Next week"
-              sub="Planned against your free time"
+          <NextWeekCard week={week} totals={totals} jobs={jobs} today={today} />
+          {change && (
+            <OneChange
+              key={change.key}
+              change={change}
+              monday={monday}
+              saved={setting(DISMISSED_KEY)}
             />
-            {next ? (
-              <>
-                <p className={next.over ? "pw-big over" : "pw-big"}>{pct(next.ratio)}</p>
-                <Bar value={next.ratio} label="Next week's load" />
-                <p className={next.over ? "warn-text" : "meta"}>
-                  {pct(next.ratio)} of your free time planned ({hoursLabel(next.committed)} of{" "}
-                  {hoursLabel(next.capacity)}) · {next.activeProjects} project
-                  {next.activeProjects === 1 ? "" : "s"} running next week
-                  {next.over ? " · over the 85% line" : ""}
-                </p>
-              </>
-            ) : (
-              <p className="meta">…</p>
-            )}
-          </section>
-
-          {showChange && (
-            <section className="panel one-change" aria-labelledby="change">
-              <PanelHead
-                id="change"
-                icon={<span className="pw-one">1</span>}
-                title="One change"
-                sub="For next week"
-              />
-              <p>{change.text}</p>
-              <div className="pw-actions">
-                <Button
-                  className="btn-orange"
-                  onClick={() => void write(applyOps(change, monday), `week:${monday}`)}
-                >
-                  Apply
-                </Button>
-                <Button onClick={() => void write(dismissOps(monday, change.key), "settings")}>
-                  No
-                </Button>
-              </div>
-            </section>
           )}
-
+          <MonthPanel today={today} />
           {isoWeekday(today) >= 6 && <SavingQuestion monday={monday} nowMs={nowMs} />}
         </aside>
 
@@ -418,16 +616,17 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
               </h1>
               <span className="pw-chip">{weekMostlyDone ? "Wrapping up" : "So far"}</span>
               <span className="spacer" />
-              <Button
-                primary
-                onClick={() => {
-                  const plan = document.getElementById("week-plan");
-                  plan?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  plan?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
-                }}
-              >
-                <IconPlan size={16} /> {isoWeekday(today) === 7 ? "Plan next week" : "Plan"}
-              </Button>
+              {!planning && (
+                <Button
+                  primary
+                  onClick={() => {
+                    setPlanning(true);
+                    requestAnimationFrame(() => document.getElementById("week-dump")?.focus());
+                  }}
+                >
+                  <IconPlan size={16} /> Plan next week
+                </Button>
+              )}
             </header>
             <p className="visually-hidden">
               Week of {showDate(monday, today, { weekday: true })}
@@ -439,8 +638,17 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
               </p>
             )}
 
-            <WeekLedger today={today} onOpenDay={onOpenDay} />
-            <WeekAhead today={today} />
+            {planning ? (
+              <PlanWeek
+                today={today}
+                week={week}
+                nowMs={nowMs}
+                onOpenDay={onOpenDay}
+                onClose={() => setPlanning(false)}
+              />
+            ) : (
+              <WeekLedger today={today} week={week} onOpenDay={onOpenDay} />
+            )}
           </section>
 
           <div className="panel-row">
@@ -452,8 +660,8 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
                 sub={
                   focus.rows[0] ? (
                     <>
-                      {timeSessions} focus session
-                      {timeSessions === 1 ? "" : "s"} · {focus.rows[0].distractions} distraction
+                      {runCount} run{runCount === 1 ? "" : "s"} · {focus.rows[0].distractions}{" "}
+                      distraction
                       {focus.rows[0].distractions === 1 ? "" : "s"} noted ·{" "}
                       {focus.rows[0].overrun_days} day
                       {focus.rows[0].overrun_days === 1 ? "" : "s"} past the cap
@@ -462,37 +670,113 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
                 }
               />
               <p className="pw-big">
-                {hoursLabel(doneMin)} <span className="soft">of {hoursLabel(targetMin)}</span>
+                {hoursLabel(runTotal)} <span className="soft">in runs</span>
               </p>
-              <ul className="pw-bars">
-                {areas.rows.map((area) => (
-                  <li key={area.id}>
-                    <span className="pw-bar-name">
-                      <i
-                        className="pw-swatch"
-                        style={{ background: `var(--area-${area.color})` }}
-                        aria-hidden="true"
-                      />
-                      {area.name}
+              <ol className="pw-run-days" aria-label="Runs per day against the finish line">
+                {runs.map((day) => (
+                  <li
+                    key={day.date}
+                    className={
+                      day.target > 0 && day.runs >= day.target
+                        ? "met"
+                        : day.target === 0
+                          ? "off"
+                          : undefined
+                    }
+                    title={`${dayShort(day.date)}: ${day.runs}${day.target > 0 ? ` of ${day.target}` : ""} runs`}
+                  >
+                    <span className="pw-run-count">
+                      {day.runs}
+                      {day.target > 0 && <span className="soft">/{day.target}</span>}
                     </span>
-                    <span className={overCap(area) ? "pw-bar-value warn-text" : "pw-bar-value"}>
-                      {hoursLabel(area.done_min)} of {hoursLabel(area.target_min)}
-                      {overCap(area) ? " · over its cap" : ""}
-                    </span>
-                    <Bar
-                      value={share(area)}
-                      area={area.color as AreaColor}
-                      label={`${area.name} this week`}
-                    />
+                    <span className="pw-mini-name">{dayShort(day.date).slice(0, 2)}</span>
                   </li>
                 ))}
-              </ul>
+              </ol>
+              {line.of > 0 && (
+                <p className="meta">
+                  Finish line reached on {line.met} of {line.of} day{line.of === 1 ? "" : "s"}.
+                </p>
+              )}
+              {runMinutes.rows.length > 0 && (
+                <>
+                  <h3 className="pw-sub">By job and area</h3>
+                  <ul className="pw-bars">
+                    {runMinutes.rows.map((row) => (
+                      <li key={row.id ?? "none"}>
+                        <span className="pw-bar-name">
+                          <i
+                            className="pw-swatch"
+                            style={{
+                              background: row.color ? `var(--area-${row.color})` : "var(--line)",
+                            }}
+                            aria-hidden="true"
+                          />
+                          {row.name}
+                          {row.kind === "work" ? <span className="soft"> · job</span> : null}
+                        </span>
+                        <span className="pw-bar-value">{hoursLabel(Number(row.minutes))}</span>
+                        <Bar
+                          value={Number(row.minutes) / maxRun}
+                          {...(row.color ? { area: row.color as AreaColor } : {})}
+                          label={`${row.name} this week`}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {bars.rows.length > 0 && (
+                <>
+                  <h3 className="pw-sub">Forward bars</h3>
+                  <ul className="pw-bars">
+                    {bars.rows.map((bar) => (
+                      <li key={bar.id}>
+                        <span className="pw-bar-name">{barText(bar)}</span>
+                        <Bar
+                          value={bar.weekly_target > 0 ? bar.done / bar.weekly_target : 0}
+                          area="jobhunt"
+                          label={barText(bar)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {areas.rows.length > 0 && (
+                <>
+                  <h3 className="pw-sub">Habits and targets</h3>
+                  <ul className="pw-bars">
+                    {areas.rows.map((area) => (
+                      <li key={area.id}>
+                        <span className="pw-bar-name">
+                          <i
+                            className="pw-swatch"
+                            style={{ background: `var(--area-${area.color})` }}
+                            aria-hidden="true"
+                          />
+                          {area.name}
+                        </span>
+                        <span className={overCap(area) ? "pw-bar-value warn-text" : "pw-bar-value"}>
+                          {hoursLabel(area.done_min)} of {hoursLabel(area.target_min)}
+                          {overCap(area) ? " · over its cap" : ""}
+                        </span>
+                        <Bar
+                          value={share(area)}
+                          area={area.color as AreaColor}
+                          label={`${area.name} this week`}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <WeekParagraph
                 monday={monday}
                 saved={setting(PARAGRAPH_KEY)}
                 areas={areas.rows}
-                focus={focus.rows[0] ? { ...focus.rows[0], sessions: timeSessions } : undefined}
-                next={next}
+                focus={focus.rows[0] ? { ...focus.rows[0], sessions: runCount } : undefined}
+                next={week.pack ? totals : null}
                 ready={ready && weekMostlyDone}
               />
             </section>
@@ -556,9 +840,9 @@ export function WeekCard({ onOpenDay }: { onOpenDay?: (date: string) => void } =
                 icon={<IconProjects size={18} />}
                 title="Projects"
                 sub={
-                  runningNow > MAX_ACTIVE
-                    ? `${runningNow} active (limit ${MAX_ACTIVE})`
-                    : `${runningNow} of ${MAX_ACTIVE} active`
+                  activeCount > MAX_ACTIVE
+                    ? `${activeCount} active (limit ${MAX_ACTIVE})`
+                    : `${activeCount} of ${MAX_ACTIVE} active`
                 }
               />
               {projects.rows.length === 0 && (

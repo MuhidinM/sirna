@@ -14,7 +14,8 @@ export const WEEK_VIEW_DAYS = 7;
  * title and area colour, day by day, ink first.
  */
 export const WEEK_LEDGER_SQL = `
-  SELECT l.logical_date AS day, l.task_id, l.minutes, l.ink, t.title, t.area_id, a.color
+  SELECT l.logical_date AS day, l.task_id, l.minutes, l.ink, t.title, t.area_id, a.color,
+         t.planned_date, t.planned_by, t.finish_by
   FROM ledger_slots AS l
   JOIN task_items AS t ON t.id = l.task_id
   LEFT JOIN area_items AS a ON a.id = t.area_id
@@ -29,6 +30,9 @@ export interface WeekLedgerRow {
   title: string;
   area_id: string | null;
   color: string | null;
+  planned_date?: string | null;
+  planned_by?: string | null;
+  finish_by?: string | null;
 }
 
 export interface WeekChip {
@@ -38,6 +42,8 @@ export interface WeekChip {
   /** Set by you or a finish-by (ink), not a pencilled guess. */
   ink: boolean;
   color: string | null;
+  areaId?: string | null;
+  finishBy?: string | null;
 }
 
 export interface WeekViewDay {
@@ -68,6 +74,8 @@ export function weekView(
         minutes: row.minutes,
         ink: row.ink === 1,
         color: row.color,
+        areaId: row.area_id,
+        finishBy: row.finish_by ?? null,
       }));
     const minutes = chips.reduce((sum, chip) => sum + chip.minutes, 0);
     const capacityMin = capacities.get(date) ?? null;

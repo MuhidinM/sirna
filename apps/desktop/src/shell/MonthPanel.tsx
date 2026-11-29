@@ -6,6 +6,7 @@ import { occurrences, readRule } from "../features/money/regulars";
 import { IconArrowUpRight, IconBolt } from "./icons";
 import { MonthGrid, PanelHead, shiftMonth } from "./kit";
 import { useLiveQuery } from "./useLiveQuery";
+import { MONTH_DUE_SQL } from "../features/week/model";
 
 type Show = "due" | "bills" | "pay";
 
@@ -39,11 +40,7 @@ const SHOW: {
   },
 ];
 
-const DUE_SQL = `
-  SELECT COALESCE(planned_date, due_date) AS day, title FROM task_items
-  WHERE deleted_at IS NULL AND status IN ('todo', 'waiting')
-    AND COALESCE(planned_date, due_date) BETWEEN ?1 AND ?2
-  ORDER BY day, title`;
+const DUE_SQL = MONTH_DUE_SQL;
 
 const RULES_SQL = `
   SELECT kind, name, amount_minor, rule_json FROM money_regulars
