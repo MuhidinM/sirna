@@ -5,7 +5,7 @@
  * card at a time) and the story bank with AI STAR drafts. The logic is in
  * features/career and features/plan/seasons.ts; this only draws and writes ops.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { systemClock } from "../kernel/clock";
 import { type Op, transact } from "../kernel/db";
@@ -331,16 +331,33 @@ export function Stories() {
   const [editing, setEditing] = useState<{ id: string | null; form: StoryForm }>();
   const [drafting, setDrafting] = useState<string>();
   const { busy, write } = useWrite();
+  // Bumped each time the editor opens or closes: a draft that comes back after
+  // Cancel, or after another story was opened, is dropped.
+  const session = useRef(0);
+  const open = (id: string | null, form: StoryForm) => {
+    session.current += 1;
+    setDrafting(undefined);
+    setEditing({ id, form });
+  };
+  const close = () => {
+    session.current += 1;
+    setDrafting(undefined);
+    setEditing(undefined);
+  };
 
   const draft = () => {
     if (!editing || strict !== false) return;
     const facts = starFacts(editing.form);
     if (!facts) return;
-    const base = editing;
+    const mine = session.current;
     setDrafting("Drafting…");
     void ask(STAR, facts).then((result) => {
+      if (session.current !== mine) return;
       if (result.ok) {
-        setEditing({ ...base, form: applyDraft(base.form, result.value) });
+        // Onto the form as it is now: typing during the draft stays.
+        setEditing((current) =>
+          current ? { ...current, form: applyDraft(current.form, result.value) } : current,
+        );
         setDrafting(undefined);
       } else setDrafting(aiUnavailable(result.code));
     });
@@ -350,10 +367,10 @@ export function Stories() {
     if (!editing) return;
     const ops = saveOps(editing.form, editing.id, () => ulid());
     if (!ops) {
-      setEditing(undefined);
+      close();
       return;
     }
-    write(ops, `story:${editing.id ?? "new"}`, () => setEditing(undefined));
+    write(ops, `story:${editing.id ?? "new"}`, close);
   };
 
   return (
@@ -362,18 +379,14 @@ export function Stories() {
         title="Stories"
         sub="For “tell me about a time…”: Situation, Task, Action, Result"
         action={
-          !editing && (
-            <Button onClick={() => setEditing({ id: null, form: formOf(undefined) })}>
-              New story
-            </Button>
-          )
+          !editing && <Button onClick={() => open(null, formOf(undefined))}>New story</Button>
         }
       />
       {editing ? (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape cancels; keydown bubbles from its fields
         <form
           onKeyDown={(event) => {
-            if (event.key === "Escape") setEditing(undefined);
+            if (event.key === "Escape") close();
           }}
           onSubmit={(event) => {
             event.preventDefault();
@@ -437,7 +450,7 @@ export function Stories() {
             </label>
           ))}
           <div className="pr-card-foot">
-            <Button className="btn-ghost" onClick={() => setEditing(undefined)}>
+            <Button className="btn-ghost" onClick={close}>
               Cancel
             </Button>
             <Button type="submit" className="rv-dark" disabled={busy}>
@@ -452,7 +465,7 @@ export function Stories() {
           {rows.rows.map((row) => (
             <li key={row.id} className="pr-hit">
               <span className="grow">{row.title ?? "Untitled story"}</span>
-              <Button onClick={() => setEditing({ id: row.id, form: formOf(row) })}>Edit</Button>
+              <Button onClick={() => open(row.id, formOf(row))}>Edit</Button>
             </li>
           ))}
         </ul>
