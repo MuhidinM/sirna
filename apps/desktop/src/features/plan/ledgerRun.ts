@@ -2,8 +2,9 @@
  * Loads the week packer's input, runs it and stores the ledger (T-095). It
  * runs at the first open of each logical day and after the night review.
  * Nothing shows it yet: Today, Up next and the night review read it once the
- * open-day switch lands (#200, #201). In the browser preview `sirnaLedger()`
- * returns a run without writing it.
+ * open-day switch lands (#200, #201). It runs again when a finish-by changes
+ * (T-096, followLedger). In the browser preview `sirnaLedger()` returns a run
+ * without writing it.
  */
 import { invoke } from "@tauri-apps/api/core";
 
@@ -218,12 +219,48 @@ export function ensureLedger(
   const run = (async () => {
     const [row] = await query<{ at: number | null }>(LEDGER_RAN_SQL);
     const ran =
-      row?.at && logicalDate(row.at) === today ? null : await runLedger(query, write, nowMs);
+      row?.at && logicalDate(row.at) === today
+        ? null
+        : await serialLedger(() => runLedger(query, write, nowMs));
     checkedFor = today; // only once it worked: a failed run tries again
     return ran;
   })().finally(() => (inFlight = null));
   inFlight = run;
   return run;
+}
+
+/** The ledger's runs and restores in this window, one after another. */
+let chain: Promise<unknown> = Promise.resolve();
+
+/** Runs `job` after every ledger job queued before it, failed or not. */
+export function serialLedger<T>(job: () => Promise<T>): Promise<T> {
+  const run = chain.then(job, job);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * A finish-by set, changed or put back since the ledger last ran (T-096):
+ * from Finish by…, the capture box, its Ctrl+Z or an undo. Read from the
+ * activity log, so a change made while this window was closed counts too.
+ */
+export const FINISH_BY_CHANGED_SQL = `
+  SELECT 1 AS changed FROM core_activity
+  WHERE entity_type = 'task_items'
+    AND at > COALESCE((SELECT MAX(computed_at) FROM ledger_slots), 0)
+    AND json_extract(before_json, '$.finish_by') IS NOT json_extract(after_json, '$.finish_by')
+  LIMIT 1`;
+
+/** Packs the week again when a finish-by changed since the last run. Null when nothing ran. */
+export function followLedger(
+  query: Query,
+  write: WriteLedger,
+  nowMs: number,
+): Promise<PackResult | null> {
+  return serialLedger(async () => {
+    const [changed] = await query<{ changed: number }>(FINISH_BY_CHANGED_SQL);
+    return changed ? runLedger(query, write, nowMs) : null;
+  });
 }
 
 /** A run without writing it, for the browser preview's console. */
