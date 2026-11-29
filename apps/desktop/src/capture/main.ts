@@ -53,6 +53,16 @@ import { affordAnswer } from "../features/money/affordLoad";
 import { CATEGORIES_SQL, LEARNED_SQL } from "../features/money/money";
 import { type ParseOptions, type Parsed, parseCapture, PARSER_ID } from "./parse";
 import { TODAY_PARSER, TODAY_PARSER_ID, todayTask } from "./today";
+import {
+  FINISH_BY_PARSER_ID,
+  finishByChip,
+  finishByOp,
+  type FinishByRead,
+  readFinishBy,
+} from "./finishby";
+import { finishByLines } from "../features/plan/finishBy";
+import { type PackInput } from "../features/plan/ledger";
+import { loadPackInput } from "../features/plan/ledgerRun";
 import { type ClockStyle } from "./when";
 import {
   accepted,
@@ -147,6 +157,17 @@ let aiProvider: LlmProvider | undefined;
 let aliases: Alias[] = [];
 /** Done tasks and their real minutes, for a new task's time guess (T-091). */
 let past: PastTask[] = [];
+/** `payroll report by wed` naming an open task (T-096): its finish-by, while the line reads so. */
+let finishRead: FinishByRead | null = null;
+/** True while the rows show a finish-by's preview (not the AI's rows). */
+let finishRows = false;
+/** The week as the packer sees it, read once per opening of the bar, when a finish-by needs it. */
+let pack: Promise<PackInput | undefined> | undefined;
+let packed: PackInput | undefined;
+const packInput = () =>
+  (pack ??= loadPackInput(query, systemClock.now())
+    .then((loaded) => (packed = loaded))
+    .catch(() => undefined));
 
 const close = () => invoke("close_window");
 
@@ -173,6 +194,9 @@ document.addEventListener("visibilitychange", () => {
  * goal or account added since is known (the bar is hidden, not rebuilt).
  */
 function loadContext() {
+  // The week may have changed since the bar last opened.
+  pack = undefined;
+  packed = undefined;
   // "at 3" follows a one-time setting (plan §3.5); western until it is set.
   void query<{ value_json: string }>("SELECT value_json FROM core_settings WHERE key = ?", [
     "capture.clock_style",
@@ -308,7 +332,49 @@ function refresh() {
   options = text ? readings(readLine(text, nowMs), text, nowMs) : [];
   // While fixing, keep to the kind the capture made as you change the text.
   picked = editing ? fixReading(options, fixKind) : 0;
+  const kind = options[0]?.kind;
+  finishRead =
+    text && !editing && !/^\s*(?:\?|\w+\s*:)/.test(text) && (kind === "task" || kind === "inbox")
+      ? readFinishBy(text, openItems, nowMs, clockStyle)
+      : null;
   showChip();
+}
+
+/** The finish-by's preview under the bar: its days, what moves, what breaks (T-096). */
+function showFinishBy(read: FinishByRead) {
+  const nowMs = systemClock.now();
+  if (!packed) {
+    const text = input.value;
+    void packInput().then(() => {
+      if (packed && input.value === text && finishRead === read) showChip();
+    });
+  }
+  const { label, preview } = finishByChip(read, nowMs, packed);
+  output.textContent = `${label}  ·  Enter: do it`;
+  if (!preview) {
+    hideFinishBy();
+    return;
+  }
+  const lines = finishByLines(preview, logicalDate(nowMs));
+  rowList.replaceChildren(
+    ...lines.map((line) => {
+      const item = document.createElement("li");
+      item.textContent = line;
+      return item;
+    }),
+  );
+  rowList.hidden = false;
+  finishRows = true;
+  void invoke("capture_rows", { rows: lines.length }).catch(() => undefined);
+}
+
+/** Takes the finish-by preview away when the line no longer reads as one. */
+function hideFinishBy() {
+  if (!finishRows) return;
+  finishRows = false;
+  rowList.hidden = true;
+  rowList.replaceChildren();
+  void invoke("capture_rows", { rows: 0 }).catch(() => undefined);
 }
 
 /** Cheat lines, notes and open tasks, loaded once per capture box, for `? query` (plan §3.5). */
@@ -329,6 +395,11 @@ function showSearch(text: string) {
 
 function showChip() {
   delete output.dataset.state;
+  if (finishRead && picked === 0) {
+    showFinishBy(finishRead);
+    return;
+  }
+  hideFinishBy();
   const current = options[picked];
   if (!current) {
     output.textContent = editing ? "Fixing your last capture" : "";
@@ -386,6 +457,24 @@ form.addEventListener("submit", (event) => {
     !editing &&
     !strict &&
     (forceAi || (picked === 0 && needsAi(parsed, rawText, { plain: nowMs < plain.until })));
+  // `payroll report by wed`: the open task's finish-by, kept with the capture
+  // so Ctrl+Z puts it back; the main window then packs the week again.
+  const finishing = !editing && picked === 0 ? finishRead : null;
+  if (finishing && !forceAi) {
+    forceAi = false;
+    input.disabled = true;
+    busy = true;
+    const { label } = finishByChip(finishing, nowMs, packed);
+    void commitCapture(rawText, [finishByOp(finishing)], FINISH_BY_PARSER_ID)
+      .then(() => finish(`${label} · Ctrl+Z undoes`))
+      .catch((error: unknown) => {
+        busy = false;
+        input.disabled = false;
+        output.textContent = typeof error === "string" ? error : "Couldn't save. Try again.";
+        input.focus();
+      });
+    return;
+  }
   forceAi = false;
   if (smart) {
     readSmart(rawText, parsed, nowMs);
@@ -613,6 +702,11 @@ function readSmart(rawText: string, parsed: Parsed, nowMs: number) {
         const items: CommandItem[] = result.ok
           ? result.value.items.map((item) => restore(item, facts.amounts))
           : [];
+        // A finish-by row says what it moves (T-096).
+        if (items.some((item) => item.intent === "finish_by")) {
+          const week = await packInput();
+          if (week) context.pack = week;
+        }
         const rows = rowsFor(items, context);
         if (!rows.length) {
           finish(KEPT);

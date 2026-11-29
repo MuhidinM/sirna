@@ -202,7 +202,7 @@ export function captureOpsAllowed(ops: readonly Op[]): boolean {
         entries.length > 0 &&
         entries.every(
           ([key, value]) =>
-            ((key === "due_date" || key === "planned_date") &&
+            ((key === "due_date" || key === "planned_date" || key === "finish_by") &&
               (value === null ||
                 (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)))) ||
             ((key === "due_at" || key === "remind_at") &&
