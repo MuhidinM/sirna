@@ -398,3 +398,9 @@ body {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Forward bars this week (T-097). */
+.widget-bars {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

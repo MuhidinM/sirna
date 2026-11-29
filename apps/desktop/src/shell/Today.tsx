@@ -34,6 +34,7 @@ import { Brief } from "./Brief";
 import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
 import { FinishBy } from "./FinishBy";
+import { ForwardAsks, ForwardBars } from "./Forward";
 import { Missed } from "./Missed";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
@@ -381,6 +382,7 @@ export function Today({
             <p className="meta today-hint">
               Capture anything with your capture key; it shows up here.
             </p>
+            <ForwardBars nowMs={minuteNow} />
 
             {backOn && (
               <p className="row meta notice" role="status">
@@ -396,6 +398,7 @@ export function Today({
               </p>
             )}
             <CheckoutCard dayStart={dayStart} />
+            <ForwardAsks today={today} dayStart={dayStart} nowMs={nowMs} />
 
             {/* Away mode pauses the brief (plan §3.11), as the banner says. */}
             {!backOn && !top.loading && !blocks.loading && (

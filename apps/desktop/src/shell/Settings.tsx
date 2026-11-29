@@ -24,6 +24,7 @@ import { CalendarStatus, syncNow } from "./Calendar";
 import {
   IconArrowRight,
   IconBolt,
+  IconChart,
   IconExpand,
   IconMoon,
   IconPencil,
@@ -39,6 +40,7 @@ import {
   prayerSettingsOps,
   readPrayerSettings,
 } from "../features/prayer/prayer";
+import { ForwardSettings } from "./Forward";
 import { PanelHead } from "./kit";
 import { Bar, Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
@@ -795,6 +797,7 @@ const SECTIONS = [
   { id: "set-capture", title: "Capture" },
   { id: "set-look", title: "Focus and look" },
   { id: "set-prayer", title: "Prayer" },
+  { id: "set-forward", title: "Forward" },
   { id: "set-windows", title: "Windows" },
 ] as const;
 
@@ -950,6 +953,14 @@ export function Settings() {
 
             <Section id="set-prayer" icon={<IconMoon size={18} />} sub="Times from where you are">
               <PrayerSection />
+            </Section>
+
+            <Section
+              id="set-forward"
+              icon={<IconChart size={18} />}
+              sub="Weekly bars for the job hunt"
+            >
+              <ForwardSettings />
             </Section>
 
             <Section id="set-windows" icon={<IconExpand size={18} />} sub="Start-up and the widget">
