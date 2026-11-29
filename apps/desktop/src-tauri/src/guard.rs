@@ -108,7 +108,14 @@ pub fn after_complete(app: &AppHandle) {
         } else {
             format!("That's {hours:.1} h. Stop here; tomorrow is planned.")
         };
-        if let Err(error) = notify::show(app, "Daily focus cap", &text, &[], |_| {}) {
+        if let Err(error) = notify::show(
+            app,
+            notify::Kind::Normal,
+            "Daily focus cap",
+            &text,
+            &[],
+            |_| {},
+        ) {
             log::warn!("could not show the cap toast: {error}");
         }
     }
@@ -126,6 +133,7 @@ pub fn tick(app: &AppHandle) {
     if toast {
         if let Err(error) = notify::show(
             app,
+            notify::Kind::Normal,
             "Hard stop. Good day.",
             "New focus sessions need a second tap until 03:00.",
             &[],

@@ -1030,6 +1030,18 @@ pub fn title_bar(window: tauri::WebviewWindow, theme: String) {
     crate::windows::paint_title_bar(&window, &theme);
 }
 
+/// The important notice the pop-up shows (popup.rs), or null.
+#[tauri::command]
+pub fn popup_get() -> Option<crate::popup::View> {
+    crate::popup::current()
+}
+
+/// A pop-up button (`action`), or its close button (no action).
+#[tauri::command]
+pub fn popup_act(app: AppHandle, action: Option<String>) {
+    crate::popup::act(&app, action);
+}
+
 /// Opens or closes the desktop widget to match its setting (Settings switch).
 #[tauri::command]
 pub fn widget_apply(app: AppHandle) {

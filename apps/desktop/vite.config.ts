@@ -10,8 +10,8 @@ const page = (name: string) => fileURLToPath(new URL(`./${name}.html`, import.me
 export default defineConfig(() => ({
   plugins: [react()],
 
-  // Four pages: the main window (React), and the capture box, focus set-up sheet and
-  // desktop widget (plain TypeScript, kept small).
+  // Five pages: the main window (React), and the capture box, focus set-up sheet,
+  // desktop widget and important-notice pop-up (plain TypeScript, kept small).
   build: {
     rollupOptions: {
       input: {
@@ -19,6 +19,7 @@ export default defineConfig(() => ({
         capture: page("capture"),
         setup: page("setup"),
         widget: page("widget"),
+        popup: page("popup"),
       },
     },
   },

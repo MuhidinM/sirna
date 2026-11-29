@@ -64,7 +64,20 @@ Run `sirna.exe --test-important` against the installed build while Do not distur
 - [x] A toast with five buttons shows all five.
 - [x] A newer toast with the same tag replaces the older one.
 - To turn it back on after "Don't allow": Settings → System → Notifications → Sirna → Allow important notifications.
-- Not checked yet: Alarms-only Do not disturb and full screen (the pop-up fallback comes with T-093).
+- Not checked yet: Alarms-only Do not disturb and full screen.
+
+### The pop-up fallback (T-093)
+
+Prayers, timed task reminders and bills are important. Capture a reminder for the next minute (for example `test popup today 2:05pm`) to raise one. Check after `pnpm ship`:
+
+- [ ] Do not disturb on, priority only, Sirna allowed: the reminder is an urgent toast; no pop-up opens.
+- [ ] Do not disturb on, Alarms only: no toast; Sirna's pop-up shows bottom-right, above the taskbar, with the reminder's title, text and buttons. It has no taskbar button and the window you were typing in keeps focus.
+- [ ] Pop-up Done marks the task done, as the toast's Done does (log: `pop-up action: done`); the pop-up closes and no `popup` webview is left (Task Manager → Sirna).
+- [ ] Priority only with Sirna's Allow important notifications turned off (Settings → System → Notifications → Sirna): the pop-up shows instead of the toast. Turn it back on afterwards.
+- [ ] Alarms only with a full-screen video or presentation in front (F11, F5 in PowerPoint): no pop-up while it stays full screen; it shows within a minute after you leave full screen. Held behind full screen more than 30 min, it goes to the notification centre as a toast instead (log: `pop-up gave up after 30 min behind full screen`). Waiting behind an unanswered pop-up has no limit.
+- [ ] Two important notices at once: the second shows after you answer the first, in the same window.
+- [ ] A prayer toast in Alarms only shows the pop-up with a single OK.
+- [ ] Memory: with no pop-up open, `sirna.exe` has no extra WebView2 process (as before the pop-up).
 
 ## Restore a backup (T-032)
 

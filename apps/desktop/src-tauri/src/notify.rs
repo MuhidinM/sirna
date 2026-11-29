@@ -4,6 +4,8 @@
 //! the plugin ignores schedules on desktop and only reports clicks while the
 //! toast is on screen.
 
+use std::sync::Arc;
+
 use tauri::AppHandle;
 use tauri_winrt_notification::{Scenario, Toast, ToastDismissalReason};
 
@@ -26,21 +28,107 @@ pub fn app_id(app: &AppHandle) -> String {
     }
 }
 
-/// Shows a toast. `on_action` receives the clicked button's action, or None
-/// when the body was clicked.
+/// How much a notice matters. Important ones are Windows *urgent* toasts,
+/// which get through Do not disturb (priority only) once you allowed them,
+/// and fall back to Sirna's own pop-up when Windows would still hide them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Normal,
+    /// Prayers, timed task reminders and calls, bills; pushes later.
+    Important,
+}
+
+/// How an important notice reaches you right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// Windows shows the urgent toast.
+    Toast,
+    /// Windows would hide it: Sirna's own pop-up instead.
+    Popup,
+    /// The pop-up waits: a full-screen app or presentation is in front.
+    Hold,
+}
+
+/// Pure decision for an important notice. `level` is the Do not disturb
+/// level Windows applied (0 off, 1 priority only, 2 alarms only; None when
+/// unreadable); `allowed` is Sirna's "Allow important notifications" switch
+/// (None when unreadable or never asked).
+pub fn deliver(level: Option<u32>, allowed: Option<bool>, fullscreen: bool) -> Delivery {
+    let hidden = match level {
+        Some(2) => true,
+        Some(1) => allowed != Some(true),
+        // Off, or not readable: the toast is the best bet (it lands in the
+        // notification centre either way).
+        _ => false,
+    };
+    match (hidden, fullscreen) {
+        (false, _) => Delivery::Toast,
+        (true, true) => Delivery::Hold,
+        (true, false) => Delivery::Popup,
+    }
+}
+
+/// What a click runs: the clicked button's action, or None for the body.
+pub type OnAction = Arc<dyn Fn(Option<String>) + Send + Sync>;
+
+/// Shows a notice. `on_action` receives the clicked button's action, or None
+/// when the body was clicked. An important one may become Sirna's pop-up
+/// (popup.rs), whose buttons run the same `on_action`.
 pub fn show<F>(
     app: &AppHandle,
+    kind: Kind,
     title: &str,
     body: &str,
     buttons: &[Button],
     on_action: F,
 ) -> tauri_winrt_notification::Result<()>
 where
-    F: Fn(Option<String>) + Send + 'static,
+    F: Fn(Option<String>) + Send + Sync + 'static,
 {
+    let buttons: Vec<(String, String)> = buttons
+        .iter()
+        .map(|button| (button.label.to_string(), button.action.to_string()))
+        .collect();
+    let on_action: OnAction = Arc::new(on_action);
+    if kind == Kind::Important {
+        let delivery = deliver(
+            crate::dnd::applied_level(),
+            crate::session::important_allowed(app),
+            crate::session::fullscreen(),
+        );
+        if delivery != Delivery::Toast {
+            log::info!("important notice by pop-up ({delivery:?})");
+            crate::popup::queue(
+                app,
+                crate::popup::Notice {
+                    title: title.to_string(),
+                    body: body.to_string(),
+                    buttons,
+                    on_action,
+                    held_since: (delivery == Delivery::Hold).then(crate::clock::now_ms),
+                },
+            );
+            return Ok(());
+        }
+    }
+    toast(app, kind, title, body, &buttons, on_action)
+}
+
+/// The Windows toast itself; important ones use the urgent scenario.
+pub fn toast(
+    app: &AppHandle,
+    kind: Kind,
+    title: &str,
+    body: &str,
+    buttons: &[(String, String)],
+    on_action: OnAction,
+) -> tauri_winrt_notification::Result<()> {
     let mut toast = Toast::new(&app_id(app)).title(title).text1(body);
-    for button in buttons {
-        toast = toast.add_button(button.label, button.action);
+    if kind == Kind::Important {
+        toast = toast.scenario(Scenario::Urgent);
+    }
+    for (label, action) in buttons {
+        toast = toast.add_button(label, action);
     }
     toast
         .on_activated(move |action| {
@@ -89,6 +177,7 @@ fn show_check_now(app: &AppHandle) {
     ];
     let result = show(
         app,
+        Kind::Normal,
         "Sirna is running",
         "Notifications work. Pick a button to test it.",
         &buttons,
@@ -151,4 +240,45 @@ pub fn show_important_check(app: &AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toast_when_do_not_disturb_is_off_or_unreadable() {
+        assert_eq!(deliver(Some(0), None, false), Delivery::Toast);
+        assert_eq!(deliver(Some(0), Some(false), true), Delivery::Toast);
+        assert_eq!(deliver(None, None, false), Delivery::Toast);
+        assert_eq!(deliver(None, Some(false), true), Delivery::Toast);
+    }
+
+    #[test]
+    fn priority_only_lets_allowed_important_toasts_through() {
+        assert_eq!(deliver(Some(1), Some(true), false), Delivery::Toast);
+        assert_eq!(deliver(Some(1), Some(true), true), Delivery::Toast);
+    }
+
+    #[test]
+    fn priority_only_without_the_allow_gets_the_pop_up() {
+        assert_eq!(deliver(Some(1), Some(false), false), Delivery::Popup);
+        assert_eq!(
+            deliver(Some(1), None, false),
+            Delivery::Popup,
+            "unreadable allow flag"
+        );
+    }
+
+    #[test]
+    fn alarms_only_always_gets_the_pop_up() {
+        assert_eq!(deliver(Some(2), Some(true), false), Delivery::Popup);
+        assert_eq!(deliver(Some(2), None, false), Delivery::Popup);
+    }
+
+    #[test]
+    fn the_pop_up_waits_for_full_screen_to_end() {
+        assert_eq!(deliver(Some(2), Some(true), true), Delivery::Hold);
+        assert_eq!(deliver(Some(1), Some(false), true), Delivery::Hold);
+    }
 }

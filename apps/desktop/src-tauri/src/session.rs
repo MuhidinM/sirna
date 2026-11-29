@@ -153,6 +153,7 @@ fn show_toast(app: &AppHandle) {
     ];
     let result = notify::show(
         app,
+        notify::Kind::Normal,
         "Your morning brief is ready",
         "Today's plan, top 3 and how the week is going.",
         &buttons,
@@ -215,6 +216,14 @@ pub struct Checks {
 /// A full-screen app, game or presentation is in front (the widget hides).
 pub fn fullscreen() -> bool {
     platform::busy()
+}
+
+/// Sirna's "Allow important notifications" switch in Windows Settings
+/// (Notifications → Sirna), read from the registry value Windows keeps for
+/// it. Read only, never written. None when Windows has no value yet (it
+/// hasn't asked) or it can't be read.
+pub fn important_allowed(app: &AppHandle) -> Option<bool> {
+    platform::urgent_allowed(&notify::app_id(app))
 }
 
 pub fn checks(app: &AppHandle) -> Checks {
@@ -300,6 +309,16 @@ mod platform {
         all == Some(0) || ours == Some(0)
     }
 
+    /// `AllowUrgentNotifications` is 1 once you pressed Allow (seen on build
+    /// 26300 next to `Enabled`).
+    pub fn urgent_allowed(app_id: &str) -> Option<bool> {
+        dword(
+            &format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{app_id}"),
+            "AllowUrgentNotifications",
+        )
+        .map(|value| value != 0)
+    }
+
     /// Turned off in Task Manager > Startup apps (odd first byte = disabled).
     pub fn startup_disabled(name: &str) -> bool {
         let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
@@ -332,6 +351,9 @@ mod platform {
     }
     pub fn toasts_off(_app_id: &str) -> bool {
         false
+    }
+    pub fn urgent_allowed(_app_id: &str) -> Option<bool> {
+        None
     }
     pub fn startup_disabled(_name: &str) -> bool {
         false
