@@ -43,7 +43,7 @@ pub const REPEAT_EVERY_MIN: i64 = 15;
 /// A good day until `day.good_hours` is set (features/plan/ledger.ts).
 pub const DEFAULT_GOOD_HOURS: f64 = 4.0;
 /// Windows Do not disturb "Alarms only" (dnd::applied_level).
-const DND_ALARMS_ONLY: u32 = 2;
+pub const DND_ALARMS_ONLY: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

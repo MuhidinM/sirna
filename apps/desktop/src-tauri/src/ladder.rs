@@ -47,6 +47,9 @@ pub const AFTER_LUNCH_MIN: i64 = 13 * 60 + 30;
 const DAY_START_LOCAL_MIN: i64 = 3 * 60;
 /// The Later or Quiet that asks "Make today Light?".
 pub const ASK_LIGHT_AT: u32 = 3;
+/// [I was working] records at most this much (a forgotten climb is not a day
+/// of work).
+pub const WORKED_MAX_MIN: i64 = 3 * 60;
 
 /// What the ladder remembers about today.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,11 +105,16 @@ pub enum Send {
 }
 
 /// The input as the ladder sees it: a Later or Quiet restarts the climb from
-/// its end, as if a run had ended then.
+/// its end, as if a run had ended then. During a pause the climb counts from
+/// the pause, so a hold that ends after the pause began moves the pause too.
 pub fn restarted(input: &PushInput, restart_ms: Option<i64>) -> PushInput {
     let mut input = input.clone();
     if let Some(at) = restart_ms {
         input.last_activity_ms = Some(input.last_activity_ms.map_or(at, |last| last.max(at)));
+        if input.paused_at_ms.is_some_and(|paused| paused < at) {
+            input.paused_at_ms = Some(at);
+            input.paused_min = Some((input.now_ms - at).max(0) / MINUTE_MS);
+        }
     }
     input
 }
@@ -115,8 +123,20 @@ fn finished(input: &PushInput) -> bool {
     input.target_min > 0 && input.done_min >= input.target_min
 }
 
-/// Pure: one minute of the ladder. The finish line is said once a day; a
-/// return from 5 min or more away shows Back once (counting as the level due
+/// The finish line waits while you pray, talk, present or are away: it is
+/// news, not a push, so it never breaks through a quiet moment.
+fn finish_waits(input: &PushInput) -> bool {
+    input.locked
+        || input.idle_min >= push::IDLE_MIN
+        || input.in_prayer
+        || input.in_call
+        || input.fullscreen
+        || input.mic_in_use
+        || input.dnd_level == Some(push::DND_ALARMS_ONLY)
+}
+
+/// Pure: one minute of the ladder. The finish line is said once a day, once
+/// nothing quiet is going on; a return from 5 min or more away shows Back once (counting as the level due
 /// then); otherwise a level is sent when it is firmer than any sent in this
 /// occurrence.
 pub fn step(state: &State, input: &PushInput, date: &str) -> (State, Vec<Send>) {
@@ -126,7 +146,7 @@ pub fn step(state: &State, input: &PushInput, date: &str) -> (State, Vec<Send>) 
         next.idle = false;
         return (next, sends);
     }
-    if finished(input) && !next.finish_shown {
+    if finished(input) && !next.finish_shown && !finish_waits(input) {
         next.finish_shown = true;
         sends.push(Send::Finish {
             done_min: input.done_min,
@@ -154,13 +174,14 @@ pub fn step(state: &State, input: &PushInput, date: &str) -> (State, Vec<Send>) 
     (next, sends)
 }
 
-/// Pure: a Later or Quiet until `until`. The ladder starts again from then;
-/// the third in a day asks "Make today Light?" once, unless it already is.
-pub fn hold(state: &State, until: i64, date: &str, light_already: bool) -> (State, bool) {
+/// Pure: a Later or Quiet until `until`. The ladder starts again from then
+/// (the latest hold wins, as the stored setting does); the third in a day
+/// asks "Make today Light?" once, when `can_ask` (a normal day, not called off).
+pub fn hold(state: &State, until: i64, date: &str, can_ask: bool) -> (State, bool) {
     let mut next = state.on(date);
-    next.restart_ms = Some(next.restart_ms.map_or(until, |at| at.max(until)));
+    next.restart_ms = Some(until);
     next.laters = next.laters.saturating_add(1);
-    let ask = next.laters >= ASK_LIGHT_AT && !next.light_asked && !light_already;
+    let ask = next.laters >= ASK_LIGHT_AT && !next.light_asked && can_ask;
     if ask {
         next.light_asked = true;
     }
@@ -354,12 +375,28 @@ pub fn save(conn: &Connection, state: &State, now_ms: i64) -> Result<(), String>
     write(conn, "system", &[setting_op(LAST_KEY, &json)], now_ms)
 }
 
+/// Only a normal day that is not called off may become light: a day off or a
+/// called-off day keeps its mark (and its reason).
+pub fn can_make_light(conn: &Connection, date: &str) -> bool {
+    daymark::status(conn, date).is_ok_and(|day| day.mode == "normal" && !day.stopped)
+}
+
 /// Writes a Later (`push.later_until`) or Quiet (`push.quiet_until`) and the
-/// ladder's restart. True when it is time to ask "Make today Light?".
+/// ladder's restart: the new hold's end, or the other hold's while it runs
+/// longer (pushes stay silent until both have ended). True when it is time to
+/// ask "Make today Light?".
 pub fn hold_in(conn: &Connection, key: &str, until: i64, now_ms: i64) -> Result<bool, String> {
     let (date, _) = tasks::logical_day(now_ms);
-    let light = daymark::status(conn, &date).is_ok_and(|day| day.mode == "light");
-    let (next, ask) = hold(&load(conn), until, &date, light);
+    let facts = push::db_facts(conn, now_ms);
+    let other = if key == push::LATER_KEY {
+        facts.quiet_until
+    } else {
+        facts.later_until
+    };
+    let restart = other
+        .filter(|&at| at > now_ms)
+        .map_or(until, |at| at.max(until));
+    let (next, ask) = hold(&load(conn), restart, &date, can_make_light(conn, &date));
     let json = serde_json::to_value(&next).map_err(|error| error.to_string())?;
     write(
         conn,
@@ -476,9 +513,22 @@ pub fn backdate(
     Ok(true)
 }
 
-/// Where unrecorded work began: the occurrence, but never before a run that
-/// ended since the push was sent.
-fn worked_from(conn: &Connection, anchor: i64, now_ms: i64) -> i64 {
+/// Pure: where unrecorded work began, or None when the toast is stale. Its
+/// `anchor` must be today's and still the ladder's current climb (an old toast
+/// left in the action centre records nothing). Never before a run that ended
+/// since, nor more than `WORKED_MAX_MIN` back.
+pub fn worked_since(state: &State, anchor: i64, last_end: Option<i64>, now_ms: i64) -> Option<i64> {
+    let (date, day_start) = tasks::logical_day(now_ms);
+    if anchor < day_start || state.date != date || state.anchor != anchor {
+        return None;
+    }
+    let from = last_end.map_or(anchor, |last| last.max(anchor));
+    Some(from.max(now_ms - WORKED_MAX_MIN * MINUTE_MS))
+}
+
+/// Where unrecorded work began (`worked_since`), reading the ladder and the
+/// last run that ended today.
+fn worked_from(conn: &Connection, anchor: i64, now_ms: i64) -> Option<i64> {
     let (_, day_start) = tasks::logical_day(now_ms);
     let last: Option<i64> = conn
         .query_row(
@@ -488,7 +538,7 @@ fn worked_from(conn: &Connection, anchor: i64, now_ms: i64) -> i64 {
         )
         .ok()
         .flatten();
-    last.map_or(anchor, |last| last.max(anchor))
+    worked_since(&load(conn), anchor, last, now_ms)
 }
 
 // ---------------------------------------------------------------------------
@@ -554,9 +604,15 @@ fn perform(app: &AppHandle, send: Send, now_ms: i64) {
         }
     };
     let handle = app.clone();
+    // The finish line is news, not a push: a normal toast, never a pop-up.
+    let kind = if anchor.is_some() {
+        Kind::Important
+    } else {
+        Kind::Normal
+    };
     let result = notify::show_styled(
         app,
-        Kind::Important,
+        kind,
         Style {
             tag: Some(TAG),
             long,
@@ -706,9 +762,18 @@ fn ask_light(app: &AppHandle) {
             },
         ],
         move |action| {
-            if action.as_deref() == Some("yes")
-                && let Err(error) = daymark::make_light_app(&handle)
-            {
+            if action.as_deref() != Some("yes") {
+                return;
+            }
+            let allowed = {
+                let db = handle.state::<Db>();
+                let conn = db.write.lock();
+                let (date, _) = tasks::logical_day(clock::now_ms());
+                can_make_light(&conn, &date)
+            };
+            if !allowed {
+                log::info!("push: today is no longer a normal day; not made light");
+            } else if let Err(error) = daymark::make_light_app(&handle) {
                 log::warn!("push: could not make today light: {error}");
             }
         },
@@ -735,7 +800,10 @@ fn worked(app: &AppHandle, anchor: i64) {
     let result = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
-        let from = worked_from(&conn, anchor, now);
+        let Some(from) = worked_from(&conn, anchor, now) else {
+            log::info!("push: an old toast; I was working ignored");
+            return;
+        };
         let ids = next_up(&conn, now).1;
         conn.unchecked_transaction().and_then(|txn| {
             let made = backdate(&txn, &focus::new_id(now), from, now, &ids)?;
@@ -1085,17 +1153,17 @@ mod tests {
 
     #[test]
     fn the_third_later_or_quiet_asks_for_a_light_day_once() {
-        let (one, ask1) = hold(&State::default(), TEN, DATE, false);
-        let (two, ask2) = hold(&one, TEN + MIN, DATE, false);
-        let (three, ask3) = hold(&two, TEN + 2 * MIN, DATE, false);
-        let (four, ask4) = hold(&three, TEN + 3 * MIN, DATE, false);
+        let (one, ask1) = hold(&State::default(), TEN, DATE, true);
+        let (two, ask2) = hold(&one, TEN + MIN, DATE, true);
+        let (three, ask3) = hold(&two, TEN + 2 * MIN, DATE, true);
+        let (four, ask4) = hold(&three, TEN + 3 * MIN, DATE, true);
         assert_eq!((ask1, ask2, ask3, ask4), (false, false, true, false));
         assert_eq!(four.laters, 4);
-        // Already light: never asked.
-        let (_, ask) = hold(&two, TEN, DATE, true);
+        // Not a normal day (light, off or called off): never asked.
+        let (_, ask) = hold(&two, TEN, DATE, false);
         assert!(!ask);
         // A new day counts again.
-        let (fresh, _) = hold(&four, TEN, "2026-11-12", false);
+        let (fresh, _) = hold(&four, TEN, "2026-11-12", true);
         assert_eq!(fresh.laters, 1);
     }
 
@@ -1293,14 +1361,28 @@ mod tests {
     #[test]
     fn worked_time_starts_after_any_run_since_the_push() {
         let conn = open_db();
-        assert_eq!(worked_from(&conn, TEN - 60 * MIN, TEN), TEN - 60 * MIN);
+        // Nothing sent today: the toast is not the current climb.
+        assert_eq!(worked_from(&conn, TEN - 60 * MIN, TEN), None);
+        let state = State {
+            date: DATE.into(),
+            anchor: TEN - 60 * MIN,
+            ..State::default()
+        };
+        save(&conn, &state, TEN).unwrap();
+        assert_eq!(
+            worked_from(&conn, TEN - 60 * MIN, TEN),
+            Some(TEN - 60 * MIN)
+        );
         conn.execute(
             "INSERT INTO focus_sessions (id, kind, started_at, planned_min, paused_ms, ended_at)
              VALUES ('r', 'focus', ?1, 10, 0, ?2)",
             [TEN - 30 * MIN, TEN - 20 * MIN],
         )
         .unwrap();
-        assert_eq!(worked_from(&conn, TEN - 60 * MIN, TEN), TEN - 20 * MIN);
+        assert_eq!(
+            worked_from(&conn, TEN - 60 * MIN, TEN),
+            Some(TEN - 20 * MIN)
+        );
     }
 
     #[test]
@@ -1329,5 +1411,150 @@ mod tests {
         )
         .unwrap();
         assert_eq!(first_step(&conn, "a").as_deref(), Some("Write a test"));
+    }
+
+    #[test]
+    fn a_later_during_a_pause_restarts_the_climb() {
+        // Paused at 10:00: the climb counts from the pause.
+        let paused = |minute: i64, i: &mut PushInput| {
+            i.paused_at_ms = Some(TEN);
+            i.paused_min = Some(minute);
+        };
+        let (state, sent) = run(State::default(), 0..21, paused);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(state.sent, rank(Level::Nudge2));
+        // Later until 10:50: Nudge1 again at 10:55, not the sheet at 10:50.
+        let until = TEN + 50 * MIN;
+        let (held, _) = hold(&state, until, DATE, true);
+        assert_eq!(look(&at(0, 50), &held), Look::Normal);
+        let (_, sent) = run(held, 21..61, |minute, i| {
+            paused(minute, i);
+            i.later_until = Some(until);
+        });
+        assert_eq!(
+            sent,
+            [(
+                55,
+                Send::Push {
+                    level: Level::Nudge1,
+                    anchor: until
+                }
+            )]
+        );
+        // A hold that ended before the pause began changes nothing.
+        let early = PushInput {
+            paused_at_ms: Some(TEN),
+            paused_min: Some(30),
+            ..at(0, 30)
+        };
+        assert_eq!(restarted(&early, Some(TEN - MIN)).paused_min, Some(30));
+    }
+
+    #[test]
+    fn the_finish_line_waits_for_a_quiet_moment_to_end() {
+        let (_, sent) = run(State::default(), 0..15, |minute, i| {
+            i.done_min = 240;
+            i.in_prayer = minute < 10;
+        });
+        assert_eq!(
+            sent,
+            [(
+                10,
+                Send::Finish {
+                    done_min: 240,
+                    target_min: 240
+                }
+            )]
+        );
+        // Away, presenting or alarms only: it waits too.
+        for quiet in [
+            |i: &mut PushInput| i.locked = true,
+            |i: &mut PushInput| i.idle_min = 6,
+            |i: &mut PushInput| i.fullscreen = true,
+            |i: &mut PushInput| i.mic_in_use = true,
+            |i: &mut PushInput| i.in_call = true,
+            |i: &mut PushInput| i.dnd_level = Some(push::DND_ALARMS_ONLY),
+        ] {
+            let mut input = at(0, 5);
+            input.done_min = 240;
+            quiet(&mut input);
+            let (state, sends) = step(&State::default(), &input, DATE);
+            assert!(sends.is_empty());
+            assert!(!state.finish_shown);
+        }
+    }
+
+    #[test]
+    fn i_was_working_needs_the_current_climb_of_today() {
+        let state = State {
+            date: DATE.into(),
+            anchor: TEN,
+            ..State::default()
+        };
+        assert_eq!(worked_since(&state, TEN, None, TEN + 40 * MIN), Some(TEN));
+        // Never before a run that ended since.
+        assert_eq!(
+            worked_since(&state, TEN, Some(TEN + 20 * MIN), TEN + 40 * MIN),
+            Some(TEN + 20 * MIN)
+        );
+        // An older climb's toast records nothing.
+        assert_eq!(
+            worked_since(&state, TEN - 60 * MIN, None, TEN + 40 * MIN),
+            None
+        );
+        // Yesterday's toast clicked the next morning at 08:00 records nothing.
+        let next_morning = TEN + 22 * 60 * MIN;
+        assert_eq!(worked_since(&state, TEN, None, next_morning), None);
+        let today = State {
+            date: "2026-11-12".into(),
+            ..state.clone()
+        };
+        assert_eq!(worked_since(&today, TEN, None, next_morning), None);
+        // A long climb is cut to the last three hours.
+        let six = TEN + 6 * 60 * MIN;
+        assert_eq!(
+            worked_since(&state, TEN, None, six),
+            Some(six - WORKED_MAX_MIN * MIN)
+        );
+    }
+
+    #[test]
+    fn the_latest_hold_wins_unless_the_other_runs_longer() {
+        let conn = open_db();
+        // After lunch, then In 30 min: the stored Later and the restart agree.
+        hold_in(&conn, push::LATER_KEY, TEN + 210 * MIN, TEN).unwrap();
+        hold_in(&conn, push::LATER_KEY, TEN + 60 * MIN, TEN + 30 * MIN).unwrap();
+        assert_eq!(push::db_facts(&conn, TEN).later_until, Some(TEN + 60 * MIN));
+        assert_eq!(load(&conn).restart_ms, Some(TEN + 60 * MIN));
+        // A Quiet that ends sooner than the running Later restarts after both.
+        hold_in(&conn, push::QUIET_KEY, TEN + 50 * MIN, TEN + 35 * MIN).unwrap();
+        assert_eq!(load(&conn).restart_ms, Some(TEN + 60 * MIN));
+    }
+
+    #[test]
+    fn a_day_off_or_called_off_is_never_asked_to_be_light() {
+        let mut conn = open_db();
+        daymark::call_off(&mut conn, "sick", "test", TEN, None).unwrap();
+        for _ in 0..3 {
+            assert!(!hold_in(&conn, push::QUIET_KEY, TEN + 60 * MIN, TEN).unwrap());
+        }
+        let day = daymark::status(&conn, DATE).unwrap();
+        assert_eq!(
+            (day.mode.as_str(), day.reason.as_deref()),
+            ("off", Some("sick"))
+        );
+
+        let conn = open_db();
+        conn.execute(
+            "INSERT INTO day_marks (logical_date, mode, reason, created_at, updated_at)
+             VALUES (?1, 'off', 'holiday', 0, 0)",
+            [DATE],
+        )
+        .unwrap();
+        assert!(!can_make_light(&conn, DATE));
+        for _ in 0..3 {
+            assert!(!hold_in(&conn, push::QUIET_KEY, TEN + 60 * MIN, TEN).unwrap());
+        }
+        assert!(!load(&conn).light_asked);
     }
 }

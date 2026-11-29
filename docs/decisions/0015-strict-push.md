@@ -24,7 +24,10 @@ Plan v3 asks Sirna to push you to start a run when you drift, firmly enough that
 ## The ladder (#204)
 
 - **Once per occurrence.** An occurrence is one climb, from the last run or break end, a pause, or the day start (`push::occurrence`). Each level is sent at most once in it; `push.last` keeps what was sent today, so a restart repeats nothing.
-- **Later and Quiet restart the climb** from their end, so the first push after them is Nudge1 at +5, not the level the clock had reached.
+- **Later and Quiet restart the climb** from their end, so the first push after them is Nudge1 at +5, not the level the clock had reached. This holds during a pause too. The latest hold wins, unless the other kind (Later or Quiet) still runs longer.
+- **The light-day question** comes with the third Later or Quiet only on a normal day that is not called off; a day off or a called-off day keeps its mark.
+- **The finish line** is a normal toast, not an important one, and waits while you pray, talk, present, are away or are under Alarms only.
+- **The pop-up keeps the tag.** Under Do not disturb, a newer push replaces the waiting or shown push pop-up, as the toast does.
 - **Back counts as the level due.** Coming back from 5 min or more away while a push is due shows Back instead of that level, once; the ladder goes on from there.
-- **[I was working]** records the occurrence (never before a run that ended since) until now as a completed, backdated run of Up next's tasks, with no lane spans, so its minutes are shared equally and count toward the finish line and pay.
+- **[I was working]** records the occurrence (never before a run that ended since, and at most the last 3 h) until now as a completed, backdated run of Up next's tasks, with no lane spans, so its minutes are shared equally and count toward the finish line and pay. A toast whose climb is no longer the current one, or is not today's, records nothing.
 - **The tray** is the app icon tinted at run time (amber from Sticky, green at the finish line), so no second asset is shipped.
