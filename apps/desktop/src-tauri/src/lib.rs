@@ -16,6 +16,7 @@ mod kit;
 mod ledger;
 mod migrate;
 mod notify;
+mod popup;
 mod prayer;
 mod reminders;
 mod review;
@@ -142,6 +143,8 @@ pub fn run() {
             commands::calendar_fetch,
             commands::open_main,
             commands::open_capture,
+            commands::popup_act,
+            commands::popup_get,
             commands::widget_apply,
             commands::title_bar,
             commands::ai_models,

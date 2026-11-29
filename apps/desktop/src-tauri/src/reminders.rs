@@ -25,6 +25,18 @@ pub const SNOOZE_MS: i64 = 10 * MINUTE_MS;
 /// App-initiated nudges allowed per day (plan §8). Your own reminders don't count.
 pub const DAILY_NUDGE_CAP: i64 = 8;
 
+/// Your own timed reminders (tasks and calls, with or without a deadline)
+/// are important: they get through Do not disturb (plan "Sirna's
+/// notifications during Do not disturb"). Follow-ups, block starts, nudges
+/// and summaries stay normal. Prayers and bills are important at their call
+/// sites; pushes will be too.
+pub fn importance(kind: &str) -> notify::Kind {
+    match kind {
+        "task" => notify::Kind::Important,
+        _ => notify::Kind::Normal,
+    }
+}
+
 /// Block toasts and nudges are about this moment: late ones are dropped, not summarised.
 fn is_moment(kind: &str) -> bool {
     kind == "block" || kind == "nudge"
@@ -269,8 +281,13 @@ fn show_block(app: &AppHandle, item: Due) {
             ],
         ),
     };
-    let result = notify::show(app, &title, &body, &buttons, move |action| {
-        match action.as_deref() {
+    let result = notify::show(
+        app,
+        notify::Kind::Normal,
+        &title,
+        &body,
+        &buttons,
+        move |action| match action.as_deref() {
             Some("start") => {
                 crate::windows::spawn_open_setup(handle.clone(), Some(block_id.clone()));
                 record_outcome(&handle, &key, "clicked");
@@ -287,8 +304,8 @@ fn show_block(app: &AppHandle, item: Due) {
                 windows::spawn_open_main(handle.clone());
                 record_outcome(&handle, &key, "clicked");
             }
-        }
-    });
+        },
+    );
     if let Err(error) = result {
         log::error!("could not show a block toast: {error}");
     }
@@ -336,7 +353,8 @@ fn show_one(app: &AppHandle, item: Due) {
             ],
         )
     };
-    let result = notify::show(app, &title, body, &buttons, move |action| {
+    let kind = importance(&item.kind);
+    let result = notify::show(app, kind, &title, body, &buttons, move |action| {
         let db = handle.state::<Db>();
         let mut conn = db.write.lock();
         let now = clock::now_ms();
@@ -384,6 +402,7 @@ fn show_summary(app: &AppHandle, items: &[Due]) {
     let handle = app.clone();
     let result = notify::show(
         app,
+        notify::Kind::Normal,
         "While you were away",
         &summary_text(items),
         &[Button {
@@ -477,7 +496,14 @@ fn prayer_tick(app: &AppHandle, now_ms: i64) {
         toasts
     };
     for toast in toasts {
-        if let Err(error) = notify::show(app, &toast.title, "Time for salah.", &[], |_| {}) {
+        if let Err(error) = notify::show(
+            app,
+            notify::Kind::Important,
+            &toast.title,
+            "Time for salah.",
+            &[],
+            |_| {},
+        ) {
             log::error!("could not show a prayer toast: {error}");
         }
     }
@@ -505,6 +531,13 @@ pub fn start(app: AppHandle) {
                 }));
                 if prayed.is_err() {
                     log::error!("the prayer tick panicked; it will run again next minute");
+                }
+                // Important pop-ups held behind a full-screen app.
+                let popped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::popup::tick(&app, clock::now_ms());
+                }));
+                if popped.is_err() {
+                    log::error!("the pop-up check panicked; it will run again next minute");
                 }
                 // The daily backup rides on the same minute (a no-op once done today).
                 let backed_up = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -545,6 +578,14 @@ mod tests {
             fire_at: NOW - minutes_ago * MINUTE_MS,
             due_at: NOW - minutes_ago * MINUTE_MS,
             title: key.into(),
+        }
+    }
+
+    #[test]
+    fn timed_reminders_are_important_the_rest_normal() {
+        assert_eq!(importance("task"), notify::Kind::Important);
+        for kind in ["follow_up", "block", "nudge", "summary", "check"] {
+            assert_eq!(importance(kind), notify::Kind::Normal, "{kind}");
         }
     }
 

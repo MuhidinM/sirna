@@ -472,9 +472,16 @@ pub fn tick(app: &AppHandle) {
     } else {
         "Bills due tomorrow"
     };
-    if let Err(error) = notify::show(app, title, &toast_text(&due), &buttons, move |_| {
-        review::open_screen(&handle, "money");
-    }) {
+    if let Err(error) = notify::show(
+        app,
+        notify::Kind::Important,
+        title,
+        &toast_text(&due),
+        &buttons,
+        move |_| {
+            review::open_screen(&handle, "money");
+        },
+    ) {
         log::error!("could not show the bill toast: {error}");
     }
 }

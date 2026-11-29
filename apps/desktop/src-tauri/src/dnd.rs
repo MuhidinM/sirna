@@ -176,6 +176,12 @@ pub fn level(profile: &str) -> Option<u32> {
     }
 }
 
+/// The level Windows has applied right now (0 off, 1 priority only, 2 alarms
+/// only), or None when it can't be read. Read-only; for important toasts.
+pub fn applied_level() -> Option<u32> {
+    platform::applied_level()
+}
+
 /// Whether the COM route answers on this Windows build (for the sheet).
 pub fn available() -> bool {
     platform::get_profile().is_ok()
@@ -340,6 +346,9 @@ mod platform {
     }
     pub fn set_profile(_profile: &str) -> Result<(), super::SetError> {
         Err(super::SetError::NotSent("not Windows".into()))
+    }
+    pub fn applied_level() -> Option<u32> {
+        None
     }
 }
 

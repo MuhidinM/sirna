@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sirna</title>
+  </head>
+
+  <body>
+    <main
+      id="popup"
+      class="popup"
+      role="alertdialog"
+      aria-labelledby="popup-title"
+      aria-describedby="popup-body"
+    >
+      <header class="popup-head">
+        <h1 id="popup-title" class="popup-title"></h1>
+        <button id="popup-close" class="popup-close" type="button" aria-label="Close" title="Close">
+          ×
+        </button>
+      </header>
+      <p id="popup-body" class="popup-body"></p>
+      <div id="popup-buttons" class="popup-buttons"></div>
+    </main>
+    <script type="module" src="/src/popup/main.ts"></script>
+  </body>
+</html>

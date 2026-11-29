@@ -61,6 +61,8 @@ fn main() {
         "calendar_fetch",
         "open_main",
         "open_capture",
+        "popup_act",
+        "popup_get",
         "widget_apply",
         "title_bar",
         "brief_ready",

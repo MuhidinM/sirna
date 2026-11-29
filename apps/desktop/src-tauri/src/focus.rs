@@ -1570,8 +1570,13 @@ fn show_toast(app: &AppHandle, effect: &Effect) {
                 None => body.to_string(),
             };
             let intent_id = intent.map(|(id, _)| id);
-            notify::show(app, &title, &body, &buttons, move |action| {
-                match action.as_deref() {
+            notify::show(
+                app,
+                notify::Kind::Normal,
+                &title,
+                &body,
+                &buttons,
+                move |action| match action.as_deref() {
                     Some("extend") => {
                         let id = new_id(clock::now_ms());
                         dispatch(&handle, Event::Extend { id });
@@ -1582,13 +1587,14 @@ fn show_toast(app: &AppHandle, effect: &Effect) {
                         }
                     }
                     None => {}
-                }
-            })
+                },
+            )
         }
         Effect::BreakOver => {
             let handle = app.clone();
             notify::show(
                 app,
+                notify::Kind::Normal,
                 "Break over",
                 "Start the next session?",
                 &[

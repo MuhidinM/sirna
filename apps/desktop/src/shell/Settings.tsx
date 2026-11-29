@@ -937,6 +937,13 @@ export function Settings() {
             <Section id="set-windows" icon={<IconExpand size={18} />} sub="Start-up and the widget">
               <Autostart />
               <DesktopWidget />
+              <p className="meta set-aside">
+                Notifications: prayers, timed reminders and bills are important, so they get through
+                Do not disturb once you allow it. Windows asks the first time; to change it later,
+                open Windows Settings, System, Notifications, Sirna, and turn on Allow important
+                notifications. When Windows still hides one (Alarms only), Sirna shows its own small
+                pop-up instead, after any full-screen app.
+              </p>
             </Section>
           </div>
         </div>
