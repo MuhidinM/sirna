@@ -129,7 +129,7 @@ export function useEffortInsights(today: string): EffortInsight[] | null {
   const byMonth = ratesByMonth(minutes.rows, pay.rows, readRates(rates.rows[0]?.value_json));
   const compare = compareRates(byMonth.get(month) ?? []);
   if (compare) {
-    const template = compareText(compare, hourWord(openSince, to));
+    const template = compareText(compare, hourWord(openSince, from, to));
     out.push({
       key: "jobRate",
       id: "jobRate",

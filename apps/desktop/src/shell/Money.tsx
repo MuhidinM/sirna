@@ -1235,8 +1235,10 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
     openSince === undefined
   )
     return null;
-  const hour = hourWord(openSince, to);
+  const hour = hourWord(openSince, from, to);
   const focused = hour === "focused hour";
+  // The month of the switch: block hours before it, focused ones from it.
+  const mixed = hour === "hour";
   if (minutes.rows.length === 0) {
     if (!running || current.rows.length === 0) return null;
     return (
@@ -1286,7 +1288,9 @@ function JobRatesCard({ month, today }: { month: string; today: string }) {
       <p className="hint">
         {focused
           ? "Hours are your focused time on the job's tasks in runs, shared between lanes; "
-          : "Hours are the job's blocks that month (skipped or moved ones left out); "}
+          : mixed
+            ? `Hours are the job's blocks before ${showDate(openSince ?? to, today)} and your focused time in runs from then on; `
+            : "Hours are the job's blocks that month (skipped or moved ones left out); "}
         pay is income you recorded for that job.
         {running ? " This month shows once it is over." : ""}
       </p>

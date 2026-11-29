@@ -5,6 +5,7 @@
  * no blocks); from it on, from your focused minutes in runs (#200). Pure.
  */
 import { type Santim, SANTIM_PER_BIRR } from "../../kernel/money";
+import { SESSION_DAY_SQL } from "../focus/share";
 import { convert, newConversion, type Rates, rowCurrencySql } from "./currency";
 
 /**
@@ -19,7 +20,7 @@ export const openParam = (openSince: string | null | undefined): string => openS
  * Minutes of each job between ?1 and ?2, up to now (?3). Days before ?4 (the
  * switch to open days, `openParam`) count the job's blocks, skipped or moved
  * ones left out; days from ?4 on count its shared focus minutes
- * (v_focus_share, the same as JOB_SHARE_MINUTES_SQL in focus/share.ts).
+ * (v_focus_share, dated by SESSION_DAY_SQL as JOB_SHARE_MINUTES_SQL in focus/share.ts).
  */
 export const JOB_MINUTES_SQL = `
   SELECT area_id, name, CAST(ROUND(SUM(minutes)) AS INTEGER) AS minutes FROM (
@@ -33,14 +34,19 @@ export const JOB_MINUTES_SQL = `
     SELECT s.area_id, a.name, s.minutes
     FROM v_focus_share AS s
     JOIN area_items a ON a.id = s.area_id AND a.kind = 'work'
-    WHERE date(s.started_at / 1000, 'unixepoch') >= MAX(?1, ?4)
-      AND date(s.started_at / 1000, 'unixepoch') <= ?2
+    WHERE ${SESSION_DAY_SQL} >= MAX(?1, ?4)
+      AND ${SESSION_DAY_SQL} <= ?2
       AND s.started_at < ?3)
   GROUP BY area_id`;
 
-/** How an hour is named: a worked (block) hour before the switch, a focused one after. */
-export function hourWord(openSince: string | null | undefined, to: string): string {
-  return openSince && to >= openSince ? "focused hour" : "hour worked";
+/**
+ * How an hour is named for the days `from`–`to`: a worked (block) hour before
+ * the switch, a focused one after, and just an hour for a range that holds the
+ * switch (block hours before it, focused ones from it).
+ */
+export function hourWord(openSince: string | null | undefined, from: string, to: string): string {
+  if (!openSince || to < openSince) return "hour worked";
+  return from >= openSince ? "focused hour" : "hour";
 }
 
 /** Pay received per job and currency between ?1 and ?2. */

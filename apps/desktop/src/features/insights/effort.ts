@@ -10,6 +10,7 @@ import { type InsightFacts } from "../ai/touchpoints";
 import { hoursLabel } from "../projects/capacity";
 import { type Rates, rowCurrencySql } from "../money/currency";
 import { type JobRate, jobRates } from "../money/rate";
+import { SESSION_DAY_SQL } from "../focus/share";
 import { type Op } from "../../kernel/db";
 import { formatAmount, type Santim } from "../../kernel/money";
 import { HOME_UTC_OFFSET_MIN, logicalDate } from "../../kernel/dates";
@@ -42,12 +43,12 @@ export const JOB_MONTH_MINUTES_SQL = `
     WHERE b.deleted_at IS NULL AND b.status NOT IN ('skipped', 'moved')
       AND b.logical_date >= ?1 AND b.logical_date <= ?2 AND b.logical_date < ?3
     UNION ALL
-    SELECT s.area_id, a.name, substr(date(s.started_at / 1000, 'unixepoch'), 1, 7) AS month,
+    SELECT s.area_id, a.name, substr(${SESSION_DAY_SQL}, 1, 7) AS month,
            s.minutes
     FROM v_focus_share AS s
     JOIN area_items a ON a.id = s.area_id AND a.kind = 'work' AND a.deleted_at IS NULL
-    WHERE date(s.started_at / 1000, 'unixepoch') >= MAX(?1, ?3)
-      AND date(s.started_at / 1000, 'unixepoch') <= ?2)
+    WHERE ${SESSION_DAY_SQL} >= MAX(?1, ?3)
+      AND ${SESSION_DAY_SQL} <= ?2)
   GROUP BY area_id, month`;
 
 /** Pay received per job, month and currency between ?1 and ?2. */

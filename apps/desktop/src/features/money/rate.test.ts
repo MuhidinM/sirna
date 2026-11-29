@@ -128,8 +128,11 @@ describe("pay per focused hour after the switch to open days (#200)", () => {
   });
 
   it("names the hour by the month shown", () => {
-    expect(hourWord(null, "2026-11-30")).toBe("hour worked");
-    expect(hourWord("2026-12-01", "2026-11-30")).toBe("hour worked");
-    expect(hourWord("2026-11-18", "2026-11-30")).toBe("focused hour");
+    expect(hourWord(null, "2026-11-01", "2026-11-30")).toBe("hour worked");
+    expect(hourWord("2026-12-01", "2026-11-01", "2026-11-30")).toBe("hour worked");
+    expect(hourWord("2026-11-01", "2026-11-01", "2026-11-30")).toBe("focused hour");
+    expect(hourWord("2026-10-20", "2026-11-01", "2026-11-30")).toBe("focused hour");
+    // The month of the switch mixes block hours and focused ones.
+    expect(hourWord("2026-11-18", "2026-11-01", "2026-11-30")).toBe("hour");
   });
 });
