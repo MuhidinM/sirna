@@ -57,6 +57,44 @@ const WEEKDAY_WORDS: Record<string, number> = {
   friday: 5,
   sat: 6,
   saturday: 6,
+  // Amharic day names in Latin letters (T-091): as English weekdays, they count
+  // after on/next/this/by or ending the line, so "rob a bank" stays text.
+  ehud: 0,
+  segno: 1,
+  sanyo: 1,
+  maksegno: 2,
+  rob: 3,
+  irob: 3,
+  hamus: 4,
+  arb: 5,
+  kidame: 6,
+};
+
+/**
+ * Amharic day words in Ethiopic script (T-091). No English word looks like
+ * them, so they count anywhere in the line: `ሰኞ ዶክተር ቀጠሮ` is Monday.
+ */
+const ETHIOPIC_WEEKDAYS: Record<string, number> = {
+  እሁድ: 0,
+  እሑድ: 0,
+  ሰኞ: 1,
+  ማክሰኞ: 2,
+  ረቡዕ: 3,
+  ሐሙስ: 4,
+  ዓርብ: 5,
+  አርብ: 5,
+  ቅዳሜ: 6,
+};
+/** ከነገ ወዲያ (the day after tomorrow), ዛሬ / zare (today), ነገ / nege (tomorrow). */
+const AMHARIC_DAY = /\s(ከነገ\s+ወዲያ|ዛሬ|zare|ነገ|nege)(?=\s)/i;
+/** ጠዋት (morning), ከሰዓት (afternoon), ማታ / ምሽት (evening). */
+const AMHARIC_WINDOW = /\s(ጠዋት|ከሰዓት|ከሰአት|ማታ|ምሽት)(?=\s)/;
+const AMHARIC_WINDOWS: Record<string, DayWindow> = {
+  ጠዋት: "morning",
+  ከሰዓት: "afternoon",
+  ከሰአት: "afternoon",
+  ማታ: "evening",
+  ምሽት: "evening",
 };
 const MONTHS: Record<string, number> = {
   jan: 1,
@@ -202,8 +240,10 @@ const WINDOW_WORD = new RegExp(
 );
 const NOON_WORD = /\s(?:noon|midday)(?=\s)/i;
 const IS_TOMORROW = new RegExp(String.raw`^(?:${TOMORROW})$`, "i");
-const ENDS_WITH_WEEKDAY =
-  /(?:^|\s)(?:sun|sunday|mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\s*$/i;
+const ENDS_WITH_WEEKDAY = new RegExp(
+  String.raw`(?:^|\s)(?:${Object.keys(WEEKDAY_WORDS).join("|")})\s*$`,
+  "i",
+);
 
 /** Minutes from `start` to `end`, past midnight when `end` is earlier. */
 const spanOf = ([start, end]: [number, number]) =>
@@ -497,6 +537,34 @@ export function readWhen(
     return true;
   });
   if (dropNoon) rest = rest.replace(NOON_WORD, " ");
+
+  // Amharic: `ነገ ጠዋት` is tomorrow morning; a time you gave wins over the part of the day.
+  take(AMHARIC_WINDOW, (m) => {
+    const part = AMHARIC_WINDOWS[m[1] ?? ""];
+    if (!part) return false;
+    if (minutes === undefined && window === undefined) window = part;
+    return true;
+  });
+  if (!date)
+    take(AMHARIC_DAY, (m) => {
+      const word = m[1]?.toLowerCase() ?? "";
+      date = addDays(today, word.startsWith("ከነገ") ? 2 : word === "ዛሬ" || word === "zare" ? 0 : 1);
+      dayAt = m.index;
+      return true;
+    });
+  if (!date)
+    take(/\s(\p{Script=Ethiopic}+)(?=\s)/u, (m) => {
+      const target = ETHIOPIC_WEEKDAYS[m[1] ?? ""];
+      if (target === undefined) return false;
+      dayAt = m.index;
+      if (past) {
+        date = addDays(today, -((weekday(today) - target + 7) % 7));
+        return true;
+      }
+      const ahead = (target - weekday(today) + 7) % 7;
+      date = addDays(today, ahead === 0 ? 7 : ahead);
+      return true;
+    });
 
   if (!date)
     take(/\s(today|tdy)(?=\s)/i, (m) => {
