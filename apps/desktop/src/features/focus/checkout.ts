@@ -149,7 +149,10 @@ export function titlesLine(titles: readonly string[]): string {
 }
 
 /** "Last run · 25 min · Login bug, Invoice export": the pending card's line. */
-export function pendingLine(info: Pick<CheckoutInfo, "minutes" | "tasks">): string {
+export function pendingLine(info: {
+  minutes: number;
+  tasks: readonly { title: string }[];
+}): string {
   return `Last run · ${info.minutes} min · ${titlesLine(info.tasks.map((task) => task.title))}`;
 }
 
@@ -186,7 +189,7 @@ export function pendingCard(
   if (!head) return undefined;
   return {
     sessionId: head.session_id,
-    line: `Last run · ${head.minutes} min · ${titlesLine(rows.map((row) => row.title))}`,
+    line: pendingLine({ minutes: head.minutes, tasks: rows.map((row) => ({ title: row.title })) }),
   };
 }
 

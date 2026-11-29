@@ -244,7 +244,7 @@ When a session starts, a small set-up sheet (capture-sized window) shows for a f
 | Rule | Default | What the app does |
 |---|---|---|
 | Breaks | 5 min after each session; 20 min after 4 | Called by toast; early start needs a second tap |
-| Daily focus cap (every run, job blocks too, since T-089) | 7 h | At the cap: "That's 4 h. Stop here; tomorrow is planned." Later sessions are allowed but marked overrun. |
+| Daily focus cap (every run, job blocks too, since T-089) | 7 h | At the cap: "That's 7 h. Stop here; tomorrow is planned." Later sessions are allowed but marked overrun. |
 | Hard stop | 22:30 | Toast: "Hard stop. Good day." The tray shows "Stopped for today"; new sessions need a second tap. |
 | Weekly load | ≤ 85% of free time | Adding work past it triggers the timing check (§3.8) |
 | Active personal projects | At most 2 (outside jobs) | A third goes to "Next up" until one finishes or pauses |
