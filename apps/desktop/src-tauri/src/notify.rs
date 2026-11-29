@@ -133,6 +133,7 @@ where
                     buttons,
                     on_action,
                     held_since: (delivery == Delivery::Hold).then(crate::clock::now_ms),
+                    tag: style.tag,
                 },
             );
             return Ok(());
@@ -142,18 +143,7 @@ where
 }
 
 /// The Windows toast itself; important ones use the urgent scenario.
-pub fn toast(
-    app: &AppHandle,
-    kind: Kind,
-    title: &str,
-    body: &str,
-    buttons: &[(String, String)],
-    on_action: OnAction,
-) -> tauri_winrt_notification::Result<()> {
-    toast_styled(app, kind, Style::default(), title, body, buttons, on_action)
-}
-
-fn toast_styled(
+pub fn toast_styled(
     app: &AppHandle,
     kind: Kind,
     style: Style,
