@@ -20,7 +20,7 @@ export const OPEN_SINCE_SQL = `SELECT value_json FROM core_settings WHERE key = 
 export const OPEN_CARD_SQL = `SELECT key, value_json FROM core_settings
   WHERE key IN ('setup.done', '${OPEN_SINCE_KEY}', '${OPEN_OFFER_KEY}')`;
 
-/** The areas the switch puts forward (#199 adds the column; until then nothing). */
+/** The areas the switch puts forward (`area_items.forward`, #199). */
 export const FORWARD_AREAS = ["jobhunt", "coding"] as const;
 
 /** The stored day, or null before the switch (or for anything not a date). */
@@ -127,7 +127,7 @@ export interface OpenRows {
   today: string;
   routine: RoutineRow[];
   blocks: DayBlockRow[];
-  /** Null when area_items has no `forward` column yet. */
+  /** Null when area_items has no `forward` column (a database before 0036). */
   forward: { id: string; forward: number | null }[] | null;
 }
 
@@ -229,20 +229,7 @@ export const OPEN_CONTEXT = "plan:open";
 export async function switchToOpen(deps: OpenDeps, nowMs: number): Promise<Op[] | null> {
   if ((await loadOpenSince(deps.query)) !== null) return null;
   const { ops, undo } = openOps(await loadOpenRows(deps.query, nowMs));
-  const forward = (op: Op) => op.table === "area_items";
-  try {
-    await deps.transact("user", ops, OPEN_CONTEXT);
-  } catch (error) {
-    // The column exists but the write was refused (#199 left `forward` off
-    // tx.rs's allowlist): switch anyway, nothing put forward.
-    if (!ops.some(forward)) throw error;
-    await deps.transact(
-      "user",
-      ops.filter((op) => !forward(op)),
-      OPEN_CONTEXT,
-    );
-    return undo.filter((op) => !forward(op));
-  }
+  await deps.transact("user", ops, OPEN_CONTEXT);
   return undo;
 }
 

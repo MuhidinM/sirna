@@ -7,6 +7,7 @@ import { type Op, type Row, type SqlValue } from "../../kernel/db";
 import { openTestDb } from "../../test/sqlite";
 import { ensureDayPlan } from "./dayplan";
 import {
+  FORWARD_COLUMN_SQL,
   isOpenOn,
   loadOpenRows,
   notYetOps,
@@ -261,11 +262,12 @@ describe("the switch to open days (T-098)", () => {
     expect(contexts).toEqual([OPEN_CONTEXT]);
   });
 
-  it("puts jobhunt and coding forward only once area_items has the column (#199)", async () => {
+  it("puts jobhunt and coding forward only when area_items has the column (#199)", async () => {
     const { db, query } = harness();
-    expect((await loadOpenRows(query, NOW)).forward).toBeNull();
-    db.exec("ALTER TABLE area_items ADD COLUMN forward INTEGER NOT NULL DEFAULT 0");
-    db.prepare("UPDATE area_items SET forward = 1 WHERE id = 'coding'").run();
+    const noColumn: typeof query = (sql, params) =>
+      sql === FORWARD_COLUMN_SQL ? Promise.resolve([{ n: 0 }] as never) : query(sql, params);
+    expect((await loadOpenRows(noColumn, NOW)).forward).toBeNull();
+    db.prepare("UPDATE area_items SET forward = 0 WHERE id = 'jobhunt'").run();
     const { ops, undo } = openOps(await loadOpenRows(query, NOW));
     expect(ops.filter((op) => op.table === "area_items")).toEqual([
       { op: "update", table: "area_items", id: "jobhunt", values: { forward: 1 } },
@@ -276,22 +278,6 @@ describe("the switch to open days (T-098)", () => {
       id: "jobhunt",
       values: { forward: 0 },
     });
-  });
-
-  it("switches without putting areas forward when that write is refused", async () => {
-    const { db, query, contexts } = harness();
-    db.exec("ALTER TABLE area_items ADD COLUMN forward INTEGER NOT NULL DEFAULT 0");
-    const transact = (actor: "user" | "system", ops: Op[], context: string) => {
-      contexts.push(context);
-      if (ops.some((op) => op.table === "area_items"))
-        return Promise.reject(new Error("column not writable: area_items.forward"));
-      apply(db, actor, ops);
-      return Promise.resolve();
-    };
-    const undo = await switchToOpen({ query, transact }, NOW);
-    expect(undo?.some((op) => op.table === "area_items")).toBe(false);
-    expect(await loadOpenRows(query, NOW + 1)).toMatchObject({ routine: [] });
-    expect(contexts).toEqual([OPEN_CONTEXT, OPEN_CONTEXT]);
   });
 
   it("doesn't bring a block back onto a place a live block has taken since", async () => {
