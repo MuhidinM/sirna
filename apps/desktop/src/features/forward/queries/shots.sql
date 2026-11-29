@@ -5,7 +5,7 @@
 -- bar counts every kind together, still one per lead.
 -- An hours bar (unit 'minutes') adds the run minutes shared fairly between
 -- lanes (v_focus_share) on tasks of its kind; time on any other task in a
--- Forward area counts as learning.
+-- Forward area counts as learning, except the evergreen "Find 3 leads".
 -- up_next.sql counts a count bar the same way: keep the two in step.
 -- ?1 = start of the week (Monday 03:00 Addis, UTC epoch ms), ?2 = its end
 -- (the next Monday 03:00).
@@ -20,7 +20,8 @@ WITH shots AS (
 spent AS (
   SELECT CASE
            WHEN t.forward_kind IN ('prep', 'learn') THEN t.forward_kind
-           WHEN t.forward_kind IS NULL AND a.forward = 1 THEN 'learn'
+           WHEN t.forward_kind IS NULL AND COALESCE(t.evergreen, 0) = 0 AND a.forward = 1
+             THEN 'learn'
          END AS kind,
          s.minutes
   FROM v_focus_share AS s

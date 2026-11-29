@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nodeConn } from "../../dev/conn";
+import { applyOps, type Op } from "../../dev/tx";
 import { openTestDb } from "../../test/sqlite";
 import fixture from "./fixtures/shots.sql?raw";
 import {
@@ -8,6 +10,8 @@ import {
   type BarRow,
   barsLine,
   ensureEvergreen,
+  evergreenId,
+  evergreenOps,
   followAsk,
   FOLLOW_ASK_SQL,
   followOps,
@@ -141,8 +145,12 @@ describe("Apply, then follow up", () => {
         due_date: "2026-11-16",
       },
     });
-    db.exec(`INSERT INTO task_items (id, title, status, area_id, forward_kind, lead, due_date, created_at, updated_at)
-             VALUES ('f', 'Follow up: Kifiya', 'todo', 'jobhunt', 'follow', 'kifiya', '2026-11-16', ${Date.now()}, 0)`);
+    db.exec(`INSERT INTO task_items (id, title, status, area_id, forward_kind, lead, due_date, origin, created_at, updated_at)
+             VALUES ('f', 'Follow up: Kifiya', 'todo', 'jobhunt', 'follow', 'kifiya', '2026-11-16', 'follow:a', ${Date.now()}, 0)`);
+    expect(ask()).toEqual(["b"]);
+    // Ticked again later, or its follow-up deleted: still answered.
+    db.exec(`UPDATE task_items SET completed_at = ${Date.now() + 60_000} WHERE id = 'a'`);
+    db.exec(`UPDATE task_items SET deleted_at = ${Date.now()} WHERE id = 'f'`);
     expect(ask()).toEqual(["b"]);
     // "Not now" on the other.
     const skip = skipFollowOp([], "b");
@@ -155,33 +163,74 @@ describe("Apply, then follow up", () => {
 });
 
 describe("Find 3 leads", () => {
-  it("is made once, in the job hunt", async () => {
+  const setup = () => {
     const db = openTestDb();
-    const made: unknown[] = [];
     const read = (sql: string) => Promise.resolve(db.prepare(sql).all() as { id: string }[]);
-    const write = (ops: unknown[]) => {
-      made.push(...ops);
-      db.exec(`INSERT INTO task_items (id, title, area_id, evergreen, created_at, updated_at)
-               VALUES ('ev', 'Find 3 leads', 'jobhunt', 1, 0, 0)`);
+    const write = (ops: Op[]) => {
+      applyOps(nodeConn(db), "system", "forward", ops, Date.now());
       return Promise.resolve();
     };
-    await ensureEvergreen(read, write, () => "ev");
-    await ensureEvergreen(read, write, () => "ev2");
-    expect(made).toEqual([
-      {
-        op: "insert",
-        table: "task_items",
-        id: "ev",
-        values: {
-          title: "Find 3 leads",
-          status: "todo",
-          area_id: "jobhunt",
-          evergreen: 1,
-          estimate_min: 15,
-          origin: "forward",
-        },
-      },
+    const evergreen = () =>
+      db.prepare("SELECT id, title, area_id, deleted_at FROM task_items WHERE evergreen = 1").all();
+    return { db, read, write, evergreen };
+  };
+
+  it("is made once, in the job hunt", async () => {
+    const { read, write, evergreen } = setup();
+    await ensureEvergreen(read, write);
+    await ensureEvergreen(read, write);
+    expect(evergreen()).toEqual([
+      { id: "find-leads:jobhunt", title: "Find 3 leads", area_id: "jobhunt", deleted_at: null },
     ]);
+  });
+
+  it("is made once when two first uses race (StrictMode runs the effect twice)", async () => {
+    const { read, write, evergreen } = setup();
+    const results = await Promise.allSettled([
+      ensureEvergreen(read, write),
+      ensureEvergreen(read, write),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(evergreen()).toHaveLength(1);
+  });
+
+  it("stays gone once deleted", async () => {
+    const { read, write, evergreen } = setup();
+    await ensureEvergreen(read, write);
+    await write([{ op: "delete", table: "task_items", id: evergreenId("jobhunt") }]);
+    await ensureEvergreen(read, write);
+    expect(evergreen()).toEqual([expect.objectContaining({ deleted_at: expect.any(Number) })]);
+  });
+
+  it("is no shot and no learning when ticked and worked on", () => {
+    const db = openTestDb();
+    applyOps(nodeConn(db), "system", "forward", evergreenOps("jobhunt"), Date.now());
+    applyOps(
+      nodeConn(db),
+      "user",
+      null,
+      [
+        {
+          op: "update",
+          table: "task_items",
+          id: evergreenId("jobhunt"),
+          values: { status: "done", completed_at: Date.now() },
+        },
+      ],
+      Date.now(),
+    );
+    db.exec(`INSERT INTO forward_goals (id, kind, unit, weekly_target, created_at, updated_at) VALUES
+             ('g-shots', 'shots', 'count', 5, 1, 0), ('g-learn', 'learn', 'minutes', 60, 2, 0)`);
+    db.exec(`INSERT INTO focus_sessions (id, kind, task_id, area_id, started_at, planned_min, ended_at, outcome)
+             VALUES ('s', 'focus', '${evergreenId("jobhunt")}', 'jobhunt', ${now - 3_600_000}, 30,
+                     ${now - 1_800_000}, 'completed')`);
+    expect(bars(db).map((bar) => [bar.id, bar.done])).toEqual([
+      ["g-shots", 0],
+      ["g-learn", 0],
+    ]);
+    expect(
+      db.prepare("SELECT status FROM task_items WHERE id = ?").get(evergreenId("jobhunt")),
+    ).toEqual({ status: "todo" });
   });
 });
 

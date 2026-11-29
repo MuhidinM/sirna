@@ -31,6 +31,7 @@ import {
   setTargetOp,
   shotsParams,
   shotsSql,
+  skipFollowOp,
   SUGGESTED_GOALS,
   unitOf,
 } from "../features/forward/forward";
@@ -69,7 +70,6 @@ export function ForwardAsks({
     void ensureEvergreen(
       (sql) => query<{ id: string }>(sql),
       (ops) => transact("system", ops, "forward"),
-      () => ulid(),
     ).catch(() => undefined);
   }, [today]);
   return (
@@ -117,18 +117,7 @@ function FollowAsk({ today, dayStart }: { today: string; dayStart: number }) {
       <Button
         disabled={busy}
         onClick={() => {
-          const list = readSkipped(skipped.rows[0]?.value_json);
-          write(
-            [
-              {
-                op: "upsert",
-                table: "core_settings",
-                id: FOLLOW_SKIP_KEY,
-                values: { value_json: JSON.stringify([...list, first.id].slice(-20)) },
-              },
-            ],
-            "forward",
-          );
+          write([skipFollowOp(readSkipped(skipped.rows[0]?.value_json), first.id)], "forward");
         }}
       >
         Not now

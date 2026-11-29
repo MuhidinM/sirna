@@ -28,6 +28,9 @@ INSERT INTO task_items (id, title, status, area_id, forward_kind, lead, evergree
   ('r2', 'Reach out to Abebe',  'done', 'jobhunt', 'reach',  'abebe',     0, 1794376800000, 0, 0),
   -- An evergreen shot stays to do; its tick still counts.
   ('r3', 'LinkedIn post',       'todo', 'jobhunt', 'reach',  NULL,        1, 1794380400000, 0, 0),
+  -- The evergreen "Find 3 leads" as Forward makes it (no kind): ticked this
+  -- week, but not a shot.
+  ('ev', 'Find 3 leads',        'todo', 'jobhunt', NULL,     NULL,        1, 1794380400000, 0, 0),
   ('l1', 'Rust course',         'todo', 'coding',  'learn',  NULL,        0, NULL,          0, 0),
   ('p1', 'STAR stories',        'todo', 'jobhunt', 'prep',   NULL,        0, NULL,          0, 0),
   ('n1', 'Pay rent',            'todo', 'admin',   NULL,     NULL,        0, NULL,          0, 0);
@@ -43,5 +46,7 @@ INSERT INTO focus_sessions (id, kind, task_id, area_id, started_at, planned_min,
   ('s3', 'focus', NULL, 'coding',  1794384000000, 30, 1794385800000, 'completed'),
   -- 50 min of admin: no bar.
   ('s4', 'focus', 'n1', 'admin',   1794290400000, 50, 1794293400000, 'completed'),
+  -- 20 min finding leads: job hunting, not learning.
+  ('s6', 'focus', 'ev', 'jobhunt', 1794387600000, 20, 1794388800000, 'completed'),
   -- Last Sunday: last week.
   ('s5', 'focus', 'l1', 'coding',  1794157200000, 60, 1794160800000, 'completed');

@@ -145,6 +145,8 @@ export const FOLLOW_SKIP_KEY = "forward.follow_skip";
 /**
  * Applications ticked today (in a lane, at check-out or in a list) that have
  * no follow-up yet and weren't waved off. ?1 = start of the logical day.
+ * A follow-up made from the question (origin follow:<id>) answers it for
+ * good, deleted or not, so a re-tick or an undone tick doesn't ask again.
  */
 export const FOLLOW_ASK_SQL = `
   SELECT t.id, t.title, t.lead, t.area_id
@@ -153,9 +155,10 @@ export const FOLLOW_ASK_SQL = `
     AND t.forward_kind = 'apply' AND t.completed_at >= ?1
     AND NOT EXISTS (
       SELECT 1 FROM task_items AS f
-      WHERE f.deleted_at IS NULL AND f.forward_kind = 'follow'
-        AND f.created_at >= t.completed_at
-        AND (f.lead = t.lead OR f.title = 'Follow up: ' || t.title))
+      WHERE f.origin = 'follow:' || t.id
+         OR (f.deleted_at IS NULL AND f.forward_kind = 'follow'
+             AND f.created_at >= t.completed_at
+             AND (f.lead = t.lead OR f.title = 'Follow up: ' || t.title)))
     AND NOT EXISTS (
       SELECT 1 FROM core_settings AS s, json_each(s.value_json) AS j
       WHERE s.key = '${FOLLOW_SKIP_KEY}' AND j.value = t.id)
@@ -218,24 +221,30 @@ export const FIND_LEADS_TITLE = "Find 3 leads";
 
 /**
  * The area applications go to (the job hunt, else the first Forward area)
- * when it has no evergreen task yet.
+ * when it never had an evergreen task: one you deleted stays deleted.
  */
 export const EVERGREEN_NEEDED_SQL = `
   SELECT a.id FROM area_items AS a
   WHERE a.forward = 1 AND a.active = 1 AND a.deleted_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM task_items AS t
-                    WHERE t.evergreen = 1 AND t.area_id = a.id AND t.deleted_at IS NULL)
+                    WHERE t.evergreen = 1 AND t.area_id = a.id)
     AND a.id = (SELECT b.id FROM area_items AS b
                 WHERE b.forward = 1 AND b.active = 1 AND b.deleted_at IS NULL
                 ORDER BY b.id = 'jobhunt' DESC, b.priority_rank, b.id LIMIT 1)`;
 
-/** The evergreen task: never finished, 15 min, offered only as the Forward lead. */
-export function evergreenOps(areaId: string, id: string): Op[] {
+/** One id per area, so two first uses at once make one task (the second insert fails). */
+export const evergreenId = (areaId: string) => `find-leads:${areaId}`;
+
+/**
+ * The evergreen task: never finished, 15 min, offered only as the Forward
+ * lead. Not a shot (finding leads is not an outward action) and not learning.
+ */
+export function evergreenOps(areaId: string): Op[] {
   return [
     {
       op: "insert",
       table: "task_items",
-      id,
+      id: evergreenId(areaId),
       values: {
         title: FIND_LEADS_TITLE,
         status: "todo",
@@ -252,10 +261,9 @@ export function evergreenOps(areaId: string, id: string): Op[] {
 export async function ensureEvergreen(
   read: (sql: string) => Promise<{ id: string }[]>,
   write: (ops: Op[]) => Promise<unknown>,
-  newId: () => string,
 ): Promise<void> {
   const [area] = await read(EVERGREEN_NEEDED_SQL);
-  if (area) await write(evergreenOps(area.id, newId()));
+  if (area) await write(evergreenOps(area.id));
 }
 
 // --- Missed bars ------------------------------------------------------------------------
