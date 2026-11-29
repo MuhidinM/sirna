@@ -410,6 +410,10 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
             waiting_on: parsed.waitingOn ?? null,
             follow_up_date: parsed.waitingOn ? (parsed.dueDate ?? null) : null,
             repeat_json: parsed.repeat ? JSON.stringify(parsed.repeat) : null,
+            // "apply to Kifiya": a shot for Kifiya (T-097).
+            ...(parsed.forwardKind
+              ? { forward_kind: parsed.forwardKind, lead: parsed.lead ?? null }
+              : {}),
             // `tomorrow morning`: the day planner places it in that part of the day.
             ...(parsed.plannedWindow
               ? {

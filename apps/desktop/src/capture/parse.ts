@@ -18,6 +18,7 @@ import { onOrAfter } from "../features/tasks/repeat";
 import { transferAmounts } from "../features/money/accounts";
 import { type Rates, toEtb } from "../features/money/currency";
 import { transferSaving } from "../features/savings/savings";
+import { type ForwardKind, forwardTag, tagTask } from "../features/forward/tag";
 
 export const PARSER_ID = "capture@1";
 
@@ -53,6 +54,10 @@ export type Parsed =
       tonight?: boolean;
       /** `every fri`: a new copy comes once this one is done (T-068). */
       repeat?: Rule;
+      /** `apply to Kifiya`: Forward work (T-097); apply, reach and follow are shots. */
+      forwardKind?: ForwardKind;
+      /** The company or contact a shot is for, lowercase. */
+      lead?: string;
     }
   | MoneyItem
   /**
@@ -1406,7 +1411,7 @@ function parseOne(raw: string, options: ParseOptions): Parsed {
     }
     case "t": {
       const task = readTask(plain, nowMs, clockStyle, options.areas);
-      return task.title ? taskWithArea(task) : NO_TITLE;
+      return task.title ? tagTask(taskWithArea(task), options.areas) : NO_TITLE;
     }
     default:
       break;
@@ -1507,7 +1512,12 @@ function parseOne(raw: string, options: ParseOptions): Parsed {
     task.kind === "task" &&
     (task.dueDate || task.estimateMin || TASK_VERBS.has(firstWord) || area || task.area)
   ) {
-    return taskWithArea(task);
+    return tagTask(taskWithArea(task), options.areas);
+  }
+  // "interview prep 1h", "rust tutorial": Forward words make a task too (T-097).
+  if (task.kind === "task" && forwardTag(task.title)) {
+    const tagged = tagTask(taskWithArea(task), options.areas);
+    if (tagged.area) return tagged;
   }
   return withArea({ kind: "inbox", body: plain }, area);
 }

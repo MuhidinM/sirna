@@ -684,3 +684,57 @@ describe("accepting replaces the note, so undo still works", () => {
     expect(logicalDate(nowMs)).toBe("2026-11-28");
   });
 });
+
+describe("Forward words (T-097)", () => {
+  const forwardAreas = [
+    { id: "jobhunt", name: "Job hunt" },
+    { id: "coding", name: "Coding skills" },
+  ];
+  const withForward = (): SmartContext => ({ ...context(), areas: forwardAreas });
+
+  it("tags a COMMAND task row as a shot in the job hunt", () => {
+    const made = proposal(
+      { intent: "task", title: "Apply to Kifiya", confidence: "high" },
+      withForward(),
+    );
+    expect(made?.label).toBe("Apply to Kifiya · Job hunt · Forward (shot)");
+    expect(made?.ops[0]).toMatchObject({
+      values: { forward_kind: "apply", lead: "kifiya", area_id: "jobhunt", status: "todo" },
+    });
+  });
+
+  it("keeps the area the reply named", () => {
+    const made = proposal(
+      { intent: "task", title: "Rust course chapter 3", area: "jobhunt", confidence: "high" },
+      withForward(),
+    );
+    expect(made?.ops[0]).toMatchObject({
+      values: { forward_kind: "learn", area_id: "jobhunt" },
+    });
+  });
+
+  it("tags the rules' tasks the same way", () => {
+    const parsed = parseCapture("apply to Kifiya fri", { nowMs, areas: forwardAreas });
+    expect(parsed).toMatchObject({
+      kind: "task",
+      title: "apply to Kifiya",
+      forwardKind: "apply",
+      lead: "kifiya",
+      area: "jobhunt",
+    });
+    expect(parseCapture("interview prep", { nowMs, areas: forwardAreas })).toMatchObject({
+      kind: "task",
+      forwardKind: "prep",
+      area: "jobhunt",
+    });
+    expect(parseCapture("t: follow up with Dashen", { nowMs, areas: forwardAreas })).toMatchObject({
+      forwardKind: "follow",
+      lead: "dashen",
+      area: "jobhunt",
+    });
+    // Words that are not Forward work stay as they were.
+    expect(parseCapture("call mom", { nowMs, areas: forwardAreas })).not.toHaveProperty(
+      "forwardKind",
+    );
+  });
+});

@@ -17,6 +17,7 @@ import { type Alias, knownPhrases, learnOps } from "./aliases";
 import { dayLabel, echo, taskGuess, toOps } from "./ops";
 import { type ParseOptions, type Parsed, parseCapture } from "./parse";
 import { localToEpoch, readWhen, weekdayName, type When } from "./when";
+import { SHOT_KINDS, tagTask } from "../features/forward/tag";
 
 export const COMMAND_PARSER_ID = "command@1";
 
@@ -238,9 +239,11 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
     task.area = item.area;
     task.areaKnown = true;
   }
+  // "Apply to 2 jobs", "Rust course": tagged as the rules tag them (T-097).
+  const tagged = tagTask(task, context.areas);
   const known = { ...(context.past ? { past: context.past } : {}), areas: context.areas };
-  const ops = toOps(task, { nowMs, newId, ...known });
-  const guess = taskGuess(task, known);
+  const ops = toOps(tagged, { nowMs, newId, ...known });
+  const guess = taskGuess(tagged, known);
   const parent = ops[0];
   if (parent && parent.op === "insert") {
     for (const [index, step] of (item.steps ?? []).entries())
@@ -253,7 +256,7 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
           parent_id: parent.id,
           step_no: index + 1,
           status: parent.values.status ?? "todo",
-          area_id: item.area ?? null,
+          area_id: tagged.area ?? null,
           origin: "capture",
         },
       });
@@ -263,7 +266,8 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
     label: join(
       item.title,
       task.dueDate ? dayLabel(task.dueDate, nowMs) : undefined,
-      areaName(item.area, context.areas),
+      areaName(tagged.area, context.areas),
+      tagged.forwardKind && SHOT_KINDS.includes(tagged.forwardKind) ? "Forward (shot)" : undefined,
       guess.source !== "default" ? formatEstimate(guess.minutes) : undefined,
       steps,
     ),
