@@ -6,7 +6,6 @@ import { openTestDb } from "../../test/sqlite";
 import { loadMoneyContext } from "../money/parseContext";
 import { type Query } from "../projects/capacity";
 import {
-  asksToShrink,
   carryOps,
   CHIPS_SQL,
   chipOps,
@@ -103,10 +102,6 @@ describe("readSpending", () => {
 });
 
 describe("carries", () => {
-  it("asks to shrink on the third carry", () => {
-    expect([0, 1, 2, 5].map(asksToShrink)).toEqual([false, false, true, true]);
-  });
-
   it("moves tasks to tomorrow and counts the carry", () => {
     expect(carryOps([{ id: "t1", carries: 2 }], "2026-11-12")).toEqual([
       {

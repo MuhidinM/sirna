@@ -27,7 +27,6 @@ import {
   TODAY_BLOCKS_SQL,
 } from "../features/plan/now";
 import {
-  asksToShrink,
   carryOps,
   CHIPS_SQL,
   chipOps,
@@ -57,6 +56,13 @@ import {
   readLines,
 } from "../features/review/commands";
 import { logicalDayStart, todayParams, todayTopSql } from "../features/tasks/today";
+import {
+  asksAfterRolls,
+  ROLLED_SQL,
+  type RollAnswer,
+  rollAnswerOps,
+} from "../features/tasks/cantNow";
+import { SplitTask } from "./Today";
 import { ask } from "../features/ai/ask";
 import { aiUnavailable } from "../features/ai/codes";
 import { acceptGuessOps } from "../features/ai/facts";
@@ -217,6 +223,7 @@ export function Review({ onClose }: { onClose: () => void }) {
         {step === 4 && (
           <TomorrowStep
             tomorrow={tomorrow}
+            dayOff={short}
             done={(mind) => void finish("done", mind ? { mind } : {})}
           />
         )}
@@ -384,8 +391,6 @@ function TodayStep({
     });
   };
   const focus = useLiveQuery<{ n: number }>(FOCUS_DONE_SQL, [dayStart]);
-  const [shrinking, setShrinking] = useState<string>();
-  const [smaller, setSmaller] = useState("");
 
   const visible = blocks.rows.filter((b) => b.kind !== "rest");
   const sessions = focus.rows[0]?.n ?? 0;
@@ -444,57 +449,6 @@ function TodayStep({
                     />
                     <span>{task.title}</span>
                   </label>
-                  {asksToShrink(task.carries) && shrinking !== task.id && (
-                    <span className="rv-actions">
-                      <span className="meta">Make it smaller?</span>
-                      <Button className="rv-pill" onClick={() => setShrinking(task.id)}>
-                        Smaller
-                      </Button>
-                      <Button
-                        className="rv-pill"
-                        onClick={() =>
-                          void transact("user", [
-                            {
-                              op: "update",
-                              table: "task_items",
-                              id: task.id,
-                              values: { status: "someday" },
-                            },
-                          ])
-                        }
-                      >
-                        Someday
-                      </Button>
-                    </span>
-                  )}
-                  {shrinking === task.id && (
-                    <form
-                      className="rv-inline"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (!smaller.trim()) return;
-                        void transact("user", [
-                          {
-                            op: "update",
-                            table: "task_items",
-                            id: task.id,
-                            values: { title: smaller.trim(), carries: 0 },
-                          },
-                        ]);
-                        setShrinking(undefined);
-                        setSmaller("");
-                      }}
-                    >
-                      <input
-                        aria-label="A smaller first step"
-                        value={smaller}
-                        onChange={(event) => setSmaller(event.target.value)}
-                      />
-                      <Button type="submit" className="rv-dark">
-                        Save
-                      </Button>
-                    </form>
-                  )}
                 </li>
               ))}
             </ul>
@@ -777,7 +731,15 @@ async function runCommands(
   return { done, rest };
 }
 
-function TomorrowStep({ tomorrow, done }: { tomorrow: string; done: (mind: string) => void }) {
+function TomorrowStep({
+  tomorrow,
+  dayOff,
+  done,
+}: {
+  tomorrow: string;
+  dayOff: boolean;
+  done: (mind: string) => void;
+}) {
   const start = logicalDayStart(tomorrow);
   const [ready, setReady] = useState(false);
   const [mind, setMind] = useState("");
@@ -886,6 +848,7 @@ function TomorrowStep({ tomorrow, done }: { tomorrow: string; done: (mind: strin
             </ol>
           </section>
         )}
+        <RollQuestion tomorrow={tomorrow} dayOff={dayOff} />
         <section className="card rv-card" aria-label="On your mind">
           <label className="field">
             <span>Anything on your mind? (optional)</span>
@@ -925,6 +888,126 @@ function TomorrowStep({ tomorrow, done }: { tomorrow: string; done: (mind: strin
         </Button>
       </div>
     </div>
+  );
+}
+
+type RolledRow = {
+  id: string;
+  title: string;
+  status: string;
+  carries: number;
+  planned_date: string | null;
+  area_id: string | null;
+  estimate_min: number | null;
+  due_date: string | null;
+  project_id: string | null;
+  deadline_stale: number;
+};
+
+/**
+ * The 3-roll question (T-100): a task moved to tomorrow for the third time is
+ * asked about once, tonight: [Smaller] (the AI split, undone from Tasks →
+ * Dropped), [Someday] or [Drop], each with Undo. Never on a day off.
+ */
+function RollQuestion({ tomorrow, dayOff }: { tomorrow: string; dayOff: boolean }) {
+  // Read once, so an answered task stays in the card with its Undo.
+  const [rows, setRows] = useState<RolledRow[] | null>(null);
+  const [splitting, setSplitting] = useState<string | null>(null);
+  const [answered, setAnswered] = useState<Map<string, { said: string; undo: Op[] | null }>>(
+    () => new Map(),
+  );
+  useEffect(() => {
+    let live = true;
+    void query<RolledRow & Row>(ROLLED_SQL, [tomorrow])
+      .then((found) => {
+        if (live) setRows(found.filter((row) => asksAfterRolls(row, tomorrow, dayOff)));
+      })
+      .catch(() => {
+        if (live) setRows([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [tomorrow, dayOff]);
+  if (!rows || rows.length === 0) return null;
+  const say = (id: string, said: string, undo: Op[] | null) =>
+    setAnswered((old) => new Map(old).set(id, { said, undo }));
+  const answer = (task: RolledRow, choice: RollAnswer) => {
+    const { ops, undo } = rollAnswerOps(task, choice);
+    void transact("user", ops, `review:rolls:${task.id}`).then(() =>
+      say(task.id, choice === "someday" ? "Moved to Someday." : "Dropped.", undo),
+    );
+  };
+  const undo = (id: string) => {
+    const back = answered.get(id)?.undo;
+    if (!back) return;
+    void transact("user", back, `review:rolls:${id}:undo`).then(() =>
+      setAnswered((old) => {
+        const next = new Map(old);
+        next.delete(id);
+        return next;
+      }),
+    );
+  };
+  return (
+    <section className="card rv-card" aria-labelledby="rolled">
+      <PanelHead id="rolled" title="Moved three times" sub="Smaller, someday, or drop it?" />
+      <ul className="task-rows">
+        {rows.map((task) => {
+          const said = answered.get(task.id);
+          return (
+            <li key={task.id} className="task">
+              <span>{task.title}</span>
+              {said ? (
+                <span className="rv-actions">
+                  <span className="meta">{said.said}</span>
+                  {said.undo && (
+                    <button type="button" className="link-btn" onClick={() => undo(task.id)}>
+                      Undo
+                    </button>
+                  )}
+                </span>
+              ) : splitting === task.id ? (
+                <SplitTask
+                  task={task}
+                  onClose={() => {
+                    setSplitting(null);
+                    void query<{ status: string }>("SELECT status FROM task_items WHERE id = ?", [
+                      task.id,
+                    ]).then(([row]) => {
+                      if (row?.status === "dropped")
+                        say(task.id, "Split into steps. Undo it from Tasks → Dropped.", null);
+                    });
+                  }}
+                />
+              ) : (
+                <span className="rv-actions">
+                  <Button
+                    className="rv-pill"
+                    disabled={!task.estimate_min}
+                    title={
+                      task.estimate_min ? undefined : "Give it an estimate first (Tasks → Edit)"
+                    }
+                    onClick={() => setSplitting(task.id)}
+                  >
+                    Smaller
+                  </Button>
+                  <Button className="rv-pill" onClick={() => answer(task, "someday")}>
+                    Someday
+                  </Button>
+                  <Button
+                    className="rv-pill btn-ghost btn-danger"
+                    onClick={() => answer(task, "dropped")}
+                  >
+                    Drop
+                  </Button>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
