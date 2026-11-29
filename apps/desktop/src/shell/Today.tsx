@@ -33,6 +33,7 @@ import { INBOX_COUNT_SQL, inboxBadge } from "../features/review/review";
 import { Brief } from "./Brief";
 import { CheckoutCard } from "./CheckoutCard";
 import { DayMark } from "./DayMark";
+import { FinishBy } from "./FinishBy";
 import { Missed } from "./Missed";
 import { TodayMoney } from "./Money";
 import { FocusPanel, useFocus } from "./Focus";
@@ -190,6 +191,7 @@ function toggle(task: TaskRow) {
 
 function TaskLine({ task, today }: { task: TaskRow; today: string }) {
   const [splitting, setSplitting] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const big =
     task.status === "todo" &&
     (task.estimate_min ?? 0) >= SPLIT_FROM_MIN &&
@@ -217,8 +219,20 @@ function TaskLine({ task, today }: { task: TaskRow; today: string }) {
             Split
           </Button>
         )}
+        {task.status === "todo" && !finishing && (
+          <Button className="split-button" onClick={() => setFinishing(true)}>
+            Finish by…
+          </Button>
+        )}
       </span>
       {splitting && <SplitTask task={task} onClose={() => setSplitting(false)} />}
+      {finishing && (
+        <FinishBy
+          taskId={task.id}
+          defaultDate={task.due_date}
+          onClose={() => setFinishing(false)}
+        />
+      )}
     </li>
   );
 }

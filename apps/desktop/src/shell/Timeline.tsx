@@ -52,6 +52,7 @@ import {
   nowAndNext,
   skipToggle,
 } from "../features/plan/now";
+import { FinishBy } from "./FinishBy";
 import { type FocusStatus, startFocus } from "./Focus";
 import { IconPlus } from "./icons";
 import { cardLabel, laneBox, NOW_LABEL_GAP_PX, taskLine } from "./board";
@@ -706,6 +707,10 @@ function BlockEditor({
     block ? draftOf(date, block) : editing.mode === "add" ? editing.draft : newDraft(540),
   );
   const [error, setError] = useState<string | null>(null);
+  // Finish by… on a set-time item (a calendar event): its task, or a new
+  // "Prepare: …" task due that day (T-096).
+  const [finishing, setFinishing] = useState(false);
+  const [prepareId] = useState(() => ulid());
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -858,6 +863,9 @@ function BlockEditor({
             {block.status === "skipped" ? "Unskip" : "Skip"}
           </Button>
         )}
+        {block?.kind === "fixed" && !finishing && (
+          <Button onClick={() => setFinishing(true)}>Finish by…</Button>
+        )}
         {block && (
           <Button
             className="day-delete btn-danger"
@@ -867,6 +875,16 @@ function BlockEditor({
           </Button>
         )}
       </div>
+      {block && finishing && (
+        <FinishBy
+          taskId={block.task_id ?? prepareId}
+          {...(block.task_id
+            ? {}
+            : { make: { title: `Prepare: ${block.title}`, dueDate: date, areaId: block.area_id } })}
+          defaultDate={date}
+          onClose={() => setFinishing(false)}
+        />
+      )}
     </form>
   );
 }
