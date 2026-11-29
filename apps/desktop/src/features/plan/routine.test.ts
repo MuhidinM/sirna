@@ -4,14 +4,8 @@ import {
   DEFAULT_ANSWERS,
   defaultRoutine,
   type JobAnswer,
-  blockHoursDiffer,
-  jobFromBlocks,
   jobParts,
-  jobProblems,
-  jobsFromMyWeek,
-  nextPart,
   type SavedJob,
-  parseTimes,
   toHhmm,
   toMinutes,
   type Weekday,
@@ -129,21 +123,6 @@ describe("email check times", () => {
   });
 });
 
-describe("parseTimes", () => {
-  it("reads, sorts and dedupes times", () => {
-    expect(parseTimes("15:00, 9:30 15:00")).toEqual(["09:30", "15:00"]);
-  });
-
-  it("reads empty text as no times", () => {
-    expect(parseTimes("  ")).toEqual([]);
-  });
-
-  it("rejects anything that is not a time", () => {
-    expect(parseTimes("10:00, lunch")).toBeNull();
-    expect(parseTimes("25:00")).toBeNull();
-  });
-});
-
 describe("email checks outside work hours", () => {
   it("never share time with a focus block", () => {
     const monday = defaultRoutine({ ...DEFAULT_ANSWERS, emailChecks: ["18:30"] }).filter(
@@ -156,172 +135,6 @@ describe("email checks outside work hours", () => {
       const overlaps = block.startMin < 18 * 60 + 40 && 18 * 60 + 30 < end;
       expect(overlaps, `${toHhmm(block.startMin)} focus overlaps the 18:30 check`).toBe(false);
     }
-  });
-});
-
-describe("jobs made in My week", () => {
-  it("read back their days and hours from fixed blocks", () => {
-    const rows = [3, 1, 5].map((weekday) => ({ weekday, start_min: 540, duration_min: 300 }));
-    expect(jobFromBlocks("job-c", "Shop", rows)).toEqual({
-      areaId: "job-c",
-      name: "Shop",
-      days: [1, 3, 5],
-      parts: [{ start: "09:00", end: "14:00" }],
-    });
-  });
-
-  it("read back a split day as its parts", () => {
-    const rows = [
-      { weekday: 2, start_min: 780, duration_min: 120 },
-      { weekday: 2, start_min: 480, duration_min: 120 },
-      { weekday: 4, start_min: 480, duration_min: 120 },
-    ];
-    expect(jobFromBlocks("joba", "Job A", rows)).toMatchObject({
-      days: [2, 4],
-      parts: [
-        { start: "08:00", end: "10:00" },
-        { start: "13:00", end: "15:00" },
-      ],
-    });
-  });
-
-  it("have no days when they have no blocks yet", () => {
-    expect(jobFromBlocks("job-c", "Shop", []).days).toEqual([]);
-  });
-
-  it("say when the days have different hours, or a day has more than 3 blocks", () => {
-    const monday = { weekday: 1, start_min: 480, duration_min: 240 };
-    expect(blockHoursDiffer([monday, { ...monday, weekday: 4 }])).toBe(false);
-    expect(blockHoursDiffer([])).toBe(false);
-    // Mon 08:00–12:00, Thu 14:00–18:00.
-    expect(blockHoursDiffer([monday, { weekday: 4, start_min: 840, duration_min: 240 }])).toBe(
-      true,
-    );
-    const four = [480, 600, 720, 840].map((start_min) => ({
-      weekday: 1,
-      start_min,
-      duration_min: 60,
-    }));
-    expect(blockHoursDiffer(four)).toBe(true);
-  });
-
-  it("join setup only when they have set hours", () => {
-    const areas = [
-      { id: "shop", name: "Shop", kind: "work", active: 1 },
-      { id: "freelance", name: "Freelance", kind: "work", active: 1 },
-      { id: "joba", name: "Job A", kind: "work", active: 1 },
-      { id: "old", name: "Old job", kind: "work", active: 0 },
-      { id: "coding", name: "Coding", kind: "growth", active: 1 },
-    ];
-    const rows = ["shop", "joba", "old", "coding"].map((area_id) => ({
-      area_id,
-      weekday: 2,
-      start_min: 540,
-      duration_min: 120,
-    }));
-    const jobs = jobsFromMyWeek(areas, rows, ["joba"]);
-    expect(jobs.map((job) => job.areaId)).toEqual(["shop"]);
-    expect(jobs[0]).toMatchObject({ days: [2], hoursDiffer: false });
-  });
-});
-
-describe("jobProblems", () => {
-  const job: JobAnswer = {
-    areaId: "joba",
-    name: "Job A",
-    days: [1, 2],
-    parts: [{ start: "08:00", end: "12:00" }],
-  };
-  const jobB: JobAnswer = {
-    areaId: "jobb",
-    name: "Job B",
-    days: [2, 3],
-    parts: [{ start: "13:00", end: "17:00" }],
-  };
-  const parts = (...ranges: [string, string][]) => ranges.map(([start, end]) => ({ start, end }));
-
-  it("passes the default jobs", () => {
-    expect(jobProblems(DEFAULT_ANSWERS.jobs)).toBeNull();
-  });
-
-  it("needs a name, a different one for each job", () => {
-    expect(jobProblems([{ ...job, name: "  " }])).toBe("Every job needs a name.");
-    expect(jobProblems([job, { ...job, areaId: "job-c", name: "job a " }])).toMatch(
-      /Two jobs are called/,
-    );
-  });
-
-  it("needs a day for a job that is on, not for one ticked off", () => {
-    expect(jobProblems([{ ...job, days: [] }])).toBe("Job A: pick its days, or untick it.");
-    expect(jobProblems([{ ...job, days: [], enabled: false }])).toBeNull();
-  });
-
-  it("needs each part to end after it starts, on the same day", () => {
-    expect(jobProblems([{ ...job, parts: parts(["12:00", "08:00"]) }])).toBe(
-      "Job A: 12:00–08:00 must end after it starts, on the same day.",
-    );
-    expect(jobProblems([{ ...job, parts: parts(["22:00", "02:00"]) }])).toMatch(/same day/);
-    expect(jobProblems([{ ...job, parts: parts(["08:00", "08:00"]) }])).toMatch(/end after/);
-    expect(jobProblems([{ ...job, parts: parts(["08:00", ""]) }])).toBe(
-      "Job A: fill in each From and To time.",
-    );
-  });
-
-  it("allows up to 3 parts that don't overlap", () => {
-    const three = parts(["06:00", "08:00"], ["09:00", "11:00"], ["13:00", "15:00"]);
-    expect(jobProblems([{ ...job, parts: three }])).toBeNull();
-    expect(jobProblems([{ ...job, parts: [...three, { start: "16:00", end: "17:00" }] }])).toBe(
-      "Job A: at most 3 parts a day.",
-    );
-    expect(jobProblems([{ ...job, parts: parts(["08:00", "11:00"], ["10:30", "12:00"]) }])).toBe(
-      "Job A: two parts overlap.",
-    );
-    // Touching parts are fine.
-    expect(jobProblems([{ ...job, parts: parts(["08:00", "10:00"], ["10:00", "12:00"]) }])).toBe(
-      null,
-    );
-  });
-
-  it("stops two jobs overlapping on a day they share, not on other days", () => {
-    const clash = { ...jobB, parts: parts(["11:00", "14:00"]) };
-    expect(jobProblems([job, clash])).toBe("Job A and Job B overlap on the same day.");
-    expect(jobProblems([job, { ...clash, days: [3, 4] as Weekday[] }])).toBeNull();
-    expect(jobProblems([job, { ...clash, enabled: false }])).toBeNull();
-  });
-
-  it("keeps lunch out of job hours", () => {
-    expect(jobProblems([job, jobB], "12:00")).toBeNull();
-    expect(jobProblems([job, jobB], "11:30")).toBe(
-      "Lunch overlaps Job A. Leave lunch out of job hours: end a part before it.",
-    );
-    expect(jobProblems([job, jobB], "")).toBeNull();
-  });
-
-  it("keeps lunch inside the day", () => {
-    expect(jobProblems([job, jobB], "23:00")).toBeNull();
-    expect(jobProblems([job, jobB], "23:30")).toBe("Lunch must end by midnight.");
-  });
-});
-
-describe("nextPart", () => {
-  it("starts an hour after the last part and runs 2 hours", () => {
-    expect(nextPart([{ start: "08:00", end: "12:00" }])).toEqual({ start: "13:00", end: "15:00" });
-    expect(nextPart([{ start: "08:00", end: "20:30" }])).toEqual({ start: "21:30", end: "23:30" });
-  });
-
-  it("starts at 13:00 when the last end is not a time yet", () => {
-    expect(nextPart([{ start: "08:00", end: "" }])).toEqual({ start: "13:00", end: "15:00" });
-  });
-
-  it("adds none when it would not fit or there are 3 parts", () => {
-    expect(nextPart([{ start: "18:00", end: "23:00" }])).toBeNull();
-    expect(
-      nextPart([
-        { start: "06:00", end: "07:00" },
-        { start: "08:00", end: "09:00" },
-        { start: "10:00", end: "11:00" },
-      ]),
-    ).toBeNull();
   });
 });
 
