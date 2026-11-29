@@ -318,13 +318,17 @@ export function proposal(item: CommandItem, context: SmartContext): Proposal | n
       // The packer makes room for it (T-096): the row says what that moves.
       const tail = (preview: ReturnType<typeof finishByPreview> | undefined) =>
         preview ? ` · ${finishByShort(preview)}` : "";
-      if (target?.kind === "task")
+      if (target?.kind === "task") {
+        // Only a task to do gets one: the packer never places a someday or
+        // waiting task, so its finish-by would plan nothing.
+        if (context.pack && !context.pack.tasks.some((task) => task.id === target.id)) return null;
         return {
           label: `${head}: ${target.title}${tail(
             context.pack && finishByPreview(context.pack, target.id, date),
           )}`,
           ops: [{ op: "update", table: "task_items", id: target.id, values: { finish_by: date } }],
         };
+      }
       if (target) return null;
       // Something new: a task due that day, with the same finish-by.
       const made = taskProposal(item, context, item.by_text);

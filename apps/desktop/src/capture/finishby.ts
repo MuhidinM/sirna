@@ -3,7 +3,8 @@
  * must be done by wed" (T-096): read by the rules when the words name an
  * open task. Then the line sets that task's finish-by and the capture box
  * shows what making room for it does to the week. A line that names no open
- * task stays what it was: a new task due that day.
+ * task stays what it was: a new task due that day. Open means a task to do
+ * the packer knows (todoItems): a someday or waiting task gets no finish-by.
  */
 import { type Op } from "../kernel/db";
 import { logicalDate } from "../kernel/dates";
@@ -96,6 +97,16 @@ export function readFinishBy(
     if (best) return { target: best.item, date: when.date };
   }
   return null;
+}
+
+/** The tasks to do, as the packer knows them: every one, not just the latest. */
+export function todoItems(pack: PackInput): OpenItem[] {
+  return pack.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    kind: "task",
+    dueAt: task.dueAt,
+  }));
 }
 
 /** The one op: the finish-by. The packer then places the task (planned_by stays). */

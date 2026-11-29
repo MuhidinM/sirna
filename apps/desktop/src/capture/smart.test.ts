@@ -443,6 +443,17 @@ describe("intents become ops (the model decides nothing)", () => {
       { ...context(), pack },
     );
     expect(fresh?.label).toMatch(/^Finish by Tomorrow: Send the deck · Tomorrow · moves \d/);
+    // A task the packer doesn't know (someday, waiting) gets no finish-by.
+    expect(
+      proposal(
+        { intent: "finish_by", title: "Tax", target: "t2", by_text: "sun", confidence: "high" },
+        {
+          ...context(),
+          open: [...open, { id: "t2", title: "Tax return", kind: "task" as const }],
+          pack,
+        },
+      ),
+    ).toBeNull();
   });
 
   it("day_mode: off today calls off the day; another day gets its mark (T-094)", () => {

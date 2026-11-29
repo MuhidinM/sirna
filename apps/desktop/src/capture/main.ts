@@ -59,6 +59,7 @@ import {
   finishByOp,
   type FinishByRead,
   readFinishBy,
+  todoItems,
 } from "./finishby";
 import { finishByLines } from "../features/plan/finishBy";
 import { type PackInput } from "../features/plan/ledger";
@@ -333,10 +334,19 @@ function refresh() {
   // While fixing, keep to the kind the capture made as you change the text.
   picked = editing ? fixReading(options, fixKind) : 0;
   const kind = options[0]?.kind;
-  finishRead =
-    text && !editing && !/^\s*(?:\?|\w+\s*:)/.test(text) && (kind === "task" || kind === "inbox")
-      ? readFinishBy(text, openItems, nowMs, clockStyle)
-      : null;
+  const maybe =
+    !!text &&
+    !editing &&
+    /\bby\b/i.test(text) &&
+    !/^\s*(?:\?|\w+\s*:)/.test(text) &&
+    (kind === "task" || kind === "inbox");
+  // Matched against every task to do (the packer's), read once the line has a "by".
+  if (maybe && !packed) {
+    void packInput().then(() => {
+      if (packed && input.value === text) refresh();
+    });
+  }
+  finishRead = maybe && packed ? readFinishBy(text, todoItems(packed), nowMs, clockStyle) : null;
   showChip();
 }
 
@@ -461,7 +471,6 @@ form.addEventListener("submit", (event) => {
   // so Ctrl+Z puts it back; the main window then packs the week again.
   const finishing = !editing && picked === 0 ? finishRead : null;
   if (finishing && !forceAi) {
-    forceAi = false;
     input.disabled = true;
     busy = true;
     const { label } = finishByChip(finishing, nowMs, packed);

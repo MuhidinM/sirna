@@ -5,7 +5,15 @@ import { logicalDate } from "../kernel/dates";
 import { captureOpsAllowed } from "../dev/commands";
 import { shiftDate } from "../features/plan/carry";
 import { type PackInput } from "../features/plan/ledger";
-import { finishByChip, finishByOp, MATCH_AT, overlap, readFinishBy, tokens } from "./finishby";
+import {
+  finishByChip,
+  finishByOp,
+  MATCH_AT,
+  overlap,
+  readFinishBy,
+  todoItems,
+  tokens,
+} from "./finishby";
 import { parseCapture } from "./parse";
 import { type OpenItem } from "./smart";
 
@@ -111,5 +119,40 @@ describe("finishByChip", () => {
     const chip = finishByChip(read, nowMs, pack);
     expect(chip.label).toBe("Finish by Wed: Payroll report for November · moves nothing");
     expect(chip.preview?.taskPlan).toEqual([{ date: today, minutes: 60 }]);
+  });
+});
+
+describe("todoItems", () => {
+  it("matches only tasks to do, every one the packer knows", () => {
+    const today = logicalDate(nowMs);
+    const todo = (id: string, title: string, createdAt: number) => ({
+      id,
+      title,
+      areaId: null,
+      areaKind: null,
+      leftMin: 60,
+      dueDate: null,
+      dueAt: null,
+      finishBy: null,
+      plannedBy: "auto" as const,
+      plannedDate: null,
+      createdDate: today,
+      createdAt,
+    });
+    // 30 tasks to do: the one named is the oldest, past the latest 22.
+    const tasks = Array.from({ length: 30 }, (_, n) => todo(`t${n}`, `Chore ${n}`, n + 1));
+    tasks[0] = todo("old", "Payroll report for November", 0);
+    const pack: PackInput = {
+      today,
+      days: [],
+      workWeekdays: new Set([1, 2, 3, 4, 5]),
+      reportDaily: new Set(),
+      tasks,
+    };
+    const items = todoItems(pack);
+    expect(items).toHaveLength(30);
+    expect(readFinishBy("payroll report by wed", items, nowMs)?.target.id).toBe("old");
+    // A someday task "Tax return" is not in the packer's list: no finish-by.
+    expect(readFinishBy("tax return by wed", items, nowMs)).toBeNull();
   });
 });
