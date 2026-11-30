@@ -361,3 +361,50 @@ export function readSkipped(valueJson: string | null | undefined): string[] {
   }
   return [];
 }
+
+// --- Forward time in the week plan (#234) ----------------------------------------------
+
+/** Planned time for one shot (an application, a reach-out, a follow-up). */
+export const SHOT_PLAN_MIN = 30;
+/** Forward time never takes more than this share of a day. */
+export const FORWARD_DAY_SHARE = 0.4;
+
+/** Minutes a set of bars still needs: hours left, and shots left at SHOT_PLAN_MIN each. */
+export function forwardNeedMin(
+  bars: readonly Pick<BarRow, "unit" | "weekly_target" | "done">[],
+): number {
+  return bars.reduce((sum, bar) => {
+    const left = Math.max(0, bar.weekly_target - bar.done);
+    return sum + (bar.unit === "minutes" ? left : left * SHOT_PLAN_MIN);
+  }, 0);
+}
+
+/**
+ * The minutes each day keeps for Forward work (#234). This week's days share
+ * what the bars still need over the workdays left; days in the next week
+ * share the full targets. A day with no capacity, or not a workday, keeps
+ * nothing; no day keeps more than FORWARD_DAY_SHARE of itself. Rounded to 5.
+ */
+export function forwardReserve(
+  bars: readonly Pick<BarRow, "unit" | "weekly_target" | "done">[],
+  days: readonly { date: string; capacityMin: number }[],
+  /** The Monday the next week starts on (logical date). */
+  nextMonday: string,
+  workWeekdays: ReadonlySet<number>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const open = (date: string, capacity: number) =>
+    capacity > 0 && workWeekdays.has(isoWeekday(date));
+  const thisWeek = days.filter((day) => day.date < nextMonday && open(day.date, day.capacityMin));
+  const nowNeed = forwardNeedMin(bars);
+  const fullNeed = forwardNeedMin(bars.map((bar) => ({ ...bar, done: 0 })));
+  const perWorkday = workWeekdays.size > 0 ? fullNeed / workWeekdays.size : 0;
+  for (const day of days) {
+    if (!open(day.date, day.capacityMin)) continue;
+    const want =
+      day.date < nextMonday ? (thisWeek.length > 0 ? nowNeed / thisWeek.length : 0) : perWorkday;
+    const minutes = Math.round(Math.min(want, day.capacityMin * FORWARD_DAY_SHARE) / 5) * 5;
+    if (minutes > 0) out.set(day.date, minutes);
+  }
+  return out;
+}

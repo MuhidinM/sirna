@@ -22,6 +22,9 @@
  *    miss its finish-by takes room from less urgent tasks before it.
  * 5. Daily job mix: on a workday, each area that reports daily gets a task
  *    on each ink day.
+ *
+ * Forward time (#234): a day can keep minutes for the Forward bars
+ * (`forwardMin`). Forward tasks fill them first; other tasks don't take them.
  */
 import { isoWeekday, shiftDate } from "./carry";
 
@@ -91,11 +94,15 @@ export interface PackTask {
   /** A step of a split task: planned after the steps before it. */
   parentId?: string | null;
   stepNo?: number | null;
+  /** Forward work (a forward_kind, or in a Forward area): it may use the day's Forward time. */
+  forward?: boolean;
 }
 
 export interface PackDay {
   date: string;
   capacityMin: number;
+  /** Minutes of the capacity kept for Forward work while a bar is behind (#234). */
+  forwardMin?: number;
 }
 
 export interface LedgerSlot {
@@ -340,19 +347,29 @@ export function packWeek(input: PackInput): PackResult {
   const slotsOf = (id: string) => placed.get(id) ?? new Map<string, number>();
   const placedMin = (id: string) => [...slotsOf(id).values()].reduce((sum, m) => sum + m, 0);
   const remaining = (info: Info) => info.need - placedMin(info.task.id);
-  const room = (date: string) => cap(date) - (load.get(date) ?? 0);
+  // Forward time: what a day keeps for Forward work, less what Forward tasks
+  // already took of it. Other tasks see the day that much smaller.
+  const keep = new Map(input.days.map((day) => [day.date, Math.max(0, day.forwardMin ?? 0)]));
+  const forwardIds = new Set(input.tasks.filter((task) => task.forward).map((task) => task.id));
+  const forwardLoad = new Map<string, number>();
+  const held = (date: string) =>
+    Math.max(0, Math.min(keep.get(date) ?? 0, cap(date)) - (forwardLoad.get(date) ?? 0));
+  const room = (date: string, info?: Info) =>
+    cap(date) - (load.get(date) ?? 0) - (info?.task.forward ? 0 : held(date));
   const add = (id: string, date: string, minutes: number) => {
     if (minutes <= 0) return;
     const slots = slotsOf(id);
     slots.set(date, (slots.get(date) ?? 0) + minutes);
     placed.set(id, slots);
     load.set(date, (load.get(date) ?? 0) + minutes);
+    if (forwardIds.has(id)) forwardLoad.set(date, (forwardLoad.get(date) ?? 0) + minutes);
   };
   const remove = (id: string, date: string) => {
     const slots = slotsOf(id);
     const minutes = slots.get(date) ?? 0;
     slots.delete(date);
     load.set(date, (load.get(date) ?? 0) - minutes);
+    if (forwardIds.has(id)) forwardLoad.set(date, (forwardLoad.get(date) ?? 0) - minutes);
     return minutes;
   };
   /**
@@ -427,7 +444,7 @@ export function packWeek(input: PackInput): PackResult {
     const day = info.fixedDay;
     const left = remaining(info);
     if (left <= 0 || slotsOf(info.task.id).has(day)) continue;
-    add(info.task.id, day, Math.min(left, Math.max(room(day), chunkMin(info.need))));
+    add(info.task.id, day, Math.min(left, Math.max(room(day, info), chunkMin(info.need))));
   }
 
   // 3. Pass 1: keep pencil slots that still fit, most urgent first. Work
@@ -463,7 +480,7 @@ export function packWeek(input: PackInput): PackResult {
         note(id, "reflow");
         continue;
       }
-      if (minutes - room(date) >= MOVE_OVER_MIN) {
+      if (minutes - room(date, info) >= MOVE_OVER_MIN) {
         note(id, "over");
         continue;
       }
@@ -482,7 +499,7 @@ export function packWeek(input: PackInput): PackResult {
     const plan: [string, number][] = [];
     for (const date of days) {
       if (left <= 0) break;
-      let take = Math.min(left, room(date));
+      let take = Math.min(left, room(date, info));
       if (take < left && left - take < chunk) take = left - chunk; // no crumb left over
       // A full day always counts as a chunk, even when the chunk is bigger than a day.
       if (take < Math.min(chunk, cap(date)) && take < left) continue;
@@ -496,7 +513,7 @@ export function packWeek(input: PackInput): PackResult {
 
   const whole = (info: Info, days: string[]): boolean => {
     const left = remaining(info);
-    const day = days.find((date) => room(date) >= left);
+    const day = days.find((date) => room(date, info) >= left);
     if (day === undefined) return false;
     add(info.task.id, day, left);
     return true;
@@ -590,11 +607,12 @@ export function packWeek(input: PackInput): PackResult {
       if (firstDay !== undefined) add(id, date, remove(id, firstDay));
       else {
         const left = remaining(pick);
-        add(id, date, left <= Math.max(room(date), chunkMin(left)) ? left : chunkMin(left));
+        add(id, date, left <= Math.max(room(date, pick), chunkMin(left)) ? left : chunkMin(left));
       }
       note(id, "job-mix");
       // Too full now: the least urgent task without a deadline that day steps out.
-      while (-room(date) >= MOVE_OVER_MIN) {
+      // Forward time doesn't count here: only a day over its whole capacity.
+      while ((load.get(date) ?? 0) - cap(date) >= MOVE_OVER_MIN) {
         const out = infos
           .filter((info) => {
             if (info === pick || !slotsOf(info.task.id).has(date)) return false;

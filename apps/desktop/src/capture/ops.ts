@@ -410,11 +410,15 @@ export function toOps(parsed: Parsed, context: OpsContext): Op[] {
             // goes on that area's list inside its blocks (time first, rule 6); a
             // `#tag` that names no area doesn't. Without any of these, it waits
             // as someday.
-            status: parsed.waitingOn
-              ? "waiting"
-              : parsed.dueDate || parsed.estimateMin || parsed.areaKnown
-                ? "todo"
-                : "someday",
+            status: parsed.shotDone
+              ? "done"
+              : parsed.waitingOn
+                ? "waiting"
+                : parsed.dueDate || parsed.estimateMin || parsed.areaKnown
+                  ? "todo"
+                  : "someday",
+            // A shot already taken counts on its bar now (shots.sql reads completed_at).
+            ...(parsed.shotDone ? { completed_at: nowMs } : {}),
             due_date: parsed.dueDate ?? null,
             due_at: parsed.dueAt ?? null,
             remind_at: parsed.dueAt ?? null,
@@ -723,6 +727,7 @@ export function echo(
           ? ` · ${formatEstimate(parsed.estimateMin)}`
           : "";
       if (parsed.interview) return `Interview${when}${area} · + 3 prep tasks`;
+      if (parsed.shotDone) return `Logged · done${area} · counts on Forward`;
       const repeat = parsed.repeat ? ` · ${ruleText(parsed.repeat)}` : "";
       return `Task${when}${repeat}${size}${area}`;
     }

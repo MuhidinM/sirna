@@ -336,7 +336,7 @@ export function Today({
               </div>
               <div className="today-side">
                 <SetTimes blocks={blocks.rows} nowMs={minuteNow} prayer={prayerLineEl} />
-                <Bars nowMs={minuteNow} today={today} dayStart={dayStart} />
+                <Bars nowMs={minuteNow} />
                 <DoneToday today={today} dayStart={dayStart} />
               </div>
               <div className="today-brief">{brief}</div>

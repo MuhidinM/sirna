@@ -434,3 +434,30 @@ describe("packWeek", () => {
     expect(daysOf(result, "s2")).toEqual([TOMORROW]);
   });
 });
+
+describe("Forward time (#234)", () => {
+  // Each day keeps 60 of its 144 min for the Forward bars.
+  const kept = week().map((d) => ({ ...d, forwardMin: 60 }));
+
+  it("keeps the Forward time free of other work", () => {
+    const result = pack([task("job", { leftMin: 120 })], { days: kept });
+    // 144 − 60 = 84 a day for other work: 84 today, the rest tomorrow.
+    expect(loadOf(result, TODAY)).toBe(84);
+    expect(minutesOf(result, "job")).toBe(120);
+  });
+
+  it("lets a Forward task use it, and other work the rest", () => {
+    const result = pack(
+      [task("apply", { leftMin: 30, forward: true }), task("job", { leftMin: 120 })],
+      { days: kept },
+    );
+    expect(daysOf(result, "apply")).toEqual([TODAY]);
+    // The application took 30 of the 60 kept: other work still gets 84.
+    const job = result.slots.find((slot) => slot.taskId === "job" && slot.date === TODAY);
+    expect(job?.minutes).toBe(84);
+  });
+
+  it("keeps nothing with no Forward time set", () => {
+    expect(loadOf(pack([task("job", { leftMin: 120 })]), TODAY)).toBe(120);
+  });
+});
