@@ -172,6 +172,8 @@ pub fn run() {
             commands::checkout_open,
             commands::checkout_undo,
             commands::run_start,
+            commands::run_start_next,
+            commands::run_start_task,
             commands::secret_status,
             commands::set_away,
             commands::setup_info,

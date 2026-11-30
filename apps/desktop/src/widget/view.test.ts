@@ -27,10 +27,10 @@ describe("the desktop widget", () => {
     const open = {
       proposal: [{ title: "Login bug" }, { title: "Invoice export" }],
       upNext: [
-        { title: "Login bug" },
-        { title: "Invoice export" },
-        { title: "Kifiya" },
-        { title: "Gym plan" },
+        { id: "bug", title: "Login bug" },
+        { id: "inv", title: "Invoice export" },
+        { id: "k", title: "Kifiya" },
+        { id: "gym", title: "Gym plan" },
       ],
       runs: 3,
       target: 8,
@@ -38,6 +38,8 @@ describe("the desktop widget", () => {
     const view = widgetView({ ...base, open });
     expect(view.now).toBe("Next run · Login bug +1");
     expect(view.top.map((task) => task.title)).toEqual(["Login bug", "Invoice export", "Kifiya"]);
+    // Each Up next row carries its task, so ▶ starts a run of it.
+    expect(view.top.map((task) => task.id)).toEqual(["bug", "inv", "k"]);
     expect(view.finish).toBe("3 of 8 runs ●●●○○○○○");
     // Still loading: no line, no dots.
     expect(widgetView(base).now).toBe("Nothing planned right now");

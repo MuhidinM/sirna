@@ -82,6 +82,11 @@ function draw(): void {
     now.textContent = view.now;
     // Colour only: cream for the next run.
     now.dataset.state = view.now.startsWith("Next") ? "next" : "idle";
+    // The next run is a button: one click starts it (the tray's Start run).
+    const startable = now.dataset.state === "next";
+    now.tabIndex = startable ? 0 : -1;
+    now.setAttribute("role", startable ? "button" : "status");
+    now.title = startable ? "Start this run" : "";
   }
   if (timer) {
     timer.hidden = view.timer === null;
@@ -122,7 +127,9 @@ function drawLists(view: ReturnType<typeof widgetView>): void {
       ...(view.top.length
         ? view.top.map((task) => {
             const item = document.createElement("li");
-            item.textContent = task.title;
+            item.append(Object.assign(document.createElement("span"), { textContent: task.title }));
+            if (!task.done)
+              item.append(button("▶", "run-task", task.id, `Start a run of ${task.title}`));
             if (task.done) {
               item.className = "done";
               const done = document.createElement("span");
@@ -303,3 +310,24 @@ quietly(loadFocus)();
 // The clock each second; Now and the day (after 03:00) each minute.
 setInterval(draw, 1000);
 setInterval(quietly(loadData), 60_000);
+
+// The next run line starts it; Enter or Space too when it has focus.
+const startNext = () => {
+  if (now?.dataset.state !== "next") return;
+  void invoke("run_start_next").catch(() => undefined);
+};
+now?.addEventListener("click", startNext);
+now?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  startNext();
+});
+
+// ▶ on an Up next task: a run of that one task.
+top?.addEventListener("click", (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    "button[data-action='run-task']",
+  );
+  const id = target?.dataset.id;
+  if (id) void invoke("run_start_task", { taskId: id }).catch(() => undefined);
+});

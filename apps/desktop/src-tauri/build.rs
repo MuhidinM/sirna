@@ -99,6 +99,8 @@ fn main() {
         "day_call_off",
         "day_resume",
         "run_start",
+        "run_start_next",
+        "run_start_task",
         "secret_set",
         "secret_status",
         "set_away",

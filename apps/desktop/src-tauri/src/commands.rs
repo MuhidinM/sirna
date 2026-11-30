@@ -2050,6 +2050,19 @@ pub fn run_start(
     Ok(start_result(&effects))
 }
 
+/// The widget's and Today's quick start: Up next's proposal, capped before
+/// the next set time, as the tray's Start run.
+#[tauri::command]
+pub fn run_start_next(app: AppHandle) {
+    crate::tray::start_run(&app);
+}
+
+/// ▶ on an Up next task in the widget: a run of that one task.
+#[tauri::command]
+pub fn run_start_task(task_id: String, app: AppHandle) {
+    crate::tray::start_one(&app, &task_id);
+}
+
 /// ▶ on a lane: it runs (alongside any others) until paused or done.
 #[tauri::command]
 pub fn lane_start(task_id: String, app: AppHandle) {

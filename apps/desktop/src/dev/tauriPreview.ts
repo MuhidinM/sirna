@@ -53,6 +53,7 @@ import {
 import { type Emitted, moveClock, now, setNow, type SharedState, Store } from "./store";
 import { applyOps, TABLES } from "./tx";
 import { previewPrayerTimes } from "./prayer";
+import { proposeRun } from "../features/focus/runPlan";
 import { runInfo } from "./run";
 import { PRAYER_SETTINGS_SQL, readPrayerSettings } from "../features/prayer/prayer";
 
@@ -223,6 +224,17 @@ export async function install(): Promise<void> {
     day_call_off: (a) => store.write((state, emit) => dayCallOff(world(state, emit), a, now())),
     day_resume: (a) => store.write((state, emit) => dayResume(world(state, emit), a, now())),
     run_start: (a) => store.write((state, emit) => runStart(world(state, emit), a, now())),
+    run_start_next: async () => {
+      await store.sync();
+      const info = runInfo(store.conn, now());
+      const taskIds = proposeRun(info.tasks, info.minutes);
+      if (taskIds.length === 0) return null;
+      return store.write((state, emit) =>
+        runStart(world(state, emit), { taskIds, minutes: info.minutes }, now()),
+      );
+    },
+    run_start_task: (a) =>
+      store.write((state, emit) => runStart(world(state, emit), { taskIds: [a.taskId] }, now())),
     run_info: async () => {
       await store.sync();
       return runInfo(store.conn, now());
