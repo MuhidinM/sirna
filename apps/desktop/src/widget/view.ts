@@ -35,7 +35,7 @@ export interface WidgetView {
   /** "Next run · Login bug +2", "Run on", "On a break", or nothing up next. */
   now: string;
   timer: { label: string; clock: string; fraction: number; paused: boolean } | null;
-  top: { title: string; done: boolean }[];
+  top: { id: string; title: string; done: boolean }[];
   /** While a run's focus part is on, its lanes stand in for Up next. */
   lanes: WidgetLane[] | null;
   note: { title: string; lines: string[] } | null;
@@ -51,7 +51,7 @@ export interface WidgetView {
  */
 export interface WidgetOpenDay {
   proposal: readonly { title: string }[];
-  upNext: readonly { title: string }[];
+  upNext: readonly { id: string; title: string }[];
   runs: number;
   target: number;
 }
@@ -137,7 +137,9 @@ export function widgetView(input: {
   return {
     now: line,
     timer,
-    top: (open?.upNext ?? []).slice(0, 3).map((task) => ({ title: task.title, done: false })),
+    top: (open?.upNext ?? [])
+      .slice(0, 3)
+      .map((task) => ({ id: task.id, title: task.title, done: false })),
     lanes,
     note,
     bars: barsLine(input.bars ?? []),

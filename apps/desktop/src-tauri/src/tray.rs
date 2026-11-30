@@ -469,7 +469,7 @@ pub fn start_run(app: &AppHandle) {
 }
 
 /// An Up next item: a run of that one task, capped before the next anchor.
-fn start_one(app: &AppHandle, task_id: &str) {
+pub fn start_one(app: &AppHandle, task_id: &str) {
     let cap = {
         let db = app.state::<Db>();
         let conn = db.write.lock();
