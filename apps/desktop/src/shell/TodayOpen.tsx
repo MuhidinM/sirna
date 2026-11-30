@@ -43,6 +43,7 @@ import { Estimate } from "./Estimate";
 import { FinishBy } from "./FinishBy";
 import { type FocusStatus, FocusPanel, newestOnly, startFocus } from "./Focus";
 import { ForwardBars } from "./Forward";
+import { type BarRow, shotsParams, shotsSql } from "../features/forward/forward";
 import { StuckAsk, useStuck } from "./Stuck";
 import { SplitTask } from "./Today";
 import { Button } from "./ui";
@@ -364,24 +365,21 @@ function useRuns(today: string, dayStart: number) {
   return runDots(runs.rows[0]?.n ?? 0, targetRuns(readDayStatus(today, day.rows[0])));
 }
 
-/** (d) Bars: the Forward bars and today's runs as dots. */
-export function Bars({
-  nowMs,
-  today,
-  dayStart,
-}: {
-  nowMs: number;
-  today: string;
-  dayStart: number;
-}) {
-  const { label, dots } = useRuns(today, dayStart);
+/**
+ * (d) Bars: this week's Forward bars, with how they get done. Today's runs
+ * show once, under Done today (#234). Nothing with no bars set.
+ */
+export function Bars({ nowMs }: { nowMs: number }) {
+  const bars = useLiveQuery<BarRow>(shotsSql, shotsParams(nowMs));
+  if (bars.rows.length === 0) return null;
   return (
     <section aria-labelledby="bars">
-      <h2 id="bars">Bars</h2>
-      <p className="today-dots" aria-label={label}>
-        <span aria-hidden="true">{dots}</span> <span className="meta">{label}</span>
-      </p>
+      <h2 id="bars">Forward this week</h2>
       <ForwardBars nowMs={nowMs} />
+      <p className="meta">
+        The week plan keeps time for these each workday until they are met. Took a shot outside
+        Sirna? Capture <kbd>applied to</kbd> and the company, and it counts.
+      </p>
     </section>
   );
 }

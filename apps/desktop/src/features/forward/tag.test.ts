@@ -12,7 +12,7 @@ const AREAS = [
 describe("Forward words", () => {
   it.each([
     ["apply to Kifiya", { kind: "apply", lead: "kifiya" }],
-    ["applied at Safaricom today", { kind: "apply", lead: "safaricom" }],
+    ["applied at Safaricom today", { kind: "apply", lead: "safaricom", done: true }],
     ["send application to Awash Bank", { kind: "apply", lead: "awash" }],
     ["apply to 5 companies", { kind: "apply" }],
     ["apply for the backend role", { kind: "apply" }],

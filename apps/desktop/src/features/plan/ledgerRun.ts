@@ -35,6 +35,13 @@ import {
   RESERVE_SQL,
 } from "./pace";
 import { shownEstimate } from "../tasks/estimate";
+import {
+  type BarRow,
+  forwardReserve,
+  forwardWeek,
+  shotsParams,
+  shotsSql,
+} from "../forward/forward";
 
 /**
  * Open to-do tasks with the effort since their time left was last told:
@@ -46,6 +53,7 @@ export const LEDGER_TASKS_SQL = `
          CASE WHEN t.deadline_stale = 1 THEN NULL ELSE t.due_date END AS due_date,
          t.planned_by, t.planned_date, t.estimate_min, t.estimate_source, t.left_min,
          t.parent_id, t.step_no,
+         (t.forward_kind IS NOT NULL OR COALESCE(a.forward, 0) = 1) AS forward,
          COALESCE(SUM(s.minutes), 0) AS spent_min
   FROM task_items AS t
   LEFT JOIN area_items AS a ON a.id = t.area_id
@@ -157,6 +165,8 @@ export type LedgerTaskRow = {
   left_min: number | null;
   parent_id: string | null;
   step_no: number | null;
+  /** 1 for Forward work: a forward_kind, or in a Forward area. */
+  forward?: number | null;
   spent_min: number;
 };
 
@@ -205,6 +215,7 @@ export function packTask(
     createdAt: row.created_at,
     parentId: row.parent_id,
     stepNo: row.step_no,
+    forward: row.forward === 1,
   };
 }
 
@@ -241,7 +252,7 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
       ),
       query<{ date: string; throughput_min: number }>(PACE_DAYS_SQL, [lookFrom, yesterday]),
     ]);
-  const [anchors, reserveRows, pastStatuses] = await Promise.all([
+  const [anchors, reserveRows, pastStatuses, bars] = await Promise.all([
     query<{ date: string; minutes: number }>(ANCHOR_MIN_SQL, [lookFrom, dates.at(-1) ?? today]),
     query<{ date: string; minutes: number }>(RESERVE_SQL, [
       shiftDate(today, -RESERVE_DAYS),
@@ -249,6 +260,8 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
     ]),
     // Each past day's mode, so a light day is compared with light days.
     Promise.all(past.map((day) => query<DayStatusRow>(dayStatusSql, [day.date]))),
+    // This week's Forward bars: the week plan keeps time for the ones behind (#234).
+    query<BarRow>(shotsSql, shotsParams(nowMs)),
   ]);
   const calib = readCalib(calibRows);
   const anchorOn = new Map(anchors.map((row) => [row.date, Number(row.minutes) || 0]));
@@ -275,15 +288,21 @@ export async function loadPackInput(query: Query, nowMs: number): Promise<PackIn
     });
     return { date, capacityMin: date === today ? Math.max(0, capacity - reserve) : capacity };
   });
+  const work = workWeekdays(
+    answers[0]?.value_json,
+    jobs.map((row) => row.id),
+    weekdays.map((row) => row.weekday),
+  );
+  const keep = forwardReserve(bars, days, shiftDate(forwardWeek(nowMs).monday, 7), work);
+  for (const day of days) {
+    const minutes = keep.get(day.date);
+    if (minutes) Object.assign(day, { forwardMin: minutes });
+  }
   const ranAt = previous.reduce((at, row) => Math.max(at, row.computed_at), 0);
   return {
     today,
     days,
-    workWeekdays: workWeekdays(
-      answers[0]?.value_json,
-      jobs.map((row) => row.id),
-      weekdays.map((row) => row.weekday),
-    ),
+    workWeekdays: work,
     tasks: tasks.map((row) => packTask(row, pinned, calib)),
     reportDaily: new Set(report.map((row) => row.id)),
     previous: {

@@ -267,7 +267,11 @@ function taskProposal(item: CommandItem, context: SmartContext, dateText?: strin
       tagged.title,
       task.dueDate ? dayLabel(task.dueDate, nowMs) : undefined,
       areaName(tagged.area, context.areas),
-      tagged.forwardKind && SHOT_KINDS.includes(tagged.forwardKind) ? "Forward (shot)" : undefined,
+      tagged.forwardKind && SHOT_KINDS.includes(tagged.forwardKind)
+        ? tagged.shotDone
+          ? "Forward (shot) · done"
+          : "Forward (shot)"
+        : undefined,
       guess.source !== "default" ? formatEstimate(guess.minutes) : undefined,
       steps,
       tagged.interview && "+ 3 prep tasks",

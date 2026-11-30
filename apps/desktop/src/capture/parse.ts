@@ -60,6 +60,8 @@ export type Parsed =
       forwardKind?: ForwardKind;
       /** The company or contact a shot is for, lowercase. */
       lead?: string;
+      /** `applied to Kifiya`: the shot is already taken, so the task is saved done (#234). */
+      shotDone?: boolean;
       /**
        * `kifiya interview tue 10am` (T-104): the company, as shown. The task
        * becomes "Interview: Kifiya" with three prep tasks (features/career).

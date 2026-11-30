@@ -18,15 +18,21 @@ export interface ForwardTag {
   kind: ForwardKind;
   /** The company or contact, lowercase: one shot per lead a week counts. */
   lead?: string;
+  /** "applied to Kifiya": a shot already taken, logged as done (#234). */
+  done?: true;
 }
 
-const FOLLOW = /\bfollow(?:ing)?[\s-]*up\b|\bfollowup\b/i;
+/** A line that opens with a shot already taken: "applied to…", "I reached out to…". */
+const TAKEN =
+  /^\s*(?:i\s+(?:just\s+|already\s+)?)?(?:applied|reached\s+out|followed[\s-]*up|sent\s+(?:my\s+|an?\s+)?(?:cv|resume|application))\b/i;
+
+const FOLLOW = /\bfollow(?:ed|ing)?[\s-]*up\b|\bfollowup\b/i;
 /** "STAR stories": the capital letters only, so "start" or "star" stay plain words. */
 const STAR = /\bSTAR\b/;
 const PREP =
   /\binterview\s+(?:prep|practice|drill)\b|\bprep(?:are)?\s+for\b.*\binterview\b|\bmock\b|\bpracti[cs]e\s+(?:for\s+)?(?:the\s+|an?\s+|my\s+)?(?:interview|questions|leetcode|star)\b/i;
 const REACH =
-  /\breach(?:ing)?\s+out\b|\blinkedin\b|\b(?:message|email|e-mail|dm|ping|text|contact|call)\s+(?:the\s+|a\s+|my\s+)?(?:recruiter|recruiters|hiring\s+manager|hr)\b/i;
+  /\breach(?:ed|ing)?\s+out\b|\blinkedin\b|\b(?:message|email|e-mail|dm|ping|text|contact|call)\s+(?:the\s+|a\s+|my\s+)?(?:recruiter|recruiters|hiring\s+manager|hr)\b/i;
 const APPLY = /\b(?:apply|applied|applying|application|applications)\b/i;
 /**
  * An apply word is a job application only with a sign of one: sent to or at
@@ -102,7 +108,9 @@ export function forwardTag(title: string, jobHunt = false): ForwardTag | null {
   if (!kind) return null;
   if (!SHOT_KINDS.includes(kind)) return { kind };
   const lead = leadIn(title.replace(FOLLOW, " "));
-  return lead ? { kind, lead } : { kind };
+  const tag: ForwardTag = lead ? { kind, lead } : { kind };
+  if (TAKEN.test(title)) tag.done = true;
+  return tag;
 }
 
 /** The area a Forward task goes to when none was said: the job hunt, or coding for learning. */
@@ -145,6 +153,7 @@ export function tagTask<
     areaKnown?: boolean;
     forwardKind?: ForwardKind;
     lead?: string;
+    shotDone?: boolean;
     dueDate?: string;
     interview?: string;
   },
@@ -173,6 +182,7 @@ export function tagTask<
     return task;
   const tagged: T = { ...task, forwardKind: tag.kind };
   if (tag.lead) tagged.lead = tag.lead;
+  if (tag.done) tagged.shotDone = true;
   if (!task.area) {
     const area = forwardArea(tag.kind, areas);
     if (area) {
