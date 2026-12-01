@@ -1,0 +1,554 @@
+/* Body (#240): the gym, swim and diet plan. Generic tokens: on the canvas
+   they read as the canvas colours (tokens.css). */
+
+.body-today-rows {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.body-today-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-md);
+}
+
+.body-today-rows li > span {
+  color: var(--ink-2);
+  text-align: right;
+}
+
+/* The rest timer: a ring drawn by a conic gradient. */
+.body-ring {
+  --share: 1;
+  margin: var(--space-4) auto;
+  width: 168px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  background:
+    radial-gradient(closest-side, var(--panel) 86%, transparent 87%),
+    conic-gradient(var(--yellow) calc(var(--share) * 360deg), var(--raised) 0);
+}
+
+.body-ring-time {
+  font-size: 2.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.body-ring-time.is-done {
+  color: var(--success);
+}
+
+.body-timer-presets,
+.body-timer-go,
+.body-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.body-timer-presets {
+  margin-bottom: var(--space-2);
+}
+
+.body-timer-presets .btn,
+.body-timer-go .btn-primary {
+  flex: 1;
+}
+
+.body-page .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* The week strip. */
+.body-days {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: var(--space-1);
+}
+
+.body-day {
+  position: relative;
+  flex: 1 0 84px;
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.body-day span {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.body-day-gym span {
+  color: var(--orange);
+}
+
+.body-day-swim span {
+  color: var(--purple);
+}
+
+.body-day[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--panel);
+  border-color: var(--ink);
+}
+
+.body-day[aria-selected="true"] span {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.body-day-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--yellow);
+}
+
+.body-day-title {
+  margin: var(--space-5) 0 var(--space-3);
+}
+
+.body-banner,
+.body-refuel {
+  background: var(--cream);
+  color: var(--cream-ink);
+}
+
+.body-banner {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  font-weight: 600;
+}
+
+.body-note {
+  color: var(--ink-2);
+}
+
+/* Phases of a gym day, and the swim and rest sections. */
+.body-phases {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.body-phase {
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-tile);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.body-phase.is-done {
+  border-color: var(--success);
+}
+
+.body-phase.is-open,
+.body-refuel {
+  padding: var(--space-4);
+}
+
+.body-phase-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.body-phase-n {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.body-phase-body {
+  padding: 0 var(--space-4) var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.body-phase-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+}
+
+.body-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.body-checks label {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.body-checks .is-indent {
+  padding-left: var(--space-6);
+}
+
+.body-check-group {
+  font-weight: 700;
+  margin-top: var(--space-1);
+}
+
+.body-complete {
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--mint);
+  color: var(--mint-ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+/* An exercise. */
+.body-exercise {
+  padding: var(--space-4);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.body-exercise.is-done {
+  border-color: var(--success);
+}
+
+.body-exercise-head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.body-exercise-head h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.body-exercise-n {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: var(--text-lg);
+}
+
+.body-move-up {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.body-sets {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 420px;
+}
+
+.body-sets th {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: left;
+  padding: var(--space-1);
+}
+
+.body-sets td {
+  padding: var(--space-1);
+}
+
+.body-num {
+  width: 100%;
+  max-width: 96px;
+  min-height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.body-exercise-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.body-exercise-foot .spacer {
+  flex: 1;
+}
+
+.body-cues {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-md);
+}
+
+.body-cues dt {
+  font-weight: 700;
+}
+
+.body-cues dd {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-2);
+}
+
+.body-mistake {
+  color: var(--danger);
+}
+
+.body-rest {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* Protein and weight. */
+.body-protein,
+.body-weight {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.body-protein-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.body-big {
+  margin: 0;
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.body-big small {
+  font-size: var(--text-lg);
+  color: var(--ink-2);
+}
+
+.body-tone-ok {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.body-tone-warn {
+  color: var(--warning);
+  font-weight: 700;
+}
+
+.body-tone-mute {
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+.body-meter {
+  position: relative;
+  height: 14px;
+  border-radius: var(--pill);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.body-meter-zone {
+  position: absolute;
+  inset-block: 0;
+  background: var(--mint);
+}
+
+.body-meter-fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: inherit;
+  background: var(--yellow);
+}
+
+.body-meter-fill.is-ok {
+  background: var(--success);
+}
+
+.body-foods {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.body-foods li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.body-foods li.is-gold {
+  border-color: var(--yellow);
+}
+
+.body-foods .grow {
+  display: grid;
+}
+
+.body-gold {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.body-count {
+  min-width: 2ch;
+  text-align: center;
+  font-weight: 700;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.body-weight-side {
+  display: grid;
+  text-align: right;
+}
+
+.body-chart {
+  width: 100%;
+  height: auto;
+}
+
+.body-chart line {
+  stroke: var(--panel-line);
+}
+
+.body-chart line.is-goal {
+  stroke: var(--success);
+  stroke-dasharray: 4 4;
+}
+
+.body-chart text {
+  fill: var(--ink-3);
+  font-size: 11px;
+}
+
+.body-chart polyline {
+  fill: none;
+  stroke: var(--yellow);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.body-chart circle {
+  fill: var(--yellow);
+}
+
+.body-advice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  border: 1px solid var(--panel-line);
+}
+
+.body-advice p {
+  margin: var(--space-1) 0 0;
+}
+
+.body-advice-ok {
+  background: var(--mint);
+  color: var(--mint-ink);
+}
+
+.body-advice-warn {
+  border-color: var(--warning);
+}
+
+.body-weigh-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-tile);
+  background: var(--raised);
+}
+
+.body-weigh-in h3,
+.body-weigh-in > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.body-weigh-in label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.body-weigh-in input {
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.body-history {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.body-history caption {
+  text-align: left;
+  font-weight: 700;
+  padding-bottom: var(--space-2);
+}
+
+.body-history td {
+  padding: var(--space-2) var(--space-1);
+  border-top: 1px solid var(--panel-line);
+  font-variant-numeric: tabular-nums;
+}

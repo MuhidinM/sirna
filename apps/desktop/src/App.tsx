@@ -25,6 +25,7 @@ import { Kits } from "./shell/Kits";
 import { Money } from "./shell/Money";
 import { isPlanPage, Nav, type Page, PlanTabs } from "./shell/Nav";
 import { Dashboard } from "./shell/Dashboard";
+import { Body } from "./shell/Body";
 import { DayPlan } from "./shell/DayPlan";
 import { CantNow, CantNowUndo } from "./shell/CantNow";
 import { Notes } from "./shell/Notes";
@@ -250,6 +251,7 @@ export function App() {
   else if (screen === "weekcard") page = <WeekCard onOpenDay={openDay} />;
   else if (screen === "day") page = <DayPlan date={day} onDate={setDay} />;
   else if (screen === "dashboard") page = <Dashboard />;
+  else if (screen === "body") page = <Body />;
   else if (screen === "notes")
     page = <Notes key={notes.visit} initialQuery={notes.query} onClose={home} />;
   else

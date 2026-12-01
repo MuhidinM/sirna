@@ -7,6 +7,7 @@ const ALL: Page[] = [
   "tasks",
   "projects",
   "money",
+  "body",
   "weekcard",
   "day",
   "dashboard",
@@ -18,12 +19,13 @@ const ALL: Page[] = [
 ];
 
 describe("the sidebar (T-071)", () => {
-  it("has six places", () => {
+  it("has seven places", () => {
     expect(PAGES.map((p) => p.label)).toEqual([
       "Today",
       "Plan",
       "Projects",
       "Money",
+      "Body",
       "Dashboard",
       "Settings",
     ]);
