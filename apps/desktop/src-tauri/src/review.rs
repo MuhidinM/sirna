@@ -163,7 +163,7 @@ fn show_toast(app: &AppHandle, date: String) {
     ];
     let result = notify::show(
         app,
-        notify::Kind::Normal,
+        notify::Kind::Important,
         "Night review",
         "Four short steps: today, spending, energy, tomorrow.",
         &buttons,

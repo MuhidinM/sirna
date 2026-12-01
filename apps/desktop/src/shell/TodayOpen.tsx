@@ -33,9 +33,15 @@ import {
   INK_LEFT_SQL,
   RUNS_TODAY_SQL,
   runDots,
+  ROUTINE_WEEK_SQL,
+  routineStatus,
+  routineTally,
   runsTodayParams,
+  type SetTimeRow,
   setTimeRows,
 } from "../features/plan/openToday";
+import { logicalDate } from "../kernel/dates";
+import { weekStart } from "../features/plan/carry";
 import { type UpNextRow, upNextParams, upNextSql } from "../features/tasks/upNext";
 import { CantNow } from "./CantNow";
 import { CheckoutCard } from "./CheckoutCard";
@@ -332,6 +338,12 @@ export function SetTimes({
   prayer: ReactNode;
 }) {
   const rows = setTimeRows(blocks, nowMs);
+  const today = logicalDate(nowMs);
+  const week = useLiveQuery<{ title: string; done: number; planned: number }>(ROUTINE_WEEK_SQL, [
+    weekStart(today),
+    today,
+  ]);
+  const tallyOf = (title: string) => routineTally(week.rows.find((row) => row.title === title));
   return (
     <section aria-labelledby="set-times">
       <h2 id="set-times">At set times</h2>
@@ -348,13 +360,49 @@ export function SetTimes({
                 .join(" ")}
             >
               <span className="set-time-at">{row.time}</span>
-              <span className="grow">{row.title}</span>
+              <span className="grow">
+                {row.title}
+                {row.routine && tallyOf(row.title) && (
+                  <span className="meta"> · {tallyOf(row.title)}</span>
+                )}
+              </span>
               {row.state === "now" && <span className="badge">now</span>}
+              {row.routine && row.state !== "later" && <RoutineMarks row={row} />}
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * Done / Skip on a routine that has started (#236): Quran or gym needs no
+ * focus run, only an honest tick. Pressing the lit one again puts it back.
+ */
+function RoutineMarks({ row }: { row: SetTimeRow }) {
+  const mark = (pick: "done" | "skipped") =>
+    void transact(
+      "user",
+      [
+        {
+          op: "update",
+          table: "day_blocks",
+          id: row.id,
+          values: { status: routineStatus(row, pick) },
+        },
+      ],
+      "routine",
+    );
+  return (
+    <span className="set-time-marks">
+      <Button aria-pressed={row.done} onClick={() => mark("done")}>
+        {row.done ? "✓ Done" : "Done"}
+      </Button>
+      <Button aria-pressed={row.skipped} onClick={() => mark("skipped")}>
+        Skip
+      </Button>
+    </span>
   );
 }
 

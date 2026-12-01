@@ -34,9 +34,10 @@ const INTERVIEW: &str = "interview";
 
 /// Your own timed reminders (tasks and calls, with or without a deadline)
 /// are important: they get through Do not disturb (plan "Sirna's
-/// notifications during Do not disturb"). Follow-ups, block starts, nudges
-/// and summaries stay normal. Prayers and bills are important at their call
-/// sites; pushes will be too.
+/// notifications during Do not disturb"). Follow-ups, nudges and summaries
+/// stay normal. A routine's start (Quran, gym), prayers, bills, pushes, the
+/// run's end, breaks and the night review are important at their call sites
+/// (#236).
 pub fn importance(kind: &str) -> notify::Kind {
     match kind {
         "task" => notify::Kind::Important,
@@ -313,7 +314,7 @@ fn show_block(app: &AppHandle, item: Due) {
     };
     let result = notify::show(
         app,
-        notify::Kind::Normal,
+        notify::Kind::Important,
         &title,
         &body,
         &buttons,

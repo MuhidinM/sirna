@@ -110,7 +110,7 @@ pub fn after_complete(app: &AppHandle) {
         };
         if let Err(error) = notify::show(
             app,
-            notify::Kind::Normal,
+            notify::Kind::Important,
             "Daily focus cap",
             &text,
             &[],
@@ -133,7 +133,7 @@ pub fn tick(app: &AppHandle) {
     if toast {
         if let Err(error) = notify::show(
             app,
-            notify::Kind::Normal,
+            notify::Kind::Important,
             "Hard stop. Good day.",
             "New focus sessions need a second tap until 03:00.",
             &[],
