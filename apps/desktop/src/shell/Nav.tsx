@@ -1,5 +1,5 @@
 /**
- * The rail on every page after setup (docs/design.md; T-071): six places as
+ * The rail on every page after setup (docs/design.md; T-071): seven places as
  * icons, the capture +, and the Night/Forest switch. Planning pages sit
  * together under Plan, with a segmented control, so every page is still one
  * or two clicks away.
@@ -9,6 +9,7 @@ import { type KeyboardEvent, useEffect, useRef } from "react";
 
 import { markKeyedTablist, nextTab, takeKeyedTablist } from "./keys";
 import {
+  IconBody,
   IconDashboard,
   IconEye,
   IconEyeOff,
@@ -29,6 +30,7 @@ export type Page =
   | "tasks"
   | "projects"
   | "money"
+  | "body"
   | "weekcard"
   | "day"
   | "dashboard"
@@ -57,6 +59,7 @@ export const PAGES: { page: Page; label: string }[] = [
   { page: "weekcard", label: "Plan" },
   { page: "projects", label: "Projects" },
   { page: "money", label: "Money" },
+  { page: "body", label: "Body" },
   { page: "dashboard", label: "Dashboard" },
   { page: "settings", label: "Settings" },
 ];
@@ -66,6 +69,7 @@ const ICONS: Partial<Record<Page, typeof IconToday>> = {
   weekcard: IconPlan,
   projects: IconProjects,
   money: IconMoney,
+  body: IconBody,
   dashboard: IconDashboard,
   settings: IconSettings,
 };

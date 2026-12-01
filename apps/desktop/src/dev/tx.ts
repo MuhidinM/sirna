@@ -234,6 +234,10 @@ export const TABLES: readonly TableSpec[] = [
   }),
   spec_("day_marks", ["mode", "reason", "stopped_at", "resumed_at"], { id: "logical_date" }),
   spec_("forward_goals", ["kind", "unit", "weekly_target"]),
+  spec_("body_sets", ["logical_date", "exercise_id", "set_no", "weight_g", "reps", "done"]),
+  spec_("body_checks", ["logical_date", "item", "done"]),
+  spec_("body_food", ["logical_date", "food_id", "servings"]),
+  spec_("body_weights", ["weight_g"], { id: "logical_date" }),
   spec_("core_settings", ["value_json"], { id: "key", created: false, soft: false }),
 ];
 

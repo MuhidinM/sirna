@@ -31,6 +31,10 @@ export type WritableTable =
   | "day_reviews"
   | "day_marks"
   | "forward_goals"
+  | "body_sets"
+  | "body_checks"
+  | "body_food"
+  | "body_weights"
   | "focus_kits"
   | "core_settings";
 
