@@ -558,7 +558,11 @@ mod tests {
         );
         assert_eq!(cant_now_screen("a-b_c").as_deref(), Some("cantnow:a-b_c"));
         assert_eq!(cant_now_screen(""), None);
-        assert_eq!(cant_now_screen("notes:x"), None);
+        assert_eq!(
+            cant_now_screen("bar-task:learn").as_deref(),
+            Some("cantnow:bar-task:learn")
+        );
+        assert_eq!(cant_now_screen("a b"), None);
         assert_eq!(cant_now_screen(&"a".repeat(65)), None);
     }
 
@@ -1763,13 +1767,14 @@ pub fn open_notes(query: String, app: AppHandle) {
 }
 
 /// The screen a task's Can't now opens on (T-100): "cantnow:<id>", for a
-/// task id of 1 to 64 letters, digits, `-` or `_`; None for anything else.
+/// task id of 1 to 64 letters, digits, `-`, `_` or `:` (the standing tasks,
+/// `find-leads:jobhunt`, `bar-task:learn`); None for anything else.
 pub fn cant_now_screen(task_id: &str) -> Option<String> {
     let valid = !task_id.is_empty()
         && task_id.len() <= 64
         && task_id
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':');
     valid.then(|| format!("cantnow:{task_id}"))
 }
 

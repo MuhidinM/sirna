@@ -266,3 +266,31 @@
     gap: 2px;
   }
 }
+
+/* Hide money (#238): an eye above the theme switch. */
+.money-switch {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--panel-line);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease);
+}
+
+.money-switch:hover {
+  border-color: var(--ink-3);
+}
+
+.money-switch[aria-checked="true"] {
+  background: var(--cream);
+  color: var(--cream-ink);
+}
+
+.money-switch:focus-visible {
+  box-shadow: var(--focus-ring);
+}
