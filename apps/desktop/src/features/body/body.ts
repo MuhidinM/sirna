@@ -5,28 +5,17 @@
  */
 import { type Op, type SqlValue } from "../../kernel/db";
 import { isoWeekday } from "../plan/carry";
-import {
-  type CheckItem,
-  COOL_DOWN,
-  type Exercise,
-  FOODS,
-  type PlanDay,
-  PRE_GYM,
-  PROTEIN_HIGH,
-  PROTEIN_LOW,
-  WARM_UP,
-  WEEK,
-  WORKOUTS,
-} from "./program";
+import { type BodyPlan, DEFAULT_PLAN } from "./plan";
+import { type CheckItem, type Exercise, type PlanDay } from "./program";
 
 /** The plan's day for a logical date. */
-export function planFor(date: string): PlanDay {
+export function planFor(date: string, plan: BodyPlan = DEFAULT_PLAN): PlanDay {
   const weekday = isoWeekday(date);
-  return WEEK.find((day) => day.weekday === weekday) ?? (WEEK[0] as PlanDay);
+  return plan.week.find((day) => day.weekday === weekday) ?? (plan.week[0] as PlanDay);
 }
 
-export function exercisesFor(day: PlanDay): readonly Exercise[] {
-  return WORKOUTS[day.weekday] ?? [];
+export function exercisesFor(day: PlanDay, plan: BodyPlan = DEFAULT_PLAN): readonly Exercise[] {
+  return day.type === "gym" ? (plan.workouts[day.weekday] ?? []) : [];
 }
 
 // --- Weights ------------------------------------------------------------------------------
@@ -134,14 +123,15 @@ export function sessionPhases(
   day: PlanDay,
   checked: ReadonlySet<string>,
   sets: ReadonlyMap<string, readonly (SetRow | undefined)[]>,
+  plan: BodyPlan = DEFAULT_PLAN,
 ): Phase[] {
   const count = (prefix: string, items: readonly CheckItem[]) =>
     tickable(items).filter((item) => checked.has(`${prefix}:${item.id}`)).length;
-  const exercises = exercisesFor(day);
-  const cool = day.stretch ? COOL_DOWN[day.stretch] : [];
+  const exercises = exercisesFor(day, plan);
+  const cool = day.stretch ? plan.coolDown[day.stretch] : [];
   return [
-    { key: "pre", done: count("pre", PRE_GYM), total: tickable(PRE_GYM).length },
-    { key: "warm", done: count("warm", WARM_UP), total: tickable(WARM_UP).length },
+    { key: "pre", done: count("pre", plan.preGym), total: tickable(plan.preGym).length },
+    { key: "warm", done: count("warm", plan.warmUp), total: tickable(plan.warmUp).length },
     {
       key: "main",
       done: exercises.reduce(
@@ -229,8 +219,12 @@ export function foodOp(date: string, foodId: string, servings: number): Op {
 }
 
 /** The whole day's food set to `counts` (the starter day, the refuel, Clear). */
-export function foodDayOps(date: string, counts: Readonly<Record<string, number>>): Op[] {
-  return FOODS.map((food) => foodOp(date, food.id, counts[food.id] ?? 0));
+export function foodDayOps(
+  date: string,
+  counts: Readonly<Record<string, number>>,
+  plan: BodyPlan = DEFAULT_PLAN,
+): Op[] {
+  return plan.foods.map((food) => foodOp(date, food.id, counts[food.id] ?? 0));
 }
 
 export function weightOp(date: string, grams: number): Op {
@@ -243,15 +237,24 @@ export function deleteWeightOp(date: string): Op {
 
 // --- Protein -----------------------------------------------------------------------------
 
-export function proteinTotal(counts: Readonly<Record<string, number>>): number {
-  return FOODS.reduce((sum, food) => sum + food.protein * (counts[food.id] ?? 0), 0);
+export function proteinTotal(
+  counts: Readonly<Record<string, number>>,
+  plan: BodyPlan = DEFAULT_PLAN,
+): number {
+  return plan.foods.reduce((sum, food) => sum + food.protein * (counts[food.id] ?? 0), 0);
 }
 
-/** How the day stands: the target zone is 100–120 g. */
-export function proteinStatus(total: number): { text: string; tone: "ok" | "warn" | "mute" } {
-  if (total >= PROTEIN_HIGH) return { text: "Goal smashed", tone: "ok" };
-  if (total >= PROTEIN_LOW) return { text: "In the target zone", tone: "ok" };
-  return { text: `${PROTEIN_LOW - total} g to go`, tone: total >= 70 ? "warn" : "mute" };
+/** How the day stands against the target zone (100–120 g by default). */
+export function proteinStatus(
+  total: number,
+  plan: BodyPlan = DEFAULT_PLAN,
+): { text: string; tone: "ok" | "warn" | "mute" } {
+  if (total >= plan.proteinHigh) return { text: "Goal smashed", tone: "ok" };
+  if (total >= plan.proteinLow) return { text: "In the target zone", tone: "ok" };
+  return {
+    text: `${plan.proteinLow - total} g to go`,
+    tone: total >= plan.proteinLow * 0.7 ? "warn" : "mute",
+  };
 }
 
 /** Two counts added food by food (the swim refuel on top of the day). */
@@ -347,15 +350,17 @@ export function bodySummary({
   sets,
   counts,
   weights,
+  plan = DEFAULT_PLAN,
 }: {
+  plan?: BodyPlan;
   today: string;
   checked: ReadonlySet<string>;
   sets: readonly SetRow[];
   counts: Readonly<Record<string, number>>;
   weights: readonly Weighing[];
 }): BodySummary {
-  const day = planFor(today);
-  const phases = sessionPhases(day, checked, setsByExercise(sets));
+  const day = planFor(today, plan);
+  const phases = sessionPhases(day, checked, setsByExercise(sets), plan);
   const main = phases.find((phase) => phase.key === "main");
   const refuelled = checked.has("swim:refuel");
   const last = weights.at(-1);
@@ -373,7 +378,7 @@ export function bodySummary({
             : "Swim, then refuel"
           : "Recovery day",
     workoutDone: day.type === "gym" ? sessionDone(phases) : day.type === "swim" && refuelled,
-    protein: proteinTotal(counts),
+    protein: proteinTotal(counts, plan),
     weight: last ? `${kgText(last.weight_g)} kg` : null,
     weighInDue: day.weekday === 7 && last?.logical_date !== today,
   };

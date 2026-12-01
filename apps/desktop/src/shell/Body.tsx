@@ -43,25 +43,9 @@ import {
   weightOp,
   WEIGHTS_SQL,
 } from "../features/body/body";
-import {
-  type CheckItem,
-  COOL_DOWN,
-  type Exercise,
-  FOODS,
-  PHOTO_EVERY_WEEKS,
-  type PlanDay,
-  PRE_GYM,
-  PROTEIN_HIGH,
-  PROTEIN_LOW,
-  STARTER_DAY,
-  SWIM_PREP,
-  SWIM_REFUEL,
-  WARM_UP,
-  WEEK,
-  WEIGHT_GOAL_G,
-  WEIGHT_START_G,
-  WEIGHT_STRETCH_G,
-} from "../features/body/program";
+import { type CheckItem, type Exercise, type PlanDay } from "../features/body/program";
+import { type BodyPlan } from "../features/body/plan";
+import { useBodyPlan } from "./useBodyPlan";
 import { PanelHead } from "./kit";
 import { Segmented } from "./Nav";
 import { Button } from "./ui";
@@ -82,9 +66,9 @@ function useToday(): string {
 }
 
 /** The plan day of the week `date` falls in, Monday first. */
-const weekDates = (date: string) => {
-  const monday = shiftDate(date, 1 - planFor(date).weekday);
-  return WEEK.map((_, i) => shiftDate(monday, i));
+const weekDates = (date: string, plan: BodyPlan) => {
+  const monday = shiftDate(date, 1 - planFor(date, plan).weekday);
+  return plan.week.map((_, i) => shiftDate(monday, i));
 };
 
 // --- Rest timer -----------------------------------------------------------------------------
@@ -231,6 +215,7 @@ export function Body({ tab: opening = "workout" }: { tab?: BodyTab } = {}) {
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRestTimer();
+  const plan = useBodyPlan();
 
   const write = (ops: Op[]) =>
     transact("user", ops, "body").then(
@@ -238,7 +223,7 @@ export function Body({ tab: opening = "workout" }: { tab?: BodyTab } = {}) {
       (failure: unknown) => setError(`Couldn't save: ${message(failure)}`),
     );
 
-  const day = planFor(today);
+  const day = planFor(today, plan);
   return (
     <main className="page body-page">
       <div className="layout-split">
@@ -299,7 +284,9 @@ export function BodyGlance({ today, onOpen }: { today: string; onOpen: (tab: Bod
   const checks = useLiveQuery<{ item: string }>(CHECKS_SQL, [today]);
   const food = useLiveQuery<{ food_id: string; servings: number }>(FOOD_SQL, [today]);
   const weights = useLiveQuery<Weighing & Record<string, string | number>>(WEIGHTS_SQL);
+  const plan = useBodyPlan();
   const summary = bodySummary({
+    plan,
     today,
     checked: new Set(checks.rows.map((row) => row.item)),
     sets: sets.rows,
@@ -316,7 +303,7 @@ export function BodyGlance({ today, onOpen }: { today: string; onOpen: (tab: Bod
           <span>{summary.workoutDone ? `✓ ${summary.workout}` : summary.workout}</span>
         </button>
       </li>
-      <li className={summary.protein >= PROTEIN_LOW ? "is-done" : undefined}>
+      <li className={summary.protein >= plan.proteinLow ? "is-done" : undefined}>
         <button type="button" onClick={() => onOpen("protein")}>
           <span className="meta">Protein</span>
           <strong>
@@ -326,7 +313,7 @@ export function BodyGlance({ today, onOpen }: { today: string; onOpen: (tab: Bod
             <span style={{ width: `${Math.min(100, (summary.protein / max) * 100)}%` }} />
           </span>
           <span>
-            of {PROTEIN_LOW}–{PROTEIN_HIGH} g
+            of {plan.proteinLow}–{plan.proteinHigh} g
           </span>
         </button>
       </li>
@@ -364,23 +351,24 @@ function Workout({
   write: Write;
   timer: Timer;
 }) {
-  const day = planFor(date);
+  const plan = useBodyPlan();
+  const day = planFor(date, plan);
   return (
     <div className="body-workout">
       <div className="body-days" role="tablist" aria-label="Day of the week">
-        {weekDates(today).map((when) => {
-          const plan = planFor(when);
+        {weekDates(today, plan).map((when) => {
+          const shown = planFor(when, plan);
           return (
             <button
               key={when}
               type="button"
               role="tab"
               aria-selected={when === date}
-              className={`body-day body-day-${plan.type}`}
+              className={`body-day body-day-${shown.type}`}
               onClick={() => onPick(when)}
             >
-              <strong>{plan.short}</strong>
-              <span>{plan.label}</span>
+              <strong>{shown.short}</strong>
+              <span>{shown.label}</span>
               {when === today && <span className="body-day-dot" aria-label="Today" />}
             </button>
           );
@@ -395,7 +383,7 @@ function Workout({
         <GymDay key={date} day={day} date={date} write={write} timer={timer} />
       )}
       {day.type === "swim" && <SwimDay date={date} write={write} />}
-      {day.type === "rest" && <RestDay day={day} />}
+      {day.type === "rest" && <RestDay day={day} plan={plan} />}
     </div>
   );
 }
@@ -466,10 +454,11 @@ function GymDay({
   const checked = new Set(checks.rows.map((row) => row.item));
   const byExercise = setsByExercise(sets.rows);
   const before = setsByExercise(last.rows);
-  const phases = sessionPhases(day, checked, byExercise);
+  const plan = useBodyPlan();
+  const phases = sessionPhases(day, checked, byExercise, plan);
   const done = sessionDone(phases);
-  const exercises = exercisesFor(day);
-  const cool = day.stretch ? COOL_DOWN[day.stretch] : [];
+  const exercises = exercisesFor(day, plan);
+  const cool = day.stretch ? plan.coolDown[day.stretch] : [];
   const firstOpen = phases.findIndex((phase) => phase.done < phase.total);
   const [open, setOpen] = useState<number>(firstOpen === -1 ? 2 : firstOpen);
 
@@ -498,11 +487,19 @@ function GymDay({
 
   const body = (index: number) => {
     if (index === 0)
-      return <Checklist items={PRE_GYM} prefix="pre" checked={checked} date={date} write={write} />;
+      return (
+        <Checklist items={plan.preGym} prefix="pre" checked={checked} date={date} write={write} />
+      );
     if (index === 1)
       return (
         <>
-          <Checklist items={WARM_UP} prefix="warm" checked={checked} date={date} write={write} />
+          <Checklist
+            items={plan.warmUp}
+            prefix="warm"
+            checked={checked}
+            date={date}
+            write={write}
+          />
           <p className="meta">Exercise 1 today: {exercises[0]?.name}</p>
         </>
       );
@@ -706,6 +703,7 @@ function ExerciseCard({
 }
 
 function SwimDay({ date, write }: { date: string; write: Write }) {
+  const plan = useBodyPlan();
   const checks = useLiveQuery<{ item: string }>(CHECKS_SQL, [date]);
   const checked = new Set(checks.rows.map((row) => row.item));
   const refuelled = checked.has("swim:refuel");
@@ -732,7 +730,13 @@ function SwimDay({ date, write }: { date: string; write: Write }) {
       </p>
       <section className="body-phase is-open">
         <h3 className="body-phase-title">Pre-swim checklist</h3>
-        <Checklist items={SWIM_PREP} prefix="swim" checked={checked} date={date} write={write} />
+        <Checklist
+          items={plan.swimPrep}
+          prefix="swim"
+          checked={checked}
+          date={date}
+          write={write}
+        />
       </section>
       <section className="body-phase is-open">
         <h3 className="body-phase-title">How long?</h3>
@@ -759,11 +763,9 @@ function SwimDay({ date, write }: { date: string; write: Write }) {
   );
 }
 
-function RestDay({ day }: { day: PlanDay }) {
-  const next =
-    day.weekday === 1
-      ? "Tuesday is swim day: plan a big carb breakfast."
-      : "Sunday: weigh-in first thing, then shoulders and upper body.";
+function RestDay({ day, plan }: { day: PlanDay; plan: BodyPlan }) {
+  const after = plan.week[day.weekday % 7];
+  const next = after ? `${after.full}: ${after.label.toLowerCase()}.` : "";
   return (
     <div className="body-phases">
       <p className="body-note">Recovery day: the muscle you trained gets built today.</p>
@@ -772,8 +774,8 @@ function RestDay({ day }: { day: PlanDay }) {
           <strong>Sleep 7–9 hours.</strong> With a 5:00 alarm, lights out by 21:00–22:00.
         </li>
         <li>
-          <strong>Hit your protein goal.</strong> Rest days still need {PROTEIN_LOW}–{PROTEIN_HIGH}{" "}
-          g.
+          <strong>Hit your protein goal.</strong> Rest days still need {plan.proteinLow}–
+          {plan.proteinHigh} g.
         </li>
         <li>
           <strong>Light walking or stretching.</strong> An easy walk and a few cool-down stretches.
@@ -791,10 +793,11 @@ function Protein({ today, write }: { today: string; write: Write }) {
   const counts: Record<string, number> = Object.fromEntries(
     food.rows.map((row) => [row.food_id, row.servings]),
   );
-  const total = proteinTotal(counts);
-  const status = proteinStatus(total);
-  const swimDay = planFor(today).type === "swim";
-  const max = 140;
+  const plan = useBodyPlan();
+  const total = proteinTotal(counts, plan);
+  const status = proteinStatus(total, plan);
+  const swimDay = planFor(today, plan).type === "swim";
+  const max = Math.max(140, Math.round(plan.proteinHigh * 1.15));
   return (
     <div className="body-protein">
       <div className="body-protein-head">
@@ -818,29 +821,31 @@ function Protein({ today, write }: { today: string; write: Write }) {
         <span
           className="body-meter-zone"
           style={{
-            left: `${(PROTEIN_LOW / max) * 100}%`,
-            width: `${((PROTEIN_HIGH - PROTEIN_LOW) / max) * 100}%`,
+            left: `${(plan.proteinLow / max) * 100}%`,
+            width: `${((plan.proteinHigh - plan.proteinLow) / max) * 100}%`,
           }}
         />
         <span
-          className={total >= PROTEIN_LOW ? "body-meter-fill is-ok" : "body-meter-fill"}
+          className={total >= plan.proteinLow ? "body-meter-fill is-ok" : "body-meter-fill"}
           style={{ width: `${Math.min(100, (total / max) * 100)}%` }}
         />
       </div>
       <div className="body-row">
-        <Button primary onClick={() => void write(foodDayOps(today, STARTER_DAY))}>
+        <Button primary onClick={() => void write(foodDayOps(today, plan.starter, plan))}>
           Load the starter day
         </Button>
         {swimDay && (
-          <Button onClick={() => void write(foodDayOps(today, addCounts(counts, SWIM_REFUEL)))}>
+          <Button
+            onClick={() => void write(foodDayOps(today, addCounts(counts, plan.swimRefuel), plan))}
+          >
             Add the swim refuel
           </Button>
         )}
-        <Button onClick={() => void write(foodDayOps(today, {}))}>Clear</Button>
-        <span className="meta">Starter day is 105 g; add a meat or tuna meal on top.</span>
+        <Button onClick={() => void write(foodDayOps(today, {}, plan))}>Clear</Button>
+        <span className="meta">Starter day is {proteinTotal(plan.starter, plan)} g.</span>
       </div>
       <ul className="body-foods">
-        {FOODS.map((item) => {
+        {plan.foods.map((item) => {
           const n = counts[item.id] ?? 0;
           return (
             <li key={item.id} className={item.gold ? "is-gold" : undefined}>
@@ -875,16 +880,16 @@ function Protein({ today, write }: { today: string; write: Write }) {
 
 // --- Weight -----------------------------------------------------------------------------------
 
-function WeightChart({ list }: { list: readonly Weighing[] }) {
+function WeightChart({ list, plan }: { list: readonly Weighing[]; plan: BodyPlan }) {
   if (list.length < 2) return null;
   const W = 520;
   const H = 160;
   const kgs = list.map((row) => row.weight_g / 1000);
-  const low = Math.floor(Math.min(WEIGHT_START_G / 1000, ...kgs) - 0.5);
-  const high = Math.ceil(Math.max(WEIGHT_GOAL_G / 1000, ...kgs) + 0.5);
+  const low = Math.floor(Math.min(plan.weightStartG / 1000, ...kgs) - 0.5);
+  const high = Math.ceil(Math.max(plan.weightGoalG / 1000, ...kgs) + 0.5);
   const x = (i: number) => 32 + (i * (W - 40)) / Math.max(1, list.length - 1);
   const y = (kg: number) => 12 + ((high - kg) * (H - 24)) / (high - low);
-  const goal = WEIGHT_GOAL_G / 1000;
+  const goal = plan.weightGoalG / 1000;
   return (
     <svg className="body-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Weight over time">
       {[low, goal, high].map((kg) => (
@@ -911,17 +916,18 @@ function WeightChart({ list }: { list: readonly Weighing[] }) {
 
 function Weight({ today, write }: { today: string; write: Write }) {
   const weights = useLiveQuery<Weighing & Record<string, string | number>>(WEIGHTS_SQL);
+  const plan = useBodyPlan();
   const list = weights.rows;
   const [date, setDate] = useState(today);
   const [kg, setKg] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const current = list.at(-1)?.weight_g ?? WEIGHT_START_G;
-  const start = list[0]?.weight_g ?? WEIGHT_START_G;
+  const current = list.at(-1)?.weight_g ?? plan.weightStartG;
+  const start = list[0]?.weight_g ?? plan.weightStartG;
   const gained = current - start;
   const advice = paceAdvice(list);
   const weeks = Math.max(0, list.length - 1);
-  const photoDue = weeks % PHOTO_EVERY_WEEKS === 0;
-  const nextPhoto = Math.ceil((weeks + 1) / PHOTO_EVERY_WEEKS) * PHOTO_EVERY_WEEKS;
+  const photoDue = weeks % plan.photoEveryWeeks === 0;
+  const nextPhoto = Math.ceil((weeks + 1) / plan.photoEveryWeeks) * plan.photoEveryWeeks;
   const add = () => {
     const grams = parseKg(kg);
     if (grams === null || grams < 30_000 || grams > 150_000) {
@@ -951,7 +957,7 @@ function Weight({ today, write }: { today: string; write: Write }) {
             {kgText(Math.abs(gained))} kg
           </strong>
           <span className="meta">
-            {kgText(Math.max(0, WEIGHT_GOAL_G - current))} kg to {kgText(WEIGHT_GOAL_G)}
+            {kgText(Math.max(0, plan.weightGoalG - current))} kg to {kgText(plan.weightGoalG)}
           </span>
         </div>
       </div>
@@ -959,20 +965,20 @@ function Weight({ today, write }: { today: string; write: Write }) {
         className="body-meter"
         role="progressbar"
         aria-label="Way to the goal weight"
-        aria-valuemin={WEIGHT_START_G / 1000}
-        aria-valuemax={WEIGHT_GOAL_G / 1000}
+        aria-valuemin={plan.weightStartG / 1000}
+        aria-valuemax={plan.weightGoalG / 1000}
         aria-valuenow={current / 1000}
       >
         <span
           className="body-meter-fill"
-          style={{ width: `${goalShare(current, WEIGHT_START_G, WEIGHT_GOAL_G) * 100}%` }}
+          style={{ width: `${goalShare(current, plan.weightStartG, plan.weightGoalG) * 100}%` }}
         />
       </div>
       <p className="meta">
-        {kgText(WEIGHT_START_G)} kg start · {kgText(WEIGHT_GOAL_G)} kg goal (stretch{" "}
-        {kgText(WEIGHT_STRETCH_G)})
+        {kgText(plan.weightStartG)} kg start · {kgText(plan.weightGoalG)} kg goal (stretch{" "}
+        {kgText(plan.weightStretchG)})
       </p>
-      <WeightChart list={list} />
+      <WeightChart list={list} plan={plan} />
       <div className={`body-advice body-advice-${advice.tone}`} role="status">
         <strong>{advice.title}</strong>
         <p>{advice.body}</p>
@@ -1021,7 +1027,7 @@ function Weight({ today, write }: { today: string; write: Write }) {
               : `Week ${weeks}: photo day.`
             : "Progress photos."}
         </strong>{" "}
-        Front and back, same spot, same light, every {PHOTO_EVERY_WEEKS} weeks.
+        Front and back, same spot, same light, every {plan.photoEveryWeeks} weeks.
         {!photoDue &&
           ` Next: week ${nextPhoto} (in ${nextPhoto - weeks} ${nextPhoto - weeks === 1 ? "week" : "weeks"}).`}
       </p>
