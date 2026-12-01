@@ -218,10 +218,13 @@ export function BarChart({
   bars,
   unit,
   ariaLabel,
+  hideAxis = false,
 }: {
   bars: Bar[];
   unit: string;
   ariaLabel: string;
+  /** No numbers on the axis (money hidden, #238); the bars still compare. */
+  hideAxis?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...bars.map((bar) => Math.max(bar.total, bar.done)));
@@ -236,8 +239,8 @@ export function BarChart({
       <div className="bars-axis" aria-hidden="true">
         {ticks.map((tick) => (
           <span key={tick} style={{ bottom: `${(tick / top) * 100}%` }}>
-            {fmt(tick)}
-            <small>{unit}</small>
+            {hideAxis ? "" : fmt(tick)}
+            {!hideAxis && <small>{unit}</small>}
           </span>
         ))}
       </div>

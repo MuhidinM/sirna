@@ -12,6 +12,14 @@ import { logicalDate } from "./kernel/dates";
 import { applyTheme, LOOK_SQL, THEME_EVENT, themeFromSetting } from "./theme/theme";
 import { SETUP_DONE_KEY } from "./features/plan/setup";
 import { CalibProvider } from "./shell/useCalib";
+import {
+  applyCachedMoneyHidden,
+  applyMoneyHidden,
+  HIDE_MONEY_SQL,
+  hiddenFromSetting,
+  useMoneyHidden,
+} from "./shell/useMoneyHidden";
+
 import { useCalendarSync } from "./shell/Calendar";
 import { Kits } from "./shell/Kits";
 import { Money } from "./shell/Money";
@@ -28,6 +36,9 @@ import { Tasks } from "./shell/Tasks";
 import { Today } from "./shell/Today";
 import { Week } from "./shell/Week";
 import { WeekCard } from "./shell/WeekCard";
+
+// Hide money before the first paint (#238).
+applyCachedMoneyHidden();
 
 /** "setup" is the first run (no sidebar); "week" is the same form later. */
 type Screen = "loading" | "setup" | Page;
@@ -145,6 +156,15 @@ export function App() {
     return () => window.removeEventListener(THEME_EVENT, paint);
   }, []);
 
+  // Hide money: the cached choice is applied before the first paint (module
+  // load); the setting confirms it.
+  const moneyHidden = useMoneyHidden();
+  useEffect(() => {
+    query<{ value_json: string }>(HIDE_MONEY_SQL)
+      .then(([row]) => applyMoneyHidden(hiddenFromSetting(row?.value_json)))
+      .catch(() => undefined);
+  }, []);
+
   // The cached look is applied before the first paint; the settings confirm it.
   useEffect(() => {
     query<{ key: string; value_json: string }>(LOOK_SQL)
@@ -239,8 +259,8 @@ export function App() {
   return (
     <div className="app-shell">
       <Nav current={screen} onGo={go} />
-      {/* Keyed by page, so each page opens at the top. */}
-      <div className="app-page" key={screen}>
+      {/* Keyed by page, so each page opens at the top; hiding money redraws it. */}
+      <div className="app-page" key={`${screen}:${moneyHidden ? "hidden" : "shown"}`}>
         {isPlanPage(screen) && <PlanTabs current={screen} onGo={go} />}
         <CantNowUndo />
         {cantNow && (

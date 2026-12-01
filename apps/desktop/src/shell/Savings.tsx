@@ -4,7 +4,7 @@ import "../theme/pages/savings.css";
 import { systemClock } from "../kernel/clock";
 import { logicalDate } from "../kernel/dates";
 import { type Op, query, transact } from "../kernel/db";
-import { formatAmount, parseAmount } from "../kernel/money";
+import { formatAmount, MONEY_MASK, moneyHidden, parseAmount } from "../kernel/money";
 import { ulid } from "../kernel/ulid";
 import {
   type AccountRow,
@@ -258,6 +258,7 @@ function GoalEditForm({
 
 /** "22.5K", "1.2M": short amounts for the milestones beside the stem. */
 function short(minor: number): string {
+  if (moneyHidden()) return MONEY_MASK;
   const birr = minor / 100;
   if (birr >= 1_000_000) return `${+(birr / 1_000_000).toFixed(1)}M`;
   if (birr >= 10_000) return `${+(birr / 1_000).toFixed(1)}K`;

@@ -323,7 +323,7 @@ export async function install(): Promise<void> {
     },
     open_cant_now: (a) => {
       const id = String(a.taskId ?? "");
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return Promise.reject(new Error("not a task id"));
+      if (!/^[A-Za-z0-9_:-]{1,64}$/.test(id)) return Promise.reject(new Error("not a task id"));
       const pending = `cantnow:${id}`;
       return store
         .write((state, emit) => {

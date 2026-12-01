@@ -47,12 +47,42 @@ export const CURRENCIES = ["ETB", "USD", "EUR", "GBP"] as const;
 const SYMBOLS: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
 
 /**
+ * Hide money (#238): while on, every amount shown in this window reads
+ * "•••• ETB". Only display text goes through formatAmount/formatWhole; an
+ * amount put in a field to edit (formatNumber) stays real.
+ */
+let hideAmounts = false;
+export const MONEY_MASK = "••••";
+/** Sent on the window whenever hiding turns on or off. */
+export const MONEY_EVENT = "sirna:money-hidden";
+
+export function setMoneyHidden(on: boolean): void {
+  if (hideAmounts === on) return;
+  hideAmounts = on;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(MONEY_EVENT));
+}
+
+export function moneyHidden(): boolean {
+  return hideAmounts;
+}
+
+/**
  * Formats minor units for display: `12,000 ETB`, with santim only when
  * non-zero (`12,000.50 ETB`). Dollars, euros and pounds take their symbol
  * (`$1,200.50`, `€50`, `£20`); any other code goes after (`1,200.50 CHF`).
  * Negative amounts get a leading minus.
  */
 export function formatAmount(santim: Santim, currency = "ETB"): string {
+  if (!Number.isSafeInteger(santim)) throw new RangeError(`Not an integer amount: ${santim}`);
+  if (hideAmounts) {
+    const mark = SYMBOLS[currency];
+    return mark ? `${mark}${MONEY_MASK}` : `${MONEY_MASK} ${currency}`.trimEnd();
+  }
+  return amountText(santim, currency);
+}
+
+/** formatAmount without the mask. */
+function amountText(santim: Santim, currency: string): string {
   if (!Number.isSafeInteger(santim)) throw new RangeError(`Not an integer amount: ${santim}`);
   const sign = santim < 0 ? "-" : "";
   const abs = Math.abs(santim);
@@ -75,5 +105,5 @@ export function formatWhole(santim: Santim, currency = "ETB"): string {
 
 /** The amount without its unit, for placeholders and short lines ("12,000", "1,200.50"). */
 export function formatNumber(santim: Santim): string {
-  return formatAmount(santim, "").trimEnd();
+  return amountText(santim, "").trimEnd();
 }

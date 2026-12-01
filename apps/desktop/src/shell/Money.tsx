@@ -5,7 +5,15 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { systemClock } from "../kernel/clock";
 import { logicalDate, showDate } from "../kernel/dates";
 import { type Op, query, transact } from "../kernel/db";
-import { CURRENCIES, formatAmount, formatNumber, formatWhole, parseAmount } from "../kernel/money";
+import {
+  CURRENCIES,
+  formatAmount,
+  formatNumber,
+  formatWhole,
+  MONEY_MASK,
+  moneyHidden,
+  parseAmount,
+} from "../kernel/money";
 import { ulid } from "../kernel/ulid";
 import {
   byDay,
@@ -224,7 +232,7 @@ interface Category extends Record<string, string> {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** An amount without its unit, for placeholders people type over ("e.g. 4,000"). */
-const birr = (minor: number) => formatNumber(minor);
+const birr = (minor: number) => (moneyHidden() ? MONEY_MASK : formatNumber(minor));
 
 /**
  * "12,400 ETB" with the unit set small, both from formatAmount(); "$1,200"
@@ -698,6 +706,7 @@ function OutByMonth({
       <BarChart
         bars={bars}
         unit="k"
+        hideAxis={moneyHidden()}
         ariaLabel={`Money out: ${bars
           .map((bar, i) => `${bar.tipTitle} ${formatAmount(i < 3 ? (totals[i] ?? 0) : out)}`)
           .join(", ")}`}

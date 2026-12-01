@@ -10,6 +10,8 @@ import { type KeyboardEvent, useEffect, useRef } from "react";
 import { markKeyedTablist, nextTab, takeKeyedTablist } from "./keys";
 import {
   IconDashboard,
+  IconEye,
+  IconEyeOff,
   IconMoney,
   IconMoon,
   IconPlan,
@@ -21,6 +23,7 @@ import {
   Logo,
 } from "./icons";
 import { transactTheme, useTheme } from "./useTheme";
+import { transactMoneyHidden, useMoneyHidden } from "./useMoneyHidden";
 export type Page =
   | "today"
   | "tasks"
@@ -106,9 +109,28 @@ export function Nav({ current, onGo }: { current: Page; onGo: (page: Page) => vo
         >
           <IconPlus size={22} />
         </button>
+        <MoneySwitch />
         <ThemeSwitch />
       </div>
     </nav>
+  );
+}
+
+/** Hide money: every amount in the app reads "•••• ETB" while on (#238). */
+function MoneySwitch() {
+  const hidden = useMoneyHidden();
+  return (
+    <button
+      type="button"
+      className="money-switch"
+      role="switch"
+      aria-checked={hidden}
+      aria-label="Hide money"
+      title={hidden ? "Money hidden · show amounts" : "Hide all amounts"}
+      onClick={() => void transactMoneyHidden(!hidden).catch(() => undefined)}
+    >
+      {hidden ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+    </button>
   );
 }
 
