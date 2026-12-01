@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
+import { BodyGlance, type BodyTab } from "./Body";
 import { systemClock } from "../kernel/clock";
 import { showDate } from "../kernel/dates";
 import { commitCapture, query, transact } from "../kernel/db";
@@ -209,7 +210,12 @@ function useMinute(): number {
 export function Today({
   onOpenMoney,
   onOpenPlan,
-}: { onOpenMoney?: (date?: string) => void; onOpenPlan?: () => void } = {}) {
+  onOpenBody,
+}: {
+  onOpenMoney?: (date?: string) => void;
+  onOpenPlan?: () => void;
+  onOpenBody?: (tab: BodyTab) => void;
+} = {}) {
   const nowMs = useNow();
   const [today, dayStart] = todayParams(nowMs);
 
@@ -345,6 +351,14 @@ export function Today({
 
           <div className="panel-row">
             <FocusWeek today={today} nowMs={minuteNow} />
+            <section className="panel" aria-labelledby="body-today-panel">
+              <PanelHead
+                id="body-today-panel"
+                title="Body today"
+                sub="Workout, protein and weight"
+              />
+              <BodyGlance today={today} onOpen={(tab) => onOpenBody?.(tab)} />
+            </section>
             <section className="panel" aria-labelledby="money">
               <PanelHead id="money" title="Money today" sub="Safe to spend and what is due" />
               <TodayMoney today={today} spentToday={spent.rows} onOpen={() => onOpenMoney?.()} />

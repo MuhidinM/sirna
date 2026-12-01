@@ -13,6 +13,7 @@ import { type Op, query, transact } from "../kernel/db";
 import { shiftDate } from "../features/plan/carry";
 import {
   addCounts,
+  bodySummary,
   CHECKS_SQL,
   checkOp,
   clearDayOps,
@@ -66,7 +67,7 @@ import { Segmented } from "./Nav";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
-type Tab = "workout" | "protein" | "weight";
+export type BodyTab = "workout" | "protein" | "weight";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -223,9 +224,9 @@ function TimerPanel({ timer }: { timer: Timer }) {
 
 // --- The page -----------------------------------------------------------------------------
 
-export function Body() {
+export function Body({ tab: opening = "workout" }: { tab?: BodyTab } = {}) {
   const today = useToday();
-  const [tab, setTab] = useState<Tab>("workout");
+  const [tab, setTab] = useState<BodyTab>(opening);
   // The day picked in the week strip; none means today (it follows the 03:00 roll).
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -242,7 +243,10 @@ export function Body() {
     <main className="page body-page">
       <div className="layout-split">
         <aside className="side" aria-label="Body today">
-          <TodayCard today={today} day={day} onTab={setTab} />
+          <section className="card body-today" aria-labelledby="body-today">
+            <PanelHead id="body-today" title="Today" sub={day.sub} />
+            <BodyGlance today={today} onOpen={setTab} />
+          </section>
           <TimerPanel timer={timer} />
         </aside>
         <div className="main">
@@ -289,59 +293,57 @@ export function Body() {
   );
 }
 
-/** The side card: today's session, protein and the last weigh-in. */
-function TodayCard({
-  today,
-  day,
-  onTab,
-}: {
-  today: string;
-  day: PlanDay;
-  onTab: (tab: Tab) => void;
-}) {
+/** The day at a glance: the session, protein and weight. On Today and the Body page. */
+export function BodyGlance({ today, onOpen }: { today: string; onOpen: (tab: BodyTab) => void }) {
   const sets = useLiveQuery<SetRow>(SETS_SQL, [today]);
   const checks = useLiveQuery<{ item: string }>(CHECKS_SQL, [today]);
   const food = useLiveQuery<{ food_id: string; servings: number }>(FOOD_SQL, [today]);
   const weights = useLiveQuery<Weighing & Record<string, string | number>>(WEIGHTS_SQL);
-  const counts = Object.fromEntries(food.rows.map((row) => [row.food_id, row.servings]));
-  const protein = proteinTotal(counts);
-  const checked = new Set(checks.rows.map((row) => row.item));
-  const main = sessionPhases(day, checked, setsByExercise(sets.rows)).find((p) => p.key === "main");
-  const last = weights.rows.at(-1);
-  const session =
-    day.type === "gym"
-      ? `${main?.done ?? 0} of ${main?.total ?? 0} sets`
-      : day.type === "swim"
-        ? checked.has("swim:refuel")
-          ? "Refuel eaten"
-          : "Swim, then refuel"
-        : "Recovery: sleep, protein, an easy walk";
+  const summary = bodySummary({
+    today,
+    checked: new Set(checks.rows.map((row) => row.item)),
+    sets: sets.rows,
+    counts: Object.fromEntries(food.rows.map((row) => [row.food_id, row.servings])),
+    weights: weights.rows,
+  });
+  const max = 140;
   return (
-    <section className="card body-today" aria-labelledby="body-today">
-      <PanelHead id="body-today" title={`Today · ${day.label}`} sub={day.sub} />
-      <ul className="body-today-rows">
-        <li>
-          <button type="button" className="link-btn" onClick={() => onTab("workout")}>
-            Workout
-          </button>
-          <span>{session}</span>
-        </li>
-        <li>
-          <button type="button" className="link-btn" onClick={() => onTab("protein")}>
-            Protein
-          </button>
-          <span>
-            {protein} of {PROTEIN_LOW}–{PROTEIN_HIGH} g
+    <ul className="body-glance">
+      <li className={summary.workoutDone ? "is-done" : undefined}>
+        <button type="button" onClick={() => onOpen("workout")}>
+          <span className="meta">{summary.type === "gym" ? "Gym" : "Today"}</span>
+          <strong>{summary.label}</strong>
+          <span>{summary.workoutDone ? `✓ ${summary.workout}` : summary.workout}</span>
+        </button>
+      </li>
+      <li className={summary.protein >= PROTEIN_LOW ? "is-done" : undefined}>
+        <button type="button" onClick={() => onOpen("protein")}>
+          <span className="meta">Protein</span>
+          <strong>
+            {summary.protein} <small>g</small>
+          </strong>
+          <span className="body-glance-meter" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, (summary.protein / max) * 100)}%` }} />
           </span>
-        </li>
-        <li>
-          <button type="button" className="link-btn" onClick={() => onTab("weight")}>
-            Weight
-          </button>
-          <span>{last ? `${kgText(last.weight_g)} kg` : "No weigh-in yet"}</span>
-        </li>
-      </ul>
-    </section>
+          <span>
+            of {PROTEIN_LOW}–{PROTEIN_HIGH} g
+          </span>
+        </button>
+      </li>
+      <li className={summary.weighInDue ? "is-due" : undefined}>
+        <button type="button" onClick={() => onOpen("weight")}>
+          <span className="meta">Weight</span>
+          <strong>{summary.weight ?? "—"}</strong>
+          <span>
+            {summary.weighInDue
+              ? "Weigh in this morning"
+              : summary.weight
+                ? "Last weigh-in"
+                : "No weigh-in yet"}
+          </span>
+        </button>
+      </li>
+    </ul>
   );
 }
 

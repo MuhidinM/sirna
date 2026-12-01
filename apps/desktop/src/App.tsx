@@ -25,7 +25,7 @@ import { Kits } from "./shell/Kits";
 import { Money } from "./shell/Money";
 import { isPlanPage, Nav, type Page, PlanTabs } from "./shell/Nav";
 import { Dashboard } from "./shell/Dashboard";
-import { Body } from "./shell/Body";
+import { Body, type BodyTab } from "./shell/Body";
 import { DayPlan } from "./shell/DayPlan";
 import { CantNow, CantNowUndo } from "./shell/CantNow";
 import { Notes } from "./shell/Notes";
@@ -142,6 +142,7 @@ export function App() {
   // Money opened from Today's blank-day question: its add form on that date.
   const [moneyFor, setMoneyFor] = useState<string | null>(null);
   // A task's Can't now asked for from the widget or the run sheet.
+  const [bodyTab, setBodyTab] = useState<BodyTab>("workout");
   const [cantNow, setCantNow] = useState<{ taskId: string; visit: number } | null>(null);
   useCalendarSync();
   usePlanHealing(screen !== "loading" && screen !== "setup");
@@ -218,6 +219,8 @@ export function App() {
   // `addFor`: Money opens its add form on that date (the blank-day question).
   const go = (page: Page, addFor: string | null = null) => {
     setRebuild(false);
+    // The sidebar opens Body on its workout; Today's card picks a tab first.
+    if (page !== "body") setBodyTab("workout");
     setMoneyFor(addFor);
     // Opening Cheat sheets from the sidebar starts with an empty search.
     if (page === "notes") setNotes((old) => ({ query: "", visit: old.visit + 1 }));
@@ -251,12 +254,19 @@ export function App() {
   else if (screen === "weekcard") page = <WeekCard onOpenDay={openDay} />;
   else if (screen === "day") page = <DayPlan date={day} onDate={setDay} />;
   else if (screen === "dashboard") page = <Dashboard />;
-  else if (screen === "body") page = <Body />;
+  else if (screen === "body") page = <Body tab={bodyTab} />;
   else if (screen === "notes")
     page = <Notes key={notes.visit} initialQuery={notes.query} onClose={home} />;
   else
     page = (
-      <Today onOpenMoney={(date) => go("money", date ?? null)} onOpenPlan={() => go("weekcard")} />
+      <Today
+        onOpenMoney={(date) => go("money", date ?? null)}
+        onOpenPlan={() => go("weekcard")}
+        onOpenBody={(tab) => {
+          setBodyTab(tab);
+          go("body");
+        }}
+      />
     );
   return (
     <div className="app-shell">

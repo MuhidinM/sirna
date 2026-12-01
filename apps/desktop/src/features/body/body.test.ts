@@ -5,6 +5,7 @@ import { applyOps } from "../../dev/tx";
 import { openTestDb } from "../../test/sqlite";
 import {
   addCounts,
+  bodySummary,
   CHECKS_SQL,
   checkOp,
   clearDayOps,
@@ -205,5 +206,41 @@ describe("the body tables", () => {
     ).run(THU);
     expect(db.prepare(ROUTINE_BLOCK_SQL).all(THU, "gym")).toEqual([{ id: "g" }]);
     expect(db.prepare(ROUTINE_BLOCK_SQL).all(THU, "swim")).toEqual([]);
+  });
+});
+
+describe("the day at a glance", () => {
+  const base = { checked: new Set<string>(), sets: [], counts: {}, weights: [] };
+  it("sums up a gym day, a swim day and a Sunday", () => {
+    expect(bodySummary({ ...base, today: THU })).toMatchObject({
+      label: "Push",
+      workout: "0 of 15 sets",
+      workoutDone: false,
+      protein: 0,
+      weight: null,
+      weighInDue: false,
+    });
+    expect(
+      bodySummary({
+        ...base,
+        today: "2026-12-01",
+        checked: new Set(["swim:refuel"]),
+        counts: STARTER_DAY,
+      }),
+    ).toMatchObject({ workout: "Refuel eaten", workoutDone: true, protein: 105 });
+    const sunday = "2026-12-06";
+    const weighed = [{ logical_date: "2026-11-29", weight_g: 60_400 }];
+    expect(bodySummary({ ...base, today: sunday, weights: weighed })).toMatchObject({
+      weight: "60.4 kg",
+      weighInDue: true,
+    });
+    expect(
+      bodySummary({
+        ...base,
+        today: sunday,
+        weights: [...weighed, { logical_date: sunday, weight_g: 60_700 }],
+      }).weighInDue,
+    ).toBe(false);
+    expect(bodySummary({ ...base, today: "2026-11-30" }).workout).toBe("Recovery day");
   });
 });
