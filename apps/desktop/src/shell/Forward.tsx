@@ -12,6 +12,7 @@ import {
   type AppliedRow,
   type BarRow,
   barsLine,
+  ensureBarTasks,
   ensureEvergreen,
   FOLLOW_ASK_SQL,
   FOLLOW_SKIP_KEY,
@@ -72,6 +73,16 @@ export function ForwardAsks({
       (ops) => transact("system", ops, "forward"),
     ).catch(() => undefined);
   }, [today]);
+  // An hours bar (Interview prep, Learning) gets its standing task (#236).
+  const goals = useLiveQuery<{ id: string }>(GOALS_SQL);
+  const goalCount = goals.rows.length;
+  useEffect(() => {
+    if (goalCount === 0) return;
+    void ensureBarTasks(
+      (sql) => query(sql),
+      (ops) => transact("system", ops, "forward"),
+    ).catch(() => undefined);
+  }, [today, goalCount]);
   return (
     <>
       <FollowAsk today={today} dayStart={dayStart} />

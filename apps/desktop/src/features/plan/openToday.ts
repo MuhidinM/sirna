@@ -48,6 +48,9 @@ export interface SetTimeRow {
   title: string;
   state: "past" | "now" | "later";
   skipped: boolean;
+  /** A routine (Quran, gym): you tick it Done or Skip, and the week counts it (#236). */
+  routine: boolean;
+  done: boolean;
 }
 
 /**
@@ -68,7 +71,34 @@ export function setTimeRows(blocks: readonly BlockRow[], nowMs: number): SetTime
       title: block.task_title ?? block.title,
       state: block.end_at <= nowMs ? "past" : block.start_at <= nowMs ? "now" : "later",
       skipped: block.status === "skipped",
+      routine: block.kind === "routine" && block.title !== "Night review",
+      done: block.status === "done",
     }));
+}
+
+/**
+ * Each routine's tally this week so far (Monday to today): done of planned,
+ * by title, so "Quran" reads "4 of 6 this week". ?1 = Monday, ?2 = today.
+ */
+export const ROUTINE_WEEK_SQL = `
+  SELECT title, SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done, COUNT(*) AS planned
+  FROM day_blocks
+  WHERE deleted_at IS NULL AND kind = 'routine' AND logical_date >= ?1 AND logical_date <= ?2
+  GROUP BY title`;
+
+/** "4 of 6 this week"; empty before the routine has a day this week. */
+export function routineTally(row: { done: number; planned: number } | undefined): string {
+  if (!row || row.planned <= 0) return "";
+  return `${row.done} of ${row.planned} this week`;
+}
+
+/** The write for a routine's Done or Skip; the same button again puts it back to planned. */
+export function routineStatus(
+  row: Pick<SetTimeRow, "done" | "skipped">,
+  pick: "done" | "skipped",
+): "done" | "skipped" | "planned" {
+  const now = row.done ? "done" : row.skipped ? "skipped" : "planned";
+  return now === pick ? "planned" : pick;
 }
 
 /** checkout.rs RUN_COUNTS_FROM_MIN: a run counts from this many focus minutes. */

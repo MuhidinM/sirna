@@ -214,6 +214,24 @@
   font-weight: 700;
 }
 
+/* Done / Skip on a routine (#236). */
+.set-time-marks {
+  display: inline-flex;
+  gap: var(--space-1);
+  flex: none;
+  font-weight: 400;
+}
+
+.set-time-marks .btn {
+  padding: 0 var(--space-2);
+  font-size: 0.85em;
+}
+
+.set-time-marks .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .today-dots {
   margin: 0 0 var(--space-2);
   letter-spacing: 0.12em;

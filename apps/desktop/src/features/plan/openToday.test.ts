@@ -16,6 +16,9 @@ import {
   RUNS_TODAY_SQL,
   runDots,
   runsTodayParams,
+  routineStatus,
+  routineTally,
+  ROUTINE_WEEK_SQL,
   setTimeRows,
 } from "./openToday";
 
@@ -187,5 +190,37 @@ describe("the next run line", () => {
     expect(nextRunText(["Login bug", "Invoice", "Kifiya"])).toBe("Next run · Login bug +2");
     expect(nextRunText(["Login bug"])).toBe("Next run · Login bug");
     expect(nextRunText([])).toBe("Nothing up next");
+  });
+});
+
+describe("routines on Today (#236)", () => {
+  it("ticks Done or Skip, and the same button puts it back", () => {
+    expect(routineStatus({ done: false, skipped: false }, "done")).toBe("done");
+    expect(routineStatus({ done: true, skipped: false }, "done")).toBe("planned");
+    expect(routineStatus({ done: true, skipped: false }, "skipped")).toBe("skipped");
+    expect(routineStatus({ done: false, skipped: true }, "skipped")).toBe("planned");
+  });
+
+  it("counts each routine's week so far", () => {
+    const db = openTestDb();
+    const add = (id: string, date: string, status: string) =>
+      db
+        .prepare(
+          `INSERT INTO day_blocks (id, logical_date, start_at, end_at, kind, title, status, created_at, updated_at)
+           VALUES (?, ?, 0, 0, 'routine', 'Quran', ?, 0, 0)`,
+        )
+        .run(id, date, status);
+    add("a", "2026-11-30", "done");
+    add("b", "2026-12-01", "skipped");
+    add("c", "2026-12-02", "planned");
+    add("old", "2026-11-29", "done");
+    const rows = db.prepare(ROUTINE_WEEK_SQL).all("2026-11-30", "2026-12-01") as {
+      title: string;
+      done: number;
+      planned: number;
+    }[];
+    expect(rows).toEqual([{ title: "Quran", done: 1, planned: 2 }]);
+    expect(routineTally(rows[0])).toBe("1 of 2 this week");
+    expect(routineTally(undefined)).toBe("");
   });
 });

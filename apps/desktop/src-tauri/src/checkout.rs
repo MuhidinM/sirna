@@ -637,7 +637,7 @@ pub fn show_run_end(app: &AppHandle, session_id: &str, starter: bool, rest: Opti
     let ask = !open.is_empty();
     let result = notify::show_styled(
         app,
-        notify::Kind::Normal,
+        notify::Kind::Important,
         notify::Style {
             tag: Some(CHECKOUT_TAG),
             long: false,
@@ -674,7 +674,7 @@ pub fn show_break(app: &AppHandle, rest: Rest) {
     let handle = app.clone();
     let result = notify::show(
         app,
-        notify::Kind::Normal,
+        notify::Kind::Important,
         &text.title,
         &text.body,
         &text.buttons,
@@ -752,7 +752,7 @@ pub fn show_break_over(app: &AppHandle) {
     let handle = app.clone();
     let result = notify::show_styled(
         app,
-        notify::Kind::Normal,
+        notify::Kind::Important,
         notify::Style {
             tag: Some(NEXT_RUN_TAG),
             long: false,

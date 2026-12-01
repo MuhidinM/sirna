@@ -16,7 +16,11 @@
 --       6 learning (learn, prep, any other task in a Forward area).
 --     While no count bar is behind this week (and at least one is set),
 --     learning comes before 3-5. A count bar is counted as shots.sql does.
---     An evergreen task is offered only as the lead.
+--     An evergreen task is offered only as the lead, except a standing
+--     hours task (Interview prep, Learning: evergreen with a forward_kind,
+--     #236), which also waits in the rest while its bar is behind this week
+--     and is not offered at all once the bar is met. Hours are counted as
+--     shots.sql counts them.
 --   0 in hand: open in a run started today (latest run first, then its lane order)
 --   1 due soon: a deadline within 2 days, soonest first (a deadline an old
 --     carry may have written, deadline_stale, is not one)
@@ -65,6 +69,25 @@ count_bars AS (
           WHERE g.kind = 'shots' OR w.kind = g.kind) AS got
   FROM forward_goals AS g
   WHERE g.deleted_at IS NULL AND g.unit = 'count'
+),
+-- Hours bars (prep, learn) still behind this week, counted as shots.sql does.
+spent AS (
+  SELECT CASE
+           WHEN t.forward_kind IN ('prep', 'learn') THEN t.forward_kind
+           WHEN t.forward_kind IS NULL AND COALESCE(t.evergreen, 0) = 0 AND a.forward = 1
+             THEN 'learn'
+         END AS kind,
+         s.minutes
+  FROM v_focus_share AS s CROSS JOIN week
+  LEFT JOIN task_items AS t ON t.id = s.task_id
+  LEFT JOIN area_items AS a ON a.id = COALESCE(s.area_id, t.area_id)
+  WHERE s.started_at >= week.w0 AND s.started_at < week.w0 + 7 * 86400000
+),
+hours_behind AS (
+  SELECT g.kind FROM forward_goals AS g
+  WHERE g.deleted_at IS NULL AND g.unit = 'minutes'
+    AND COALESCE((SELECT SUM(m.minutes) FROM spent AS m WHERE m.kind = g.kind), 0)
+        < g.weekly_target
 ),
 shots_first AS (
   SELECT NOT EXISTS (SELECT 1 FROM count_bars)
@@ -122,17 +145,21 @@ forward_ranked AS (
          CASE
            WHEN c.forward_kind = 'follow' AND c.deadline IS NOT NULL AND c.deadline <= ?1 THEN 1
            WHEN c.forward_kind = 'prep' AND (SELECT yes FROM interview_soon) THEN 2
-           WHEN c.evergreen = 1 AND (SELECT n FROM open_leads) >= 3 THEN NULL
+           WHEN c.evergreen = 1 AND c.forward_kind IS NULL AND (SELECT n FROM open_leads) >= 3
+             THEN NULL
+           WHEN c.evergreen = 1 AND c.forward_kind IS NOT NULL
+                AND c.forward_kind NOT IN (SELECT kind FROM hours_behind) THEN NULL
            -- A follow-up not yet due waits for its day.
            WHEN c.forward_kind = 'follow' AND c.deadline IS NOT NULL THEN NULL
            ELSE (CASE
-                   WHEN c.evergreen = 1 THEN 3
+                   WHEN c.evergreen = 1 AND c.forward_kind IS NULL THEN 3
                    WHEN c.forward_kind = 'apply' THEN 4
                    WHEN c.forward_kind IN ('reach', 'follow') THEN 5
                    ELSE 6
                  END) - CASE
                    WHEN (SELECT yes FROM shots_first) THEN 0
-                   WHEN c.forward_kind IN ('apply', 'reach', 'follow') OR c.evergreen = 1 THEN -1
+                   WHEN c.forward_kind IN ('apply', 'reach', 'follow')
+                        OR (c.evergreen = 1 AND c.forward_kind IS NULL) THEN -1
                    ELSE 3
                  END
          END AS f
@@ -154,6 +181,7 @@ tiered AS (
          END AS tier
   FROM candidates AS c
   WHERE c.evergreen = 0 OR c.id IN (SELECT id FROM forward_lead)
+     OR (c.forward_kind IN (SELECT kind FROM hours_behind))
 ),
 keyed AS (
   SELECT t.*,

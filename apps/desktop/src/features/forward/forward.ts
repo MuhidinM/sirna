@@ -408,3 +408,67 @@ export function forwardReserve(
   }
   return out;
 }
+
+// --- Standing hours tasks (#236) ---------------------------------------------------------
+
+/** What a standing hours task is called, and the area it prefers. */
+export const BAR_TASKS: Record<"prep" | "learn", { title: string; area: string }> = {
+  prep: { title: "Interview prep", area: "jobhunt" },
+  learn: { title: "Learning", area: "coding" },
+};
+
+/** One id per kind, so two first uses at once make one task. */
+export const barTaskId = (kind: "prep" | "learn") => `bar-task:${kind}`;
+
+/**
+ * Hours bars set (prep, learn) whose standing task was never made, and the
+ * Forward areas they can go to. One you deleted stays deleted.
+ */
+export const BAR_TASKS_NEEDED_SQL = `
+  SELECT DISTINCT g.kind FROM forward_goals AS g
+  WHERE g.deleted_at IS NULL AND g.unit = 'minutes' AND g.kind IN ('prep', 'learn')
+    AND NOT EXISTS (SELECT 1 FROM task_items AS t WHERE t.id = 'bar-task:' || g.kind)`;
+
+export const FORWARD_AREA_IDS_SQL = `
+  SELECT id FROM area_items WHERE forward = 1 AND active = 1 AND deleted_at IS NULL
+  ORDER BY priority_rank, id`;
+
+/**
+ * The standing task an hours bar works through (#236): never finished,
+ * offered in Up next while the bar is behind, its run minutes count on the
+ * bar. In the kind's own area, else the first Forward area.
+ */
+export function barTaskOps(kind: "prep" | "learn", areas: readonly string[]): Op[] {
+  const { title, area } = BAR_TASKS[kind];
+  return [
+    {
+      op: "insert",
+      table: "task_items",
+      id: barTaskId(kind),
+      values: {
+        title,
+        status: "todo",
+        area_id: areas.includes(area) ? area : (areas[0] ?? null),
+        evergreen: 1,
+        forward_kind: kind,
+        estimate_min: 30,
+        origin: "forward",
+      },
+    },
+  ];
+}
+
+/** Makes the standing task for each hours bar that has none. */
+export async function ensureBarTasks(
+  read: <T extends Record<string, string | number | null>>(sql: string) => Promise<T[]>,
+  write: (ops: Op[]) => Promise<unknown>,
+): Promise<void> {
+  const needed = await read<{ kind: string }>(BAR_TASKS_NEEDED_SQL);
+  if (needed.length === 0) return;
+  const areas = (await read<{ id: string }>(FORWARD_AREA_IDS_SQL)).map((row) => row.id);
+  const ops = needed
+    .map((row) => row.kind)
+    .filter((kind): kind is "prep" | "learn" => kind === "prep" || kind === "learn")
+    .flatMap((kind) => barTaskOps(kind, areas));
+  if (ops.length > 0) await write(ops);
+}
