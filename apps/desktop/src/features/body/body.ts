@@ -323,3 +323,58 @@ export function goalShare(currentG: number, startG: number, goalG: number): numb
   if (goalG <= startG) return 1;
   return Math.max(0, Math.min(1, (currentG - startG) / (goalG - startG)));
 }
+
+// --- The day at a glance (Today and the Body side card) -----------------------------------
+
+export interface BodySummary {
+  /** "Push", "Swim", "Rest". */
+  label: string;
+  type: PlanDay["type"];
+  /** "4 of 15 sets", "Swim, then refuel", "Recovery day". */
+  workout: string;
+  /** The gym session is finished, or the swim refuel eaten. */
+  workoutDone: boolean;
+  protein: number;
+  /** "60.4 kg", or null before the first weigh-in. */
+  weight: string | null;
+  /** Sunday with no weigh-in yet today. */
+  weighInDue: boolean;
+}
+
+export function bodySummary({
+  today,
+  checked,
+  sets,
+  counts,
+  weights,
+}: {
+  today: string;
+  checked: ReadonlySet<string>;
+  sets: readonly SetRow[];
+  counts: Readonly<Record<string, number>>;
+  weights: readonly Weighing[];
+}): BodySummary {
+  const day = planFor(today);
+  const phases = sessionPhases(day, checked, setsByExercise(sets));
+  const main = phases.find((phase) => phase.key === "main");
+  const refuelled = checked.has("swim:refuel");
+  const last = weights.at(-1);
+  return {
+    label: day.label,
+    type: day.type,
+    workout:
+      day.type === "gym"
+        ? sessionDone(phases)
+          ? "Session complete"
+          : `${main?.done ?? 0} of ${main?.total ?? 0} sets`
+        : day.type === "swim"
+          ? refuelled
+            ? "Refuel eaten"
+            : "Swim, then refuel"
+          : "Recovery day",
+    workoutDone: day.type === "gym" ? sessionDone(phases) : day.type === "swim" && refuelled,
+    protein: proteinTotal(counts),
+    weight: last ? `${kgText(last.weight_g)} kg` : null,
+    weighInDue: day.weekday === 7 && last?.logical_date !== today,
+  };
+}
