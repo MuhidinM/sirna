@@ -6,7 +6,13 @@
 import { type Op, type SqlValue } from "../../kernel/db";
 import { isoWeekday } from "../plan/carry";
 import { type BodyPlan, DEFAULT_PLAN } from "./plan";
-import { type CheckItem, type Exercise, type PlanDay } from "./program";
+import {
+  type CheckItem,
+  type Exercise,
+  NUTRIENTS,
+  type NutrientKey,
+  type PlanDay,
+} from "./program";
 
 /** The plan's day for a logical date. */
 export function planFor(date: string, plan: BodyPlan = DEFAULT_PLAN): PlanDay {
@@ -242,6 +248,50 @@ export function proteinTotal(
   plan: BodyPlan = DEFAULT_PLAN,
 ): number {
   return plan.foods.reduce((sum, food) => sum + food.protein * (counts[food.id] ?? 0), 0);
+}
+
+/** One nutrient for the day: the total of what is known, and how many eaten foods lack it. */
+export interface NutrientTotal {
+  key: NutrientKey;
+  label: string;
+  unit: string;
+  total: number;
+  target: number;
+  /** Servings eaten of foods with no value for it. */
+  unknown: number;
+}
+
+/** Every nutrient beyond protein for the day (#246). */
+export function nutrientTotals(
+  counts: Readonly<Record<string, number>>,
+  plan: BodyPlan = DEFAULT_PLAN,
+): NutrientTotal[] {
+  return NUTRIENTS.map(({ key, label, unit }) => {
+    let total = 0;
+    let unknown = 0;
+    for (const food of plan.foods) {
+      const n = counts[food.id] ?? 0;
+      if (n <= 0) continue;
+      const amount = food[key];
+      if (amount === undefined) unknown += n;
+      else total += amount * n;
+    }
+    return {
+      key,
+      label,
+      unit,
+      total: Math.round(total * 10) / 10,
+      target: plan.targets[key],
+      unknown,
+    };
+  });
+}
+
+/** "1,850" kcal, "12.5" mg: whole numbers from 100 up, one decimal below. */
+export function amountText(amount: number): string {
+  return amount >= 100
+    ? Math.round(amount).toLocaleString("en-US")
+    : String(Math.round(amount * 10) / 10);
 }
 
 /** How the day stands against the target zone (100–120 g by default). */

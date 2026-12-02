@@ -1,5 +1,5 @@
 /**
- * Settings → Body (#244): edit the Body plan. Changes stay in a draft until
+ * Body, Plan (#244, moved from Settings in #246): edit the Body plan. Changes stay in a draft until
  * Save, which writes the whole plan as one undoable setting. "Back to the
  * V-Taper plan" removes it. Logged sets keep their exercise ids, so renaming
  * an exercise keeps its history; a new exercise gets a new id.
@@ -11,7 +11,16 @@ import { transact } from "../kernel/db";
 import { ulid } from "../kernel/ulid";
 import { kgText, parseKg } from "../features/body/body";
 import { type BodyPlan, planOp, resetPlanOp } from "../features/body/plan";
-import { type CheckItem, type DayType, type Exercise, type Food } from "../features/body/program";
+import {
+  type CheckItem,
+  type DayType,
+  type Exercise,
+  type Food,
+  NUTRIENTS,
+} from "../features/body/program";
+import { ask } from "../features/ai/ask";
+import { aiUnavailable } from "../features/ai/codes";
+import { foodFromReply, NUTRITION } from "../features/body/nutrition";
 import { Button } from "./ui";
 import { useBodyPlan } from "./useBodyPlan";
 
@@ -164,6 +173,17 @@ export function BodySettings() {
               }
             />
           </label>
+        </div>
+        <div className="row">
+          {NUTRIENTS.map(({ key, label, unit }) => (
+            <NumberField
+              key={key}
+              label={`${label} a day (${unit})`}
+              value={draft.targets[key]}
+              min={0.1}
+              onChange={(amount) => edit((p) => (p.targets[key] = amount))}
+            />
+          ))}
         </div>
         {draft.proteinHigh < draft.proteinLow && (
           <p className="error">The protein range ends below where it starts.</p>
@@ -514,6 +534,65 @@ function ItemList({
   );
 }
 
+/** A decimal field that saves on blur; empty or invalid keeps the old value. */
+function NumberField({
+  label,
+  value,
+  min = 0,
+  onChange,
+}: {
+  label: string;
+  value: number | undefined;
+  min?: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="field body-set-num">
+      <span>{label}</span>
+      <input
+        key={value ?? "none"}
+        inputMode="decimal"
+        placeholder="—"
+        defaultValue={value ?? ""}
+        onBlur={(e) => {
+          const amount = Number(e.target.value.replace(",", "."));
+          if (e.target.value.trim() && Number.isFinite(amount) && amount >= min && amount !== value)
+            onChange(amount);
+        }}
+      />
+    </label>
+  );
+}
+
+/** Asks the AI for one serving of this food and fills every value (#246). */
+function FillFromAi({ food, onFill }: { food: Food; onFill: (patch: Partial<Food>) => void }) {
+  const [state, setState] = useState<"idle" | "asking" | string>("idle");
+  return (
+    <span className="body-set-tools">
+      <Button
+        disabled={state === "asking" || !food.name.trim()}
+        onClick={() => {
+          setState("asking");
+          void ask(NUTRITION, { food: `${food.name} (${food.unit})` }).then((result) => {
+            if (result.ok && result.value.known) {
+              const filled = foodFromReply(result.value, food.id);
+              onFill({
+                protein: filled.protein,
+                ai: true,
+                ...Object.fromEntries(NUTRIENTS.map(({ key }) => [key, filled[key]])),
+              });
+              setState("idle");
+            } else setState(result.ok ? "Not found as a food" : aiUnavailable(result.code));
+          });
+        }}
+      >
+        {state === "asking" ? "Asking…" : "Fill from AI"}
+      </Button>
+      {state !== "idle" && state !== "asking" && <span className="meta">{state}</span>}
+    </span>
+  );
+}
+
 function FoodList({
   plan,
   edit,
@@ -534,8 +613,9 @@ function FoodList({
   return (
     <>
       <p className="meta">
-        Protein per serving. &ldquo;Starter&rdquo; is what Load the starter day sets;
-        &ldquo;Swim&rdquo; is what the swim refuel adds.
+        Values are per serving; a food marked AI estimate came from the lookup.
+        &ldquo;Starter&rdquo; is what Load the starter day sets; &ldquo;Swim&rdquo; is what the swim
+        refuel adds.
       </p>
       <ul className="body-set-list">
         {plan.foods.map((food, i) => (
@@ -548,14 +628,6 @@ function FoodList({
               <label className="field grow">
                 <span>Serving</span>
                 <input value={food.unit} onChange={(e) => setFood(i, { unit: e.target.value })} />
-              </label>
-              <label className="field body-set-num">
-                <span>Protein (g)</span>
-                <input
-                  inputMode="numeric"
-                  value={food.protein}
-                  onChange={(e) => setFood(i, { protein: wholeOf(e.target.value, food.protein) })}
-                />
               </label>
               <Mover
                 label={food.name || "food"}
@@ -570,6 +642,22 @@ function FoodList({
                   })
                 }
               />
+            </div>
+            <div className="row">
+              <NumberField
+                label="Protein (g)"
+                value={food.protein}
+                onChange={(amount) => setFood(i, { protein: amount })}
+              />
+              {NUTRIENTS.map(({ key, label, unit }) => (
+                <NumberField
+                  key={key}
+                  label={`${label} (${unit})`}
+                  value={food[key]}
+                  onChange={(amount) => setFood(i, { [key]: amount })}
+                />
+              ))}
+              <FillFromAi food={food} onFill={(patch) => setFood(i, patch)} />
             </div>
             <div className="row">
               <label className="field grow">

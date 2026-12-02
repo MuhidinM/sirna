@@ -51,7 +51,23 @@ export interface CheckItem {
   indent?: boolean;
 }
 
-export interface Food {
+/**
+ * What a serving holds, beyond protein (#246). Units: kcal for energy, grams
+ * for carbs, fat and fiber, milligrams for iron and calcium. A food without a
+ * value counts as unknown, not as zero.
+ */
+export const NUTRIENTS = [
+  { key: "kcal", label: "Energy", unit: "kcal" },
+  { key: "carbs", label: "Carbs", unit: "g" },
+  { key: "fat", label: "Fat", unit: "g" },
+  { key: "fiber", label: "Fiber", unit: "g" },
+  { key: "iron", label: "Iron", unit: "mg" },
+  { key: "calcium", label: "Calcium", unit: "mg" },
+] as const;
+
+export type NutrientKey = (typeof NUTRIENTS)[number]["key"];
+
+export interface Food extends Partial<Record<NutrientKey, number>> {
   id: string;
   name: string;
   unit: string;
@@ -60,7 +76,22 @@ export interface Food {
   note?: string;
   /** The cheapest protein: shown first and marked. */
   gold?: boolean;
+  /** The values came from the AI (#246): an estimate you can correct. */
+  ai?: boolean;
 }
+
+/**
+ * A day's targets for a man gaining weight while training: energy above
+ * upkeep, the rest from common daily values. Change them in Body, Plan.
+ */
+export const NUTRIENT_TARGETS: Readonly<Record<NutrientKey, number>> = {
+  kcal: 2800,
+  carbs: 350,
+  fat: 80,
+  fiber: 30,
+  iron: 8,
+  calcium: 1000,
+};
 
 export const WEEK: readonly PlanDay[] = [
   { weekday: 1, short: "Mon", full: "Monday", label: "Rest", type: "rest" },
@@ -416,27 +447,120 @@ export const SWIM_PREP: readonly CheckItem[] = [
 ];
 
 export const FOODS: readonly Food[] = [
-  { id: "egg", name: "Whole egg", unit: "1 egg", protein: 6 },
-  { id: "milk", name: "Milk", unit: "1 glass (250 ml)", protein: 8 },
-  { id: "bread", name: "Bread", unit: "2 slices", protein: 6 },
-  { id: "pb", name: "Peanut butter", unit: "2 tbsp", protein: 8, note: "+200 easy calories" },
-  { id: "misir", name: "Misir wot (red lentils)", unit: "1 big serving", protein: 16 },
+  // Values per serving are typical estimates; correct them in Body, Plan.
+  {
+    id: "egg",
+    name: "Whole egg",
+    unit: "1 egg",
+    protein: 6,
+    kcal: 72,
+    carbs: 0,
+    fat: 5,
+    fiber: 0,
+    iron: 0.9,
+    calcium: 28,
+  },
+  {
+    id: "milk",
+    name: "Milk",
+    unit: "1 glass (250 ml)",
+    protein: 8,
+    kcal: 150,
+    carbs: 12,
+    fat: 8,
+    fiber: 0,
+    iron: 0.1,
+    calcium: 300,
+  },
+  {
+    id: "bread",
+    name: "Bread",
+    unit: "2 slices",
+    protein: 6,
+    kcal: 160,
+    carbs: 30,
+    fat: 2,
+    fiber: 2,
+    iron: 1.8,
+    calcium: 70,
+  },
+  {
+    id: "pb",
+    name: "Peanut butter",
+    unit: "2 tbsp",
+    protein: 8,
+    kcal: 190,
+    carbs: 7,
+    fat: 16,
+    fiber: 2,
+    iron: 0.6,
+    calcium: 15,
+    note: "+200 easy calories",
+  },
+  {
+    id: "misir",
+    name: "Misir wot (red lentils)",
+    unit: "1 big serving",
+    protein: 16,
+    kcal: 300,
+    carbs: 40,
+    fat: 9,
+    fiber: 14,
+    iron: 5,
+    calcium: 40,
+  },
   {
     id: "dinich",
     name: "Dinich wot (potatoes)",
     unit: "1 big serving",
     protein: 4,
+    kcal: 250,
+    carbs: 40,
+    fat: 9,
+    fiber: 4,
+    iron: 1.2,
+    calcium: 25,
     note: "Cheap carbs for energy",
   },
-  { id: "soy", name: "Soy chunks", unit: "50 g dry, cooked", protein: 25, gold: true },
+  {
+    id: "soy",
+    name: "Soy chunks",
+    unit: "50 g dry, cooked",
+    protein: 25,
+    kcal: 172,
+    carbs: 16,
+    fat: 0.5,
+    fiber: 6.5,
+    iron: 10,
+    calcium: 175,
+    gold: true,
+  },
   {
     id: "meat",
     name: "Beef / lamb meal",
     unit: "1 palm-sized serving",
     protein: 28,
+    kcal: 250,
+    carbs: 0,
+    fat: 15,
+    fiber: 0,
+    iron: 2.6,
+    calcium: 15,
     note: "4–6× a week",
   },
-  { id: "tuna", name: "Canned tuna", unit: "1 can", protein: 24, note: "1–3× a week" },
+  {
+    id: "tuna",
+    name: "Canned tuna",
+    unit: "1 can",
+    protein: 24,
+    kcal: 190,
+    carbs: 0,
+    fat: 10,
+    fiber: 0,
+    iron: 1.4,
+    calcium: 15,
+    note: "1–3× a week",
+  },
 ];
 
 /** The recommended starter day: 105 g before a meat or tuna meal. */

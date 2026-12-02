@@ -699,3 +699,110 @@
 .body-settings textarea {
   width: 100%;
 }
+
+/* Nutrients and the food lookup (#246). */
+.body-nutrients {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.body-nutrients li {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-3);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.body-nutrients strong {
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.body-nutrients strong small {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.body-nutrients .is-done {
+  border-color: var(--success);
+}
+
+.body-nutrients .is-done .body-glance-meter span {
+  background: var(--success);
+}
+
+.body-lookup {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px dashed var(--panel-line);
+  border-radius: var(--radius-tile);
+}
+
+.body-lookup h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.body-lookup input {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.body-found {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+/* The plan editor inside the Body page (settings.css styles it on Settings only). */
+.body-settings {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.body-settings > .setting {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-tile);
+}
+
+.body-settings .set-subhead {
+  font-weight: 700;
+  font-size: var(--text-lg);
+}
+
+.body-settings input,
+.body-settings select,
+.body-settings textarea {
+  min-height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.body-settings input[type="checkbox"] {
+  min-height: 0;
+}
+
+.body-lookup form input {
+  flex: 1;
+  min-width: 200px;
+}
