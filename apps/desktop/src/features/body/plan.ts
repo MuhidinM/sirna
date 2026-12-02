@@ -13,6 +13,9 @@ import {
   type Exercise,
   type Food,
   FOODS,
+  NUTRIENT_TARGETS,
+  NUTRIENTS,
+  type NutrientKey,
   PHOTO_EVERY_WEEKS,
   type PlanDay,
   PRE_GYM,
@@ -46,6 +49,8 @@ export interface BodyPlan {
   swimRefuel: Record<string, number>;
   proteinLow: number;
   proteinHigh: number;
+  /** Daily targets beyond protein (#246). */
+  targets: Record<NutrientKey, number>;
   weightStartG: number;
   weightGoalG: number;
   weightStretchG: number;
@@ -66,6 +71,7 @@ export const DEFAULT_PLAN: BodyPlan = {
   swimRefuel: { ...SWIM_REFUEL },
   proteinLow: PROTEIN_LOW,
   proteinHigh: PROTEIN_HIGH,
+  targets: { ...NUTRIENT_TARGETS },
   weightStartG: WEIGHT_START_G,
   weightGoalG: WEIGHT_GOAL_G,
   weightStretchG: WEIGHT_STRETCH_G,
@@ -146,6 +152,11 @@ function readFood(value: unknown): Food | null {
   };
   if (isText(value.note) && value.note) food.note = value.note;
   if (value.gold === true) food.gold = true;
+  if (value.ai === true) food.ai = true;
+  for (const { key } of NUTRIENTS) {
+    const amount = value[key];
+    if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) food[key] = amount;
+  }
   return food;
 }
 
@@ -227,6 +238,14 @@ export function readPlan(valueJson: string | null | undefined): BodyPlan {
     plan.weightStretchG = grams(saved.weightStretchG) ? saved.weightStretchG : saved.weightGoalG;
   }
   if (isWhole(saved.photoEveryWeeks, 1)) plan.photoEveryWeeks = saved.photoEveryWeeks;
+  if (isObject(saved.targets)) {
+    const targets = saved.targets;
+    for (const { key } of NUTRIENTS) {
+      const amount = targets[key];
+      if (typeof amount === "number" && Number.isFinite(amount) && amount > 0)
+        plan.targets[key] = amount;
+    }
+  }
   return plan;
 }
 

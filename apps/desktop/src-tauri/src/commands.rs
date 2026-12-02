@@ -1853,9 +1853,20 @@ fn write_away(
 
 /// The task names the AI gate accepts (plan §7.3); each is logged by name.
 /// Must list every `AiTaskId` in features/ai/task.ts (a test checks).
-const AI_TASKS: [&str; 12] = [
-    "timing", "estimate", "brief", "week", "review", "capture", "split", "money", "insight",
-    "command", "star", "report",
+const AI_TASKS: [&str; 13] = [
+    "timing",
+    "estimate",
+    "brief",
+    "week",
+    "review",
+    "capture",
+    "split",
+    "money",
+    "insight",
+    "command",
+    "star",
+    "report",
+    "nutrition",
 ];
 
 /// Sends one model request through the gate (ai.rs). The webview builds the

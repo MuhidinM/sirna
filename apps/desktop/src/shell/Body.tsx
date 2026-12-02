@@ -13,7 +13,9 @@ import { type Op, query, transact } from "../kernel/db";
 import { shiftDate } from "../features/plan/carry";
 import {
   addCounts,
+  amountText,
   bodySummary,
+  nutrientTotals,
   CHECKS_SQL,
   checkOp,
   clearDayOps,
@@ -43,15 +45,27 @@ import {
   weightOp,
   WEIGHTS_SQL,
 } from "../features/body/body";
-import { type CheckItem, type Exercise, type PlanDay } from "../features/body/program";
-import { type BodyPlan } from "../features/body/plan";
+import {
+  type CheckItem,
+  type Exercise,
+  type Food as FoodItem,
+  NUTRIENTS,
+  type NutrientKey,
+  type PlanDay,
+} from "../features/body/program";
+import { type BodyPlan, planOp } from "../features/body/plan";
 import { useBodyPlan } from "./useBodyPlan";
+import { BodySettings } from "./BodySettings";
+import { ask } from "../features/ai/ask";
+import { aiUnavailable } from "../features/ai/codes";
+import { foodFromReply, NUTRITION } from "../features/body/nutrition";
+import { ulid } from "../kernel/ulid";
 import { PanelHead } from "./kit";
 import { Segmented } from "./Nav";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
-export type BodyTab = "workout" | "protein" | "weight";
+export type BodyTab = "workout" | "food" | "weight" | "plan";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -250,8 +264,9 @@ export function Body({ tab: opening = "workout" }: { tab?: BodyTab } = {}) {
                 onChange={setTab}
                 options={[
                   { value: "workout", label: "Workout" },
-                  { value: "protein", label: "Protein" },
+                  { value: "food", label: "Food" },
                   { value: "weight", label: "Weight" },
+                  { value: "plan", label: "Plan" },
                 ]}
               />
             </header>
@@ -269,8 +284,9 @@ export function Body({ tab: opening = "workout" }: { tab?: BodyTab } = {}) {
                 timer={timer}
               />
             )}
-            {tab === "protein" && <Protein today={today} write={write} />}
+            {tab === "food" && <Food today={today} write={write} />}
             {tab === "weight" && <Weight today={today} write={write} />}
+            {tab === "plan" && <BodySettings />}
           </section>
         </div>
       </div>
@@ -304,7 +320,7 @@ export function BodyGlance({ today, onOpen }: { today: string; onOpen: (tab: Bod
         </button>
       </li>
       <li className={summary.protein >= plan.proteinLow ? "is-done" : undefined}>
-        <button type="button" onClick={() => onOpen("protein")}>
+        <button type="button" onClick={() => onOpen("food")}>
           <span className="meta">Protein</span>
           <strong>
             {summary.protein} <small>g</small>
@@ -786,9 +802,9 @@ function RestDay({ day, plan }: { day: PlanDay; plan: BodyPlan }) {
   );
 }
 
-// --- Protein ----------------------------------------------------------------------------------
+// --- Food -------------------------------------------------------------------------------------
 
-function Protein({ today, write }: { today: string; write: Write }) {
+function Food({ today, write }: { today: string; write: Write }) {
   const food = useLiveQuery<{ food_id: string; servings: number }>(FOOD_SQL, [today]);
   const counts: Record<string, number> = Object.fromEntries(
     food.rows.map((row) => [row.food_id, row.servings]),
@@ -798,6 +814,7 @@ function Protein({ today, write }: { today: string; write: Write }) {
   const status = proteinStatus(total, plan);
   const swimDay = planFor(today, plan).type === "swim";
   const max = Math.max(140, Math.round(plan.proteinHigh * 1.15));
+  const nutrients = nutrientTotals(counts, plan);
   return (
     <div className="body-protein">
       <div className="body-protein-head">
@@ -830,6 +847,31 @@ function Protein({ today, write }: { today: string; write: Write }) {
           style={{ width: `${Math.min(100, (total / max) * 100)}%` }}
         />
       </div>
+      <ul className="body-nutrients" aria-label="Nutrients today">
+        {nutrients.map((n) => {
+          const share = n.target > 0 ? n.total / n.target : 0;
+          return (
+            <li key={n.key} className={share >= 1 ? "is-done" : undefined}>
+              <span className="meta">{n.label}</span>
+              <strong>
+                {amountText(n.total)}
+                <small>
+                  {" "}
+                  / {amountText(n.target)} {n.unit}
+                </small>
+              </strong>
+              <span className="body-glance-meter" aria-hidden="true">
+                <span style={{ width: `${Math.min(100, share * 100)}%` }} />
+              </span>
+              {n.unknown > 0 && (
+                <span className="meta">
+                  {n.unknown} {n.unknown === 1 ? "serving" : "servings"} without a value
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       <div className="body-row">
         <Button primary onClick={() => void write(foodDayOps(today, plan.starter, plan))}>
           Load the starter day
@@ -842,8 +884,9 @@ function Protein({ today, write }: { today: string; write: Write }) {
           </Button>
         )}
         <Button onClick={() => void write(foodDayOps(today, {}, plan))}>Clear</Button>
-        <span className="meta">Starter day is {proteinTotal(plan.starter, plan)} g.</span>
+        <span className="meta">Starter day is {proteinTotal(plan.starter, plan)} g protein.</span>
       </div>
+      <FoodLookup today={today} plan={plan} write={write} />
       <ul className="body-foods">
         {plan.foods.map((item) => {
           const n = counts[item.id] ?? 0;
@@ -853,7 +896,10 @@ function Protein({ today, write }: { today: string; write: Write }) {
                 {item.gold && <span className="body-gold">★ Budget goldmine</span>}
                 <strong>{item.name}</strong>
                 <span className="meta">
-                  {item.unit} = {item.protein} g{item.note ? ` · ${item.note}` : ""}
+                  {item.unit} = {item.protein} g protein
+                  {item.kcal !== undefined ? ` · ${amountText(item.kcal)} kcal` : ""}
+                  {item.note ? ` · ${item.note}` : ""}
+                  {item.ai ? " · AI estimate" : ""}
                 </span>
               </div>
               <Button
@@ -875,6 +921,133 @@ function Protein({ today, write }: { today: string; write: Write }) {
         })}
       </ul>
     </div>
+  );
+}
+
+/**
+ * Type a food, the AI fills in one serving's values (#246). You see them
+ * first and can correct any number; only then is the food added to your
+ * list, and logged once when you say so.
+ */
+function FoodLookup({ today, plan, write }: { today: string; plan: BodyPlan; write: Write }) {
+  const [text, setText] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [found, setFound] = useState<FoodItem | null>(null);
+  const [note, setNote] = useState("");
+  const lookUp = () => {
+    const name = text.trim();
+    if (!name) return;
+    const known = plan.foods.find((item) => item.name.toLowerCase() === name.toLowerCase());
+    if (known) {
+      setNote(`${known.name} is already on your list.`);
+      return;
+    }
+    setAsking(true);
+    setNote("");
+    void ask(NUTRITION, { food: name }).then((result) => {
+      setAsking(false);
+      if (result.ok && result.value.known) setFound(foodFromReply(result.value, ulid()));
+      else if (result.ok)
+        setNote(`"${name}" doesn't read as a food. Try another name, or add it in Plan.`);
+      else setNote(aiUnavailable(result.code));
+    });
+  };
+  const add = (eat: boolean) => {
+    if (!found) return;
+    const next = { ...plan, foods: [...plan.foods, found] };
+    void write([planOp(next), ...(eat ? [foodOp(today, found.id, 1)] : [])]).then(() => {
+      setNote(eat ? `Added ${found.name} and logged 1.` : `Added ${found.name} to your list.`);
+      setFound(null);
+      setText("");
+    });
+  };
+  const set = (key: "protein" | NutrientKey, value: string) => {
+    const amount = Number(value);
+    if (!found || !Number.isFinite(amount) || amount < 0) return;
+    setFound({ ...found, [key]: amount });
+  };
+  return (
+    <section className="body-lookup" aria-labelledby="body-lookup">
+      <h3 id="body-lookup">Add a food</h3>
+      <form
+        className="body-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          lookUp();
+        }}
+      >
+        <input
+          className="grow"
+          aria-label="Food"
+          placeholder="avocado, banana, injera firfir…"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setFound(null);
+          }}
+        />
+        <Button primary type="submit" disabled={asking || !text.trim()}>
+          {asking ? "Looking up…" : "Look up"}
+        </Button>
+      </form>
+      {found && (
+        <div className="body-found">
+          <div className="body-row">
+            <label className="field grow">
+              <span>Food</span>
+              <input
+                value={found.name}
+                onChange={(event) => setFound({ ...found, name: event.target.value })}
+              />
+            </label>
+            <label className="field grow">
+              <span>One serving</span>
+              <input
+                value={found.unit}
+                onChange={(event) => setFound({ ...found, unit: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="body-row">
+            <label className="field body-set-num">
+              <span>Protein (g)</span>
+              <input
+                inputMode="decimal"
+                defaultValue={found.protein}
+                onBlur={(event) => set("protein", event.target.value)}
+              />
+            </label>
+            {NUTRIENTS.map(({ key, label, unit }) => (
+              <label key={key} className="field body-set-num">
+                <span>
+                  {label} ({unit})
+                </span>
+                <input
+                  inputMode="decimal"
+                  defaultValue={found[key] ?? ""}
+                  onBlur={(event) => set(key, event.target.value)}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="meta">
+            An AI estimate for a typical serving. Correct anything that looks off.
+          </p>
+          <div className="body-row">
+            <Button primary onClick={() => add(true)}>
+              Add and log 1
+            </Button>
+            <Button onClick={() => add(false)}>Add to my list</Button>
+            <Button onClick={() => setFound(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {note && (
+        <p className="meta" role="status">
+          {note}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -23,7 +23,6 @@ import { systemClock } from "../kernel/clock";
 import { CalendarStatus, syncNow } from "./Calendar";
 import {
   IconArrowRight,
-  IconBody,
   IconBolt,
   IconChart,
   IconExpand,
@@ -32,7 +31,6 @@ import {
   IconSettings,
   IconSun,
 } from "./icons";
-import { BodySettings } from "./BodySettings";
 import {
   checkPrayerSettings,
   type CityChoice,
@@ -800,7 +798,6 @@ const SECTIONS = [
   { id: "set-look", title: "Focus and look" },
   { id: "set-prayer", title: "Prayer" },
   { id: "set-forward", title: "Forward" },
-  { id: "set-body", title: "Body" },
   { id: "set-windows", title: "Windows" },
 ] as const;
 
@@ -981,10 +978,6 @@ export function Settings() {
                 sub="Weekly bars for the job hunt"
               >
                 <ForwardSettings />
-              </Section>
-
-              <Section id="set-body" icon={<IconBody size={18} />} sub="Gym, swim and diet plan">
-                <BodySettings />
               </Section>
 
               <Section
