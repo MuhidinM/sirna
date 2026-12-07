@@ -194,6 +194,27 @@ export function runRows(info: RunInfo): RunRow[] {
   return info.tasks.filter((task) => ids.includes(task.id)).map((task) => ({ task, ticked: true }));
 }
 
+/** The Up next tasks not on the sheet yet, in order: what "Add a task…" offers (#248). */
+export function addable(rows: readonly RunRow[], info: RunInfo): RunInfo["tasks"] {
+  return info.tasks.filter((task) => !rows.some((row) => row.task.id === task.id));
+}
+
+/** Adds the Up next task `id`, ticked, at the end. Unchanged when it is gone or already there. */
+export function addRowById(rows: readonly RunRow[], info: RunInfo, id: string): RunRow[] {
+  const task = addable(rows, info).find((one) => one.id === id);
+  return task ? [...rows, { task, ticked: true }] : [...rows];
+}
+
+/** Row `index` moved up (-1) or down (+1): the first ticked row starts first. */
+export function shiftRow(rows: readonly RunRow[], index: number, by: -1 | 1): RunRow[] {
+  const out = [...rows];
+  const to = index + by;
+  if (index < 0 || index >= out.length || to < 0 || to >= out.length) return out;
+  const [row] = out.splice(index, 1);
+  if (row) out.splice(to, 0, row);
+  return out;
+}
+
 /** + Add: the next Up next task not on the sheet joins, ticked. Unchanged when none is left. */
 export function addRow(rows: readonly RunRow[], info: RunInfo): RunRow[] {
   const next = info.tasks.find((task) => !rows.some((row) => row.task.id === task.id));

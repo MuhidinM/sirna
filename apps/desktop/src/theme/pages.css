@@ -561,3 +561,61 @@
   text-decoration: line-through;
   opacity: 0.6;
 }
+
+/* Changing the next run (#248). */
+.run-mine {
+  margin-left: var(--space-2);
+}
+
+.run-edit-tools {
+  display: inline-flex;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.run-edit-tools .btn {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.run-edit {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--panel-line);
+}
+
+.run-edit-found {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.run-edit-found button {
+  display: flex;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-edit-found button:hover,
+.run-edit-found button:focus-visible {
+  background: var(--raised);
+}
+
+.run-edit .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
