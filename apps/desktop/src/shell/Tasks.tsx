@@ -50,6 +50,8 @@ import { FinishBy } from "./FinishBy";
 import { IconPlus, IconSearch } from "./icons";
 import { returnsFocus, useEscapeToCancel } from "./keys";
 import { PanelHead } from "./kit";
+import { taskTimeText } from "../features/focus/taskTime";
+import { useTaskTimes } from "./useTaskTimes";
 import { type AreaColor, Button, Chip } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
 
@@ -458,6 +460,7 @@ function TaskItem({
   const [finishing, setFinishing] = useState(false);
   const [cantNow, setCantNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const times = useTaskTimes();
   const move = (to: "done" | "todo" | "someday" | "dropped") =>
     void transact("user", statusOps(row, to, systemClock.now()), `task:${row.id}`).catch(
       (failure: unknown) => setError(`Couldn't change it: ${message(failure)}`),
@@ -488,7 +491,14 @@ function TaskItem({
   const done = row.status === "done";
   const step = stepLabel(row.step_no, row.step_total);
   const late = !done && row.due_date !== null && row.due_date <= today;
+  // Focused time over every run it was in (#250).
+  const spent = taskTimeText(times.get(row.id));
   const facts = [
+    spent && (
+      <span key="spent" title="Focused time, all runs added up">
+        {spent}
+      </span>
+    ),
     split && (
       <span key="split">
         split into {row.split_steps} step{row.split_steps === 1 ? "" : "s"}

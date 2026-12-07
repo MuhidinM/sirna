@@ -68,6 +68,8 @@ import { StuckAsk, useStuck } from "./Stuck";
 import { SplitTask } from "./Today";
 import { Button } from "./ui";
 import { useLiveQuery } from "./useLiveQuery";
+import { useTaskTimes } from "./useTaskTimes";
+import { taskTimeText } from "../features/focus/taskTime";
 
 const clockFmt = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -372,6 +374,7 @@ function UpNextLine({
   const [splitting, setSplitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [cantNow, setCantNow] = useState(false);
+  const spent = taskTimeText(useTaskTimes().get(task.id));
   const done = () =>
     void transact("user", [
       {
@@ -388,6 +391,11 @@ function UpNextLine({
         <span>{task.title}</span>
       </label>
       <span className="meta">
+        {spent && (
+          <span className="task-spent" title="Focused so far, all runs added up">
+            {spent} so far
+          </span>
+        )}
         <Estimate task={task} />
         {!finishing && (
           <Button className="split-button" onClick={() => setFinishing(true)}>
@@ -615,6 +623,7 @@ export function DoneToday({ today, dayStart }: { today: string; dayStart: number
     DONE_TODAY_LIST_SQL,
     [dayStart],
   );
+  const times = useTaskTimes();
   const { label, dots } = useRuns(today, dayStart);
   return (
     <section aria-labelledby="done-today">
@@ -632,7 +641,11 @@ export function DoneToday({ today, dayStart }: { today: string; dayStart: number
                 <input type="checkbox" checked onChange={() => untick(task.id)} />
                 <span className="done">{task.title}</span>
               </label>
-              <span className="meta">{clockFmt.format(task.completed_at)}</span>
+              <span className="meta">
+                {[taskTimeText(times.get(task.id)), clockFmt.format(task.completed_at)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
             </li>
           ))}
         </ul>
