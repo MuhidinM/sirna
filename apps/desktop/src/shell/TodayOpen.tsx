@@ -13,10 +13,24 @@ import { transact } from "../kernel/db";
 import {
   endsLine,
   proposeRun,
+  RUN_MIN,
   type RunInfo,
   type RunTask,
   STARTER_MIN,
 } from "../features/focus/runPlan";
+import {
+  addTask,
+  findTasks,
+  fitNote,
+  lengthChoices,
+  longestRun,
+  moveTask,
+  OPEN_RUN_TASKS_SQL,
+  removeTask,
+  workMinutes,
+} from "../features/focus/runEdit";
+import { formatEstimate } from "../features/plan/now";
+import { shownEstimate } from "../features/tasks/estimate";
 import {
   dayStatusSql,
   type DayStatusRow,
@@ -100,25 +114,58 @@ function useRunProposal(idle: boolean): RunInfo | null {
 export function NextRun({ focus, dayStart }: { focus: FocusStatus | undefined; dayStart: number }) {
   const idle = focus !== undefined && focus.kind === null;
   const info = useRunProposal(idle);
+  const open = useLiveQuery<RunTask & Record<string, string | number | null>>(OPEN_RUN_TASKS_SQL);
   const picked = info ? proposeRun(info.tasks, info.minutes) : [];
-  const tasks = info ? info.tasks.filter((task) => picked.includes(task.id)) : [];
+  // Your changes to Sirna's proposal (#248); none means Sirna's pick.
+  const [chosen, setChosen] = useState<string[] | null>(null);
+  const [length, setLength] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const start = (ids: readonly string[], minutes: number) => {
+
+  const known = new Map<string, RunTask>();
+  for (const task of [...open.rows, ...(info?.tasks ?? [])]) known.set(task.id, task);
+  // A task done or moved elsewhere drops out of your pick.
+  const tasks = (chosen ?? picked).flatMap((id) => {
+    const task = known.get(id);
+    return task ? [task] : [];
+  });
+  const now = systemClock.now();
+  const longest = info ? longestRun(info, now) : RUN_MIN;
+  const minutes = Math.max(1, Math.min(length ?? info?.minutes ?? RUN_MIN, longest));
+  const ends = info
+    ? length === null
+      ? endsLine(info)
+      : endsLine({
+          minutes,
+          ends_at: now + minutes * 60_000,
+          anchor: minutes >= longest ? info.anchor : null,
+        })
+    : "";
+  const change = (next: string[]) => {
+    setChosen(next);
     setProblem(null);
-    startRun(ids, minutes).catch((error: unknown) => setProblem(String(error)));
+  };
+  const reset = () => {
+    setChosen(null);
+    setLength(null);
+    setEditing(false);
+  };
+  const start = (ids: readonly string[], runMinutes: number) => {
+    setProblem(null);
+    startRun(ids, runMinutes)
+      .then(reset)
+      .catch((error: unknown) => setProblem(String(error)));
   };
   const canStart = idle && tasks.length > 0 && info !== null;
+  const ids = tasks.map((task) => task.id);
 
-  // Enter on the page starts the proposed run (nothing else focused).
+  // Enter on the page starts the run as shown (nothing else focused).
   useEffect(() => {
-    if (!canStart || !info) return;
+    if (!canStart) return;
     const onKey = (event: KeyboardEvent) => {
       if (!enterStartsRun(event, document.activeElement, true)) return;
       event.preventDefault();
-      start(
-        tasks.map((task) => task.id),
-        info.minutes,
-      );
+      start(ids, minutes);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -132,42 +179,93 @@ export function NextRun({ focus, dayStart }: { focus: FocusStatus | undefined; d
         <FocusPanel status={focus} />
       ) : !info ? (
         <p className="meta">Reading Up next…</p>
-      ) : tasks.length === 0 ? (
-        <p className="empty">Nothing up next. Capture a task, or take the time.</p>
+      ) : tasks.length === 0 && !editing ? (
+        <div className="panel today-run-card">
+          <p className="empty">Nothing up next. Capture a task, or pick one.</p>
+          <Button onClick={() => setEditing(true)}>Pick tasks…</Button>
+        </div>
       ) : (
         <div className="panel today-run-card">
-          <p className="meta today-run-ends">{endsLine(info)}</p>
+          <p className="meta today-run-ends">
+            {ends}
+            {chosen !== null && <span className="chip run-mine">Your pick</span>}
+          </p>
           <ul className="today-run-tasks" aria-label="Tasks in the next run">
-            {tasks.map((task) => (
-              <RunTaskLine key={task.id} task={task} />
+            {tasks.map((task, index) => (
+              <li key={task.id}>
+                <span className="grow">{task.title}</span>
+                {task.area && <span className="meta">{task.area}</span>}
+                {editing && (
+                  <span className="run-edit-tools">
+                    <Button
+                      aria-label={`Move ${task.title} up`}
+                      disabled={index === 0}
+                      onClick={() => change(moveTask(ids, index, -1))}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      aria-label={`Move ${task.title} down`}
+                      disabled={index === tasks.length - 1}
+                      onClick={() => change(moveTask(ids, index, 1))}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      aria-label={`Take ${task.title} out of the run`}
+                      onClick={() => change(removeTask(ids, task.id))}
+                    >
+                      ✕
+                    </Button>
+                  </span>
+                )}
+              </li>
             ))}
           </ul>
+          {editing && (
+            <RunEditor
+              upNext={info.tasks}
+              open={open.rows}
+              taken={ids}
+              onAdd={(id) => change(addTask(ids, id))}
+              lengths={lengthChoices(longest)}
+              minutes={minutes}
+              onLength={setLength}
+              note={fitNote(workMinutes(tasks), minutes)}
+            />
+          )}
           <div className="row">
             <Button
               primary
+              disabled={tasks.length === 0}
               title="Enter starts it from anywhere on Today"
-              onClick={() =>
-                start(
-                  tasks.map((task) => task.id),
-                  info.minutes,
-                )
-              }
+              onClick={() => start(ids, minutes)}
             >
               Start <kbd>⏎</kbd>
             </Button>
             <Button
               title="A short run when starting is the hard part"
-              onClick={() =>
-                start(
-                  tasks.slice(0, 1).map((task) => task.id),
-                  STARTER_MIN,
-                )
-              }
+              disabled={tasks.length === 0}
+              onClick={() => start(ids.slice(0, 1), STARTER_MIN)}
             >
               {STARTER_MIN} min
             </Button>
-            <Button className="btn-ghost" onClick={() => void startFocus(null)}>
-              Swap…
+            {editing ? (
+              <Button onClick={() => setEditing(false)}>Done</Button>
+            ) : (
+              <Button onClick={() => setEditing(true)}>Change…</Button>
+            )}
+            {(chosen !== null || length !== null) && (
+              <Button className="btn-ghost" onClick={reset}>
+                Sirna&apos;s pick
+              </Button>
+            )}
+            <Button
+              className="btn-ghost"
+              title="The run sheet: focus kit, intention and Do not disturb"
+              onClick={() => void startFocus(null)}
+            >
+              Sheet…
             </Button>
           </div>
           {problem && (
@@ -181,12 +279,80 @@ export function NextRun({ focus, dayStart }: { focus: FocusStatus | undefined; d
   );
 }
 
-function RunTaskLine({ task }: { task: RunTask }) {
+/** Changing the run (#248): add any open task, and pick how long it runs. */
+function RunEditor({
+  upNext,
+  open,
+  taken,
+  onAdd,
+  lengths,
+  minutes,
+  onLength,
+  note,
+}: {
+  upNext: readonly RunTask[];
+  open: readonly RunTask[];
+  taken: readonly string[];
+  onAdd: (id: string) => void;
+  lengths: readonly number[];
+  minutes: number;
+  onLength: (minutes: number) => void;
+  note: string | null;
+}) {
+  const [text, setText] = useState("");
+  const found = findTasks(upNext, open, taken, text);
   return (
-    <li>
-      <span className="grow">{task.title}</span>
-      {task.area && <span className="meta">{task.area}</span>}
-    </li>
+    <div className="run-edit">
+      <label className="field">
+        <span>Add a task</span>
+        <input
+          type="search"
+          placeholder="Type to find any open task"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            const first = found[0];
+            if (event.key === "Enter" && first) {
+              event.preventDefault();
+              onAdd(first.id);
+              setText("");
+            }
+          }}
+        />
+      </label>
+      <ul className="run-edit-found" aria-label="Tasks you can add">
+        {found.length === 0 ? (
+          <li className="meta">No open task matches.</li>
+        ) : (
+          found.map((task) => (
+            <li key={task.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  onAdd(task.id);
+                  setText("");
+                }}
+              >
+                <span className="grow">+ {task.title}</span>
+                <span className="meta">
+                  {task.area ? `${task.area} · ` : ""}
+                  {formatEstimate(shownEstimate(task).minutes)}
+                </span>
+              </button>
+            </li>
+          ))
+        )}
+      </ul>
+      <div className="row" role="group" aria-label="Run length">
+        <span className="meta">Length</span>
+        {lengths.map((option) => (
+          <Button key={option} aria-pressed={option === minutes} onClick={() => onLength(option)}>
+            {option} min
+          </Button>
+        ))}
+      </div>
+      {note && <p className="meta">{note}</p>}
+    </div>
   );
 }
 

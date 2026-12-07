@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { type RunInfo } from "../features/focus/runPlan";
 import {
   actionsLine,
+  addable,
   addRow,
+  addRowById,
   blockLabel,
   choices,
   confirmText,
@@ -19,6 +21,7 @@ import {
   runName,
   runningBlock,
   runRows,
+  shiftRow,
   type SetupInfo,
   type SheetBlock,
   shortName,
@@ -193,6 +196,18 @@ describe("a run from Up next (T-087)", () => {
     expect(runArea([row("Job A"), row(null)])).toBeUndefined();
     expect(runArea([row("Job A", false)])).toBeUndefined();
     expect(runArea([])).toBeUndefined();
+  });
+
+  it("adds any Up next task and reorders the rows (#248)", () => {
+    const rows = runRows(run);
+    expect(addable(rows, run).map((t) => t.id)).toEqual(["Invoice", "Read"]);
+    const withRead = addRowById(rows, run, "Read");
+    expect(withRead.map((row) => row.task.id)).toEqual(["Kifiya", "Login bug", "Read"]);
+    expect(addRowById(withRead, run, "Read")).toHaveLength(3);
+    expect(addRowById(withRead, run, "gone")).toHaveLength(3);
+    const moved = shiftRow(withRead, 2, -1);
+    expect(tickedIds(moved)).toEqual(["Kifiya", "Read", "Login bug"]);
+    expect(shiftRow(moved, 0, -1)).toEqual(moved);
   });
 
   it("ticks the tasks that fill the run; unticked rows stay; + Add takes the next", () => {

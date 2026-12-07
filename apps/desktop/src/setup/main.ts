@@ -31,22 +31,24 @@ import "../theme/tokens.css";
 import "./setup.css";
 import {
   actionsLine,
-  addRow,
+  addable,
+  addRowById,
   choices,
   confirmText,
   defaultChoice,
   enterStarts,
   type Kit,
+  liveRows,
   moveRow,
   OTHER,
   rowMeta,
   RUN,
   runArea,
   runName,
-  liveRows,
   type RunRow,
   runRows,
   type SetupInfo,
+  shiftRow,
   startProblem,
   type Target,
   targetOf,
@@ -75,7 +77,7 @@ const message = document.querySelector<HTMLElement>("#setup-message");
 const runBox = document.querySelector<HTMLElement>("#setup-run");
 const runEnds = document.querySelector<HTMLElement>("#setup-run-ends");
 const runList = document.querySelector<HTMLUListElement>("#setup-run-rows");
-const runAdd = document.querySelector<HTMLButtonElement>("#setup-run-add");
+const runAdd = document.querySelector<HTMLSelectElement>("#setup-run-add");
 const starter = document.querySelector<HTMLButtonElement>("#setup-run-starter");
 const keys = document.querySelector<HTMLElement>("#setup-keys");
 const startButton = document.querySelector<HTMLButtonElement>(".setup-start");
@@ -249,7 +251,25 @@ function renderRun(focusIndex?: number) {
   if (title) title.textContent = runName(rows);
   if (minutes) minutes.textContent = `${run.minutes} min`;
   if (runEnds) runEnds.textContent = endsLine(run);
-  if (runAdd) runAdd.disabled = rows.length >= run.tasks.length;
+  if (runAdd) {
+    // "Add a task…": any Up next task not on the sheet (#248), not only the next one.
+    const left = addable(rows, run);
+    const head = Object.assign(document.createElement("option"), {
+      value: "",
+      textContent: left.length > 0 ? "+ Add a task…" : "Nothing left to add",
+    });
+    runAdd.replaceChildren(
+      head,
+      ...left.map((task) =>
+        Object.assign(document.createElement("option"), {
+          value: task.id,
+          textContent: task.title,
+        }),
+      ),
+    );
+    runAdd.value = "";
+    runAdd.disabled = left.length === 0;
+  }
   runList?.replaceChildren(
     ...rows.map((row, index) => {
       const item = document.createElement("li");
@@ -274,11 +294,38 @@ function renderRun(focusIndex?: number) {
         textContent: rowMeta(row.task),
       });
       label.append(box, name, meta);
-      item.append(label, cantNowButton(row.task.id, row.task.title));
+      item.append(
+        label,
+        orderButton("↑", `Move ${row.task.title} up`, index, -1, index === 0),
+        orderButton("↓", `Move ${row.task.title} down`, index, 1, index === rows.length - 1),
+        cantNowButton(row.task.id, row.task.title),
+      );
       return item;
     }),
   );
   if (focusIndex !== undefined) focusRow(focusIndex);
+}
+
+/** ↑ or ↓ on a row (#248): the first ticked row starts first. */
+function orderButton(
+  text: string,
+  label: string,
+  index: number,
+  by: -1 | 1,
+  disabled: boolean,
+): HTMLButtonElement {
+  const button = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "setup-run-cant",
+    textContent: text,
+    disabled,
+  });
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", () => {
+    rows = shiftRow(rows, index, by);
+    renderRun(index + by);
+  });
+  return button;
 }
 
 /**
@@ -554,9 +601,9 @@ document
   ?.addEventListener("click", () => void answerCheckout("none"));
 document.querySelector("#setup-checkout-some")?.addEventListener("click", someCheckout);
 
-runAdd?.addEventListener("click", () => {
-  if (!run) return;
-  rows = addRow(rows, run);
+runAdd?.addEventListener("change", () => {
+  if (!run || !runAdd.value) return;
+  rows = addRowById(rows, run, runAdd.value);
   renderRun(rows.length - 1);
   void showRunKit();
 });
