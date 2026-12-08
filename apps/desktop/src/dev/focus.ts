@@ -43,6 +43,8 @@ export interface Lane {
   closed_ms: number;
   /** When its latest span ended in a pause (null while running, done or never started). */
   paused_since: number | null;
+  /** Stopped by the run's Pause, not by you (#252): Resume starts it again. */
+  held?: boolean;
 }
 
 export const wallMs = (lane: Lane, now: number) =>
@@ -128,6 +130,8 @@ export type Effect =
   | { type: "already_focusing" }
   | { type: "past_hard_stop" }
   | { type: "span_open"; session_id: string; task_id: string; at: number }
+  | { type: "pause_start"; session_id: string; at: number }
+  | { type: "pause_end"; session_id: string; at: number }
   | { type: "span_close"; session_id: string; task_id: string; at: number; end: "done" | "pause" }
   | { type: "lane_removed"; session_id: string; task_id: string }
   | { type: "task_done"; session_id: string; task_id: string; at: number }
@@ -180,19 +184,26 @@ function handleAwake(machine: Machine, event: Event, now: number): Effect[] {
       const session = machine.current;
       if (session && session.kind === "focus" && session.paused_at === null) {
         session.paused_at = now;
-        return [{ type: "save", session: snapshot(session) }];
+        // The running lanes stop with the clock; Resume starts the same ones (#252).
+        const effects: Effect[] = [{ type: "pause_start", session_id: session.id, at: now }];
+        for (const l of session.lanes)
+          if (stopRunning(l, now)) {
+            l.held = true;
+            effects.push({
+              type: "span_close",
+              session_id: session.id,
+              task_id: l.task_id,
+              at: now,
+              end: "pause",
+            });
+          }
+        effects.push({ type: "save", session: snapshot(session) });
+        return effects;
       }
       return [];
     }
-    case "resume": {
-      const session = machine.current;
-      if (session && session.paused_at !== null) {
-        session.paused_ms += now - session.paused_at;
-        session.paused_at = null;
-        return [{ type: "save", session: snapshot(session) }];
-      }
-      return [];
-    }
+    case "resume":
+      return resume(machine, now);
     case "stop": {
       const session = machine.current;
       machine.current = null;
@@ -267,6 +278,24 @@ export function refreshDone(conn: Conn, machine: Machine) {
   }
 }
 
+/** Resume: the clock goes on and the lanes the Pause held run again (#252). */
+function resume(machine: Machine, now: number): Effect[] {
+  const session = machine.current;
+  if (!session || session.paused_at === null) return [];
+  session.paused_ms += now - session.paused_at;
+  session.paused_at = null;
+  const effects: Effect[] = [{ type: "pause_end", session_id: session.id, at: now }];
+  for (const l of session.lanes)
+    if (l.held && !l.done) {
+      l.held = false;
+      l.running_since = now;
+      l.paused_since = null;
+      effects.push({ type: "span_open", session_id: session.id, task_id: l.task_id, at: now });
+    }
+  effects.push({ type: "save", session: snapshot(session) });
+  return effects;
+}
+
 function lane(
   machine: Machine,
   event: Extract<
@@ -281,6 +310,9 @@ function lane(
   const find = (taskId: string) => session.lanes.find((l) => l.task_id === taskId);
   switch (event.type) {
     case "lane_start": {
+      // ▶ while the run is paused resumes the run first.
+      if (session.paused_at !== null)
+        return [...resume(machine, now), ...lane(machine, event, now)];
       const found = find(event.task_id);
       if (!found || found.done || found.running_since !== null) return [];
       found.running_since = now;
@@ -289,6 +321,12 @@ function lane(
     }
     case "lane_pause": {
       const found = find(event.task_id);
+      // ⏸ on a lane the run's Pause held: it stays paused on Resume.
+      if (found?.held) {
+        found.held = false;
+        found.paused_since = session.paused_at;
+        return [{ type: "save", session: snapshot(session) }];
+      }
       if (!found || !stopRunning(found, now)) return [];
       found.paused_since = now;
       return [{ type: "span_close", session_id, task_id: event.task_id, at: now, end: "pause" }];
@@ -546,6 +584,10 @@ export function applyDb(conn: Conn, effects: readonly Effect[]) {
          WHERE session_id = ? AND end_at IS NULL`,
         [effect.at, effect.id],
       );
+      conn.run(
+        "UPDATE focus_pauses SET end_at = MAX(start_at, ?) WHERE session_id = ? AND end_at IS NULL",
+        [effect.at, effect.id],
+      );
       finishRun(conn, effect.id);
       onClose(conn, effect.id, effect.at);
     } else if (effect.type === "continued") {
@@ -556,6 +598,16 @@ export function applyDb(conn: Conn, effects: readonly Effect[]) {
         effect.task_id,
         effect.at,
       ]);
+    } else if (effect.type === "pause_start") {
+      conn.run("INSERT OR IGNORE INTO focus_pauses (session_id, start_at) VALUES (?, ?)", [
+        effect.session_id,
+        effect.at,
+      ]);
+    } else if (effect.type === "pause_end") {
+      conn.run(
+        "UPDATE focus_pauses SET end_at = MAX(start_at, ?) WHERE session_id = ? AND end_at IS NULL",
+        [effect.at, effect.session_id],
+      );
     } else if (effect.type === "span_close") {
       conn.run(
         `UPDATE focus_lane_spans SET end_at = MAX(start_at, ?), end_kind = ?
@@ -930,6 +982,14 @@ export function restore(conn: Conn, now: number): Machine {
         : current.id.endsWith("-break")
           ? loadLanes(conn, current.id.slice(0, -"-break".length), false)
           : [];
+    // A lane whose last span ended when the run was paused was held by that Pause (#252).
+    const pausedAt = current.paused_at;
+    if (current.kind === "focus" && pausedAt !== null)
+      for (const l of current.lanes)
+        if (!l.done && l.paused_since === pausedAt) {
+          l.held = true;
+          l.paused_since = null;
+        }
     if (open?.named !== null && open?.named !== undefined) current.title = String(open.named);
     else if (current.lanes.length > 0) current.title = runTitle(current.lanes);
   }
