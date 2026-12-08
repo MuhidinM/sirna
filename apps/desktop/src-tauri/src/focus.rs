@@ -78,6 +78,8 @@ pub struct Lane {
     /// When its latest span ended in a pause (None while running, done or
     /// never started): the widget asks "AI done?" after a while (T-085).
     pub paused_since: Option<i64>,
+    /// Stopped by the run's Pause, not by you (#252): Resume starts it again.
+    pub held: bool,
 }
 
 impl Lane {
@@ -210,6 +212,7 @@ impl Session {
                 running_since: None,
                 closed_ms: if keep_time { lane.closed_ms } else { 0 },
                 paused_since: None,
+                held: false,
                 ..lane.clone()
             })
             .collect()
@@ -320,6 +323,15 @@ pub enum Effect {
         session_id: String,
         task_id: String,
     },
+    /// The run was paused (#252): this time goes to no task.
+    PauseStart {
+        session_id: String,
+        at: i64,
+    },
+    PauseEnd {
+        session_id: String,
+        at: i64,
+    },
     /// Marks the task done through the logged, undoable path (tasks.rs).
     TaskDone {
         session_id: String,
@@ -427,6 +439,12 @@ impl Machine {
         let find = |lanes: &[Lane], task_id: &str| lanes.iter().position(|l| l.task_id == task_id);
         match event {
             Event::LaneStart { task_id } => {
+                // ▶ while the run is paused resumes the run first (#252).
+                if session.paused_at.is_some() {
+                    let mut effects = self.resume(now);
+                    effects.extend(self.lane(Event::LaneStart { task_id }, now));
+                    return effects;
+                }
                 let Some(index) = find(&session.lanes, &task_id) else {
                     return vec![];
                 };
@@ -446,6 +464,13 @@ impl Machine {
                 let Some(index) = find(&session.lanes, &task_id) else {
                     return vec![];
                 };
+                // ⏸ on a lane the run's Pause held: it stays paused on Resume.
+                if session.lanes[index].held {
+                    let lane = &mut session.lanes[index];
+                    lane.held = false;
+                    lane.paused_since = session.paused_at;
+                    return vec![Effect::Save(session.clone())];
+                }
                 if !session.lanes[index].stop_running(now) {
                     return vec![];
                 }
@@ -476,6 +501,7 @@ impl Machine {
                 }
                 lane.done = true;
                 lane.paused_since = None;
+                lane.held = false;
                 effects.push(Effect::TaskDone {
                     session_id,
                     task_id,
@@ -492,6 +518,7 @@ impl Machine {
                 lane.running_since = None;
                 lane.closed_ms = 0;
                 lane.paused_since = None;
+                lane.held = false;
                 session.lanes.push(lane);
                 session.follow_first_lane(&title_before);
                 vec![Effect::Save(session.clone())]
@@ -670,7 +697,25 @@ impl Machine {
         match &mut self.current {
             Some(session) if session.kind == Kind::Focus && session.paused_at.is_none() => {
                 session.paused_at = Some(now);
-                vec![Effect::Save(session.clone())]
+                // The running lanes stop with the clock (#252): no lane counts
+                // time while you are away. Resume starts the same ones again.
+                let mut effects = vec![Effect::PauseStart {
+                    session_id: session.id.clone(),
+                    at: now,
+                }];
+                for lane in &mut session.lanes {
+                    if lane.stop_running(now) {
+                        lane.held = true;
+                        effects.push(Effect::SpanClose {
+                            session_id: session.id.clone(),
+                            task_id: lane.task_id.clone(),
+                            at: now,
+                            end: SpanEnd::Pause,
+                        });
+                    }
+                }
+                effects.push(Effect::Save(session.clone()));
+                effects
             }
             _ => vec![],
         }
@@ -681,7 +726,24 @@ impl Machine {
             Some(session) if session.paused_at.is_some() => {
                 let paused_at = session.paused_at.take().unwrap_or(now);
                 session.paused_ms += now - paused_at;
-                vec![Effect::Save(session.clone())]
+                let mut effects = vec![Effect::PauseEnd {
+                    session_id: session.id.clone(),
+                    at: now,
+                }];
+                for lane in &mut session.lanes {
+                    if lane.held && !lane.done {
+                        lane.held = false;
+                        lane.running_since = Some(now);
+                        lane.paused_since = None;
+                        effects.push(Effect::SpanOpen {
+                            session_id: session.id.clone(),
+                            task_id: lane.task_id.clone(),
+                            at: now,
+                        });
+                    }
+                }
+                effects.push(Effect::Save(session.clone()));
+                effects
             }
             _ => vec![],
         }
@@ -1022,11 +1084,30 @@ fn apply_db(conn: &Connection, effects: &[Effect]) -> rusqlite::Result<()> {
                      WHERE session_id = ?1 AND end_at IS NULL",
                     params![id, at],
                 )?;
+                // A run stopped while paused: its pause ends with it.
+                conn.execute(
+                    "UPDATE focus_pauses SET end_at = MAX(start_at, ?2)
+                     WHERE session_id = ?1 AND end_at IS NULL",
+                    params![id, at],
+                )?;
                 finish_run(conn, id)?;
                 crate::checkout::on_close(conn, id, *at)?;
             }
             Effect::Continued { run_id, at } => {
                 crate::checkout::continued(conn, run_id, *at)?;
+            }
+            Effect::PauseStart { session_id, at } => {
+                conn.execute(
+                    "INSERT OR IGNORE INTO focus_pauses (session_id, start_at) VALUES (?1, ?2)",
+                    params![session_id, at],
+                )?;
+            }
+            Effect::PauseEnd { session_id, at } => {
+                conn.execute(
+                    "UPDATE focus_pauses SET end_at = MAX(start_at, ?2)
+                     WHERE session_id = ?1 AND end_at IS NULL",
+                    params![session_id, at],
+                )?;
             }
             Effect::SpanOpen {
                 session_id,
@@ -1169,6 +1250,7 @@ pub fn lane_for(conn: &Connection, task_id: &str, position: i64) -> rusqlite::Re
                 done: row.get(3)?,
                 closed_ms: 0,
                 paused_since: None,
+                held: false,
             })
         },
     )
@@ -1435,7 +1517,18 @@ pub fn restore(conn: &Connection, now: i64) -> rusqlite::Result<Machine> {
     let open = match open {
         Some((mut session, named)) => {
             session.lanes = match (session.kind, session.id.strip_suffix("-break")) {
-                (Kind::Focus, _) => load_lanes(conn, &session.id, true)?,
+                (Kind::Focus, _) => {
+                    let mut lanes = load_lanes(conn, &session.id, true)?;
+                    if let Some(paused_at) = session.paused_at {
+                        for lane in &mut lanes {
+                            if !lane.done && lane.paused_since == Some(paused_at) {
+                                lane.held = true;
+                                lane.paused_since = None;
+                            }
+                        }
+                    }
+                    lanes
+                }
                 (_, Some(before)) => load_lanes(conn, before, false)?,
                 _ => Vec::new(),
             };
@@ -1508,6 +1601,7 @@ fn load_lanes(conn: &Connection, session_id: &str, live: bool) -> rusqlite::Resu
                 running_since: if live { row.get(6)? } else { None },
                 closed_ms: row.get(7)?,
                 paused_since: if live { row.get(8)? } else { None },
+                held: false,
             })
         })?
         .collect()
@@ -1557,7 +1651,11 @@ fn changed_tables(effects: &[Effect]) -> Vec<&'static str> {
                 add("focus_run_tasks");
                 add("focus_lane_spans");
             }
-            Effect::SpanOpen { .. } | Effect::SpanClose { .. } | Effect::LaneRemoved { .. } => {
+            Effect::SpanOpen { .. }
+            | Effect::SpanClose { .. }
+            | Effect::LaneRemoved { .. }
+            | Effect::PauseStart { .. }
+            | Effect::PauseEnd { .. } => {
                 add("focus_run_tasks");
                 add("focus_lane_spans");
             }
@@ -3360,5 +3458,94 @@ mod tests {
         crate::checkout::continued(&conn, "r1", T0 + minutes(11)).expect("continued");
         assert_eq!(crate::checkout::pending(&conn).expect("pending"), None);
         assert_eq!(checkout_of(&conn, "r1").1.as_deref(), Some("continued"));
+    }
+
+    /// Each task's share of run r1 from v_focus_share, in minutes.
+    fn shares(conn: &Connection) -> Vec<(String, f64)> {
+        conn.prepare(
+            "SELECT task_id, ROUND(minutes, 2) FROM v_focus_share WHERE session_id = 'r1' ORDER BY task_id",
+        )
+        .expect("prepare")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows")
+    }
+
+    #[test]
+    fn pausing_the_run_pauses_its_running_lanes_and_resume_restarts_them() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        // a starts with the run; b is started at 5; c never runs.
+        start_run(&conn, &mut m, &["a", "b", "c"], 30);
+        step(&conn, &mut m, lane("b"), T0 + minutes(5));
+        step(&conn, &mut m, Event::Pause, T0 + minutes(10));
+        let paused = status(&m, T0 + minutes(25));
+        assert!(paused.lanes.iter().all(|l| !l.running), "{paused:?}");
+        // Held by the run's pause: no "AI done?" reminder, and no time while away.
+        assert!(
+            paused.lanes.iter().all(|l| l.paused_min.is_none()),
+            "{paused:?}"
+        );
+        assert_eq!(paused.lanes[0].wall_min, 10);
+        step(&conn, &mut m, Event::Resume, T0 + minutes(30));
+        let resumed = status(&m, T0 + minutes(31));
+        let running: Vec<bool> = resumed.lanes.iter().map(|l| l.running).collect();
+        assert_eq!(running, vec![true, true, false]);
+        step(&conn, &mut m, Event::Stop, T0 + minutes(40));
+        // Focus time 20 min: a alone 0-5 (5), with b 5-10 (2.5 each) and 30-40 (5 each).
+        // The 20 paused minutes go to nobody, c gets nothing.
+        assert_eq!(
+            shares(&conn),
+            vec![("a".into(), 12.5), ("b".into(), 7.5), ("c".into(), 0.0)]
+        );
+    }
+
+    #[test]
+    fn a_lane_you_paused_stays_paused_when_the_run_resumes() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a", "b"], 30);
+        step(&conn, &mut m, lane("b"), T0 + minutes(1));
+        // You pause a yourself; then the run pauses; then you pause b while it is held.
+        step(
+            &conn,
+            &mut m,
+            Event::LanePause {
+                task_id: "a".into(),
+            },
+            T0 + minutes(5),
+        );
+        step(&conn, &mut m, Event::Pause, T0 + minutes(10));
+        step(
+            &conn,
+            &mut m,
+            Event::LanePause {
+                task_id: "b".into(),
+            },
+            T0 + minutes(12),
+        );
+        step(&conn, &mut m, Event::Resume, T0 + minutes(15));
+        let now = status(&m, T0 + minutes(16));
+        assert!(now.lanes.iter().all(|l| !l.running), "{now:?}");
+        // ▶ while the run is paused resumes the run too.
+        step(&conn, &mut m, Event::Pause, T0 + minutes(20));
+        step(&conn, &mut m, lane("a"), T0 + minutes(22));
+        let back = status(&m, T0 + minutes(23));
+        assert!(!back.paused);
+        assert!(back.lanes[0].running && !back.lanes[1].running, "{back:?}");
+    }
+
+    #[test]
+    fn a_paused_run_comes_back_after_a_restart_and_resumes_its_lanes() {
+        let conn = run_db();
+        let mut m = Machine::default();
+        start_run(&conn, &mut m, &["a", "b"], 30);
+        step(&conn, &mut m, Event::Pause, T0 + minutes(10));
+        let mut restored = restore(&conn, T0 + minutes(12)).expect("restore");
+        assert!(status(&restored, T0 + minutes(12)).paused);
+        step(&conn, &mut restored, Event::Resume, T0 + minutes(20));
+        let lanes = status(&restored, T0 + minutes(21)).lanes;
+        assert!(lanes[0].running && !lanes[1].running, "{lanes:?}");
     }
 }
