@@ -201,3 +201,23 @@ The AI key is typed once on the phone, if the user wants lookups there. It is no
 ## Left to the builder
 
 Table and file names, the exact package layout, library choices beyond those named, retry timings within the limits above, and the look of the screens within Sirna's design.
+
+## Phone check result (2026-12-23): go
+
+Measured on a Galaxy A54, Android 17, release build, with a throwaway Tauri app that compiled `db.rs`, `tx.rs`, `migrate.rs` and `backup.rs` unchanged.
+
+| Needed                                   | Measured                                                                                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Ready keyboard in under 2 s              | Keyboard 0.75 to 0.91 s after launch, page 0.73 to 0.97 s (5 cold starts each)                                                        |
+| Keeps its data after being closed        | Yes, after five forced kills; a save took 20 ms                                                                                       |
+| Runs Rust in the background while closed | Yes. With the process killed, Android started it again, and it wrote to the database, made an HTTPS request and showed a notification |
+
+The installed file was 12 MB, and the app used about 120 MB of memory while open.
+
+What it taught:
+
+- **Android runs the job late.** Due after 1 minute, it ran after about 3. The reminder needs its own alarm if its time should be exact.
+- **A forced stop** (Settings → Force stop) should cancel waiting jobs until the app is next opened. This was not tested; it is how Android documents it. Entries stay in the outbox and go then.
+- Release builds need the shrinker rule `-keep class * extends androidx.room.RoomDatabase { void <init>(); }`, or the background-job library crashes at start.
+- The web view does not raise the keyboard by itself; the activity has to ask for it.
+- Not tested: a phone with no connection for hours, and battery saver.
