@@ -1,6 +1,6 @@
 # Sirna on the phone, and sync
 
-Status: draft, waiting for approval · 2026-12-16
+Status: approved 2026-12-23 · written 2026-12-16
 
 Marks: **[You]** is something the user said or picked. **[My call]** is a choice made while writing, open to correction.
 
