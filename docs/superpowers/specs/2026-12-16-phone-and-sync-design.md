@@ -114,7 +114,7 @@ Each device has the full database and never waits for the other.
 
 **What travels.** One save is one unit: all its rows or none, so a transfer never arrives half. For each row it carries only the fields that changed, worked out from the before and after values Sirna already records for every write, undo included.
 
-**Merging.** Each changed field has a time stamp. The later change to a field wins; changes to different fields both stay. Deleting counts as a change to the row's deleted mark. For tables where rows are really removed, a small record of the removal is kept so the row can't come back. Stamps use a hybrid clock (device time, never going backwards, ahead of anything already seen), so a slightly wrong phone clock can't reorder things. A device more than 5 minutes off shows a warning.
+**Merging.** Each changed field has a time stamp. The later change to a field wins; changes to different fields both stay. Deleting counts as a change to the row's deleted mark. Three small tables where rows are really removed (settings, today's top tasks, night reviews) are merged a row at a time instead: the later version of the row wins, removal included. Stamps use a hybrid clock (device time, never going backwards, ahead of anything already seen), so a slightly wrong phone clock can't reorder things. A device more than 5 minutes off shows a warning.
 
 **Nothing is dropped silently.** A change that can't be applied is kept and listed in Settings → Sync with its reason. Sirna keeps its existing backup before migrations, and takes one before a device's first sync.
 
