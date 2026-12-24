@@ -2,10 +2,12 @@
 //!
 //! Off until a phone is connected. When on, every shared write also puts its
 //! changed fields in an outbox, stamped (`record`). They travel as units, one
-//! per save (`unit`), and the other device merges them in (`apply`).
+//! per save (`unit`), and the other device merges them in (`apply`). A new
+//! device starts from a copy of everything shared (`copy`).
 
 pub mod apply;
 pub mod clock;
+pub mod copy;
 pub mod record;
 pub mod unit;
 
@@ -23,6 +25,12 @@ pub enum SyncError {
     Off,
     Sql(String),
     Json(String),
+    /// A first copy from a newer Sirna: update this device first.
+    NewerVersion,
+    /// A first copy would replace changes only this device has.
+    OwnChanges,
+    /// A first copy that can't be used, and why.
+    BadCopy(String),
 }
 
 impl std::fmt::Display for SyncError {
@@ -31,6 +39,9 @@ impl std::fmt::Display for SyncError {
             Self::Off => write!(f, "sync is off"),
             Self::Sql(message) => write!(f, "database error: {message}"),
             Self::Json(message) => write!(f, "unreadable sync data: {message}"),
+            Self::NewerVersion => write!(f, "the copy is from a newer Sirna"),
+            Self::OwnChanges => write!(f, "this device has changes of its own"),
+            Self::BadCopy(why) => write!(f, "the copy can't be used: {why}"),
         }
     }
 }
