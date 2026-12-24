@@ -1,7 +1,7 @@
 /**
  * The webview's access to the database (plan §4.5): read with `query`, write
  * only with `transact` ops. Rust checks every table and column against its
- * allowlist and logs each change with its actor (src-tauri/src/tx.rs).
+ * allowlist and logs each change with its actor (crates/sirna-core/src/tx.rs).
  */
 import { invoke } from "@tauri-apps/api/core";
 

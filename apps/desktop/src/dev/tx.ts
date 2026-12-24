@@ -1,5 +1,5 @@
 /**
- * Dev-only port of src-tauri/src/tx.rs: the one write path. Ops are checked
+ * Dev-only port of crates/sirna-core/src/tx.rs: the one write path. Ops are checked
  * against the same allowlist, stamped with created_at / updated_at /
  * user_edited_at, deletes are soft, and every change writes a core_activity
  * row with the row as JSON before and after. `undoContext` replays it back.

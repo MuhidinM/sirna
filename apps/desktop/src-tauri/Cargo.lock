@@ -3500,6 +3500,7 @@ dependencies = [
  "salah",
  "serde",
  "serde_json",
+ "sirna-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -3510,6 +3511,17 @@ dependencies = [
  "ureq",
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sirna-core"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "parking_lot",
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

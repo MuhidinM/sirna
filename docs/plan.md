@@ -749,8 +749,9 @@ D:\Projects\Personal\sirna\
     src/plan/        day-plan generator, slot finder, load math (pure functions, heavily tested)
     src/features/    tasks/ notes/ money/ areas/ focus/ projects/ (M4) ai/ (M4) calendar/ (M6)
     src/shell/       today, review, projects, week, settings
-    src-tauri/src/   lib.rs db.rs migrate.rs ticker.rs focus.rs jobs.rs windows.rs notify.rs
-                     session.rs tray.rs secrets.rs backup.rs net.rs ai_gate.rs (M4) fetch/ics.rs (M6)
+    src-tauri/src/   lib.rs ticker.rs focus.rs jobs.rs windows.rs notify.rs
+                     session.rs tray.rs secrets.rs net.rs ai_gate.rs (M4) fetch/ics.rs (M6)
+  crates/sirna-core/ db.rs tx.rs migrate.rs backup.rs clock.rs, shared with the phone app
   evals/  docs/measurements.md  docs/smoke.md
   scripts/  ship.ts  usage.ts  measure.ps1  seed-demo.ts
 ```

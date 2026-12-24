@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 /**
  * Every `migrations/NNNN_name.sql` file under src, the same set the Rust
- * build embeds (src-tauri/build.rs), so tests and the app share one schema.
+ * build embeds (crates/sirna-core/build.rs), so tests and the app share one schema.
  */
 const migrationFiles = import.meta.glob<string>("/src/**/migrations/*.sql", {
   query: "?raw",
