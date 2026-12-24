@@ -238,6 +238,23 @@ export const TABLES: readonly TableSpec[] = [
   spec_("body_checks", ["logical_date", "item", "done"]),
   spec_("body_food", ["logical_date", "food_id", "servings"]),
   spec_("body_weights", ["weight_g"], { id: "logical_date" }),
+  spec_("body_foods", [
+    "name",
+    "unit",
+    "protein",
+    "kcal",
+    "carbs",
+    "fat",
+    "fiber",
+    "iron",
+    "calcium",
+    "note",
+    "gold",
+    "ai",
+    "position",
+    "starter",
+    "swim",
+  ]),
   spec_("core_settings", ["value_json"], { id: "key", created: false, soft: false }),
 ];
 

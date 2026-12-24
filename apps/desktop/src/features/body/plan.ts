@@ -1,8 +1,8 @@
 /**
  * The Body plan you can edit (#244): the week, each gym day's exercises, the
- * checklists, the foods and the goals. Saved whole as one setting
- * (body.plan), so a change is one undoable write. Until you edit it, the
- * V-Taper plan (program.ts) is used. Reading is forgiving: a part that is
+ * checklists and the goals. Saved whole as one setting (body.plan), so a
+ * change is one undoable write. The foods are rows of their own (foods.ts).
+ * Until you edit it, the V-Taper plan (program.ts) is used. Reading is forgiving: a part that is
  * missing or malformed falls back to the default for that part.
  */
 import { type Op } from "../../kernel/db";
@@ -47,6 +47,8 @@ export interface BodyPlan {
   starter: Record<string, number>;
   /** What the swim-day refuel adds, by food id. */
   swimRefuel: Record<string, number>;
+  /** Each food's saved position, set by withFoods; missing means its place in `foods`. */
+  positions?: Record<string, number>;
   proteinLow: number;
   proteinHigh: number;
   /** Daily targets beyond protein (#246). */
@@ -140,33 +142,6 @@ function readItem(value: unknown): CheckItem | null {
   return item;
 }
 
-function readFood(value: unknown): Food | null {
-  if (!isObject(value) || !isText(value.id) || !value.id || !isText(value.name) || !value.name)
-    return null;
-  if (typeof value.protein !== "number" || !(value.protein >= 0)) return null;
-  const food: Food = {
-    id: value.id,
-    name: value.name,
-    unit: isText(value.unit) ? value.unit : "",
-    protein: value.protein,
-  };
-  if (isText(value.note) && value.note) food.note = value.note;
-  if (value.gold === true) food.gold = true;
-  if (value.ai === true) food.ai = true;
-  for (const { key } of NUTRIENTS) {
-    const amount = value[key];
-    if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) food[key] = amount;
-  }
-  return food;
-}
-
-function readCounts(value: unknown): Record<string, number> | null {
-  if (!isObject(value)) return null;
-  const out: Record<string, number> = {};
-  for (const [id, n] of Object.entries(value)) if (isWhole(n, 0)) out[id] = n;
-  return out;
-}
-
 /** Every element read by `read`; null when any one is bad. */
 function all<T>(value: unknown, read: (item: unknown) => T | null): T[] | null {
   if (!Array.isArray(value)) return null;
@@ -179,7 +154,10 @@ function all<T>(value: unknown, read: (item: unknown) => T | null): T[] | null {
   return out;
 }
 
-/** The saved plan, part by part; the default for anything unreadable. */
+/**
+ * The saved plan, part by part; the default for anything unreadable. The foods
+ * are the default ones here: withFoods (foods.ts) puts yours in.
+ */
 export function readPlan(valueJson: string | null | undefined): BodyPlan {
   let saved: unknown;
   try {
@@ -216,12 +194,6 @@ export function readPlan(valueJson: string | null | undefined): BodyPlan {
   }
   const swimPrep = all(saved.swimPrep, readItem);
   if (swimPrep) plan.swimPrep = swimPrep;
-  const foods = all(saved.foods, readFood);
-  if (foods) plan.foods = foods;
-  const starter = readCounts(saved.starter);
-  if (starter) plan.starter = starter;
-  const swimRefuel = readCounts(saved.swimRefuel);
-  if (swimRefuel) plan.swimRefuel = swimRefuel;
 
   if (
     isWhole(saved.proteinLow, 1) &&
@@ -249,17 +221,22 @@ export function readPlan(valueJson: string | null | undefined): BodyPlan {
   return plan;
 }
 
-/** Saves the whole plan (one undoable write). */
+/** Saves the plan without its foods (one undoable write); foodListOps saves those. */
 export function planOp(plan: BodyPlan): Op {
+  const rest: Partial<BodyPlan> = { ...plan };
+  delete rest.foods;
+  delete rest.starter;
+  delete rest.swimRefuel;
+  delete rest.positions;
   return {
     op: "upsert",
     table: "core_settings",
     id: PLAN_KEY,
-    values: { value_json: JSON.stringify(plan) },
+    values: { value_json: JSON.stringify(rest) },
   };
 }
 
-/** Back to the V-Taper plan: the setting goes, so the default reads again. */
+/** Back to the V-Taper plan: the setting goes, so the default reads again. Foods stay. */
 export function resetPlanOp(): Op {
   return { op: "delete", table: "core_settings", id: PLAN_KEY };
 }

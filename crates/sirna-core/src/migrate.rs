@@ -259,6 +259,72 @@ mod tests {
         assert!(!MIGRATIONS.is_empty());
     }
 
+    /// The food list lives in a real database's setting: this runs 0042 on the
+    /// SQLite the app ships, with a usable list and with broken settings.
+    #[test]
+    fn the_body_foods_migration_carries_your_list_over() {
+        let foods = |plan: Option<&str>| {
+            let mut conn = db();
+            let at = MIGRATIONS
+                .iter()
+                .position(|(name, _)| *name == "0042_body_foods")
+                .expect("0042");
+            run(&mut conn, &MIGRATIONS[..at], 1).expect("before 0042");
+            if let Some(plan) = plan {
+                conn.execute(
+                    "INSERT INTO core_settings (key, value_json, updated_at) VALUES ('body.plan', ?1, 1)",
+                    [plan],
+                )
+                .expect("setting");
+            }
+            run(&mut conn, MIGRATIONS, 2).expect("0042");
+            let rows: Vec<(String, f64, Option<f64>, i64, i64)> = conn
+                .prepare(
+                    "SELECT id, protein, kcal, starter, swim FROM body_foods ORDER BY position",
+                )
+                .expect("prepare")
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })
+                .expect("query")
+                .collect::<Result<_, _>>()
+                .expect("rows");
+            let setting: Option<String> = conn
+                .query_row(
+                    "SELECT value_json FROM core_settings WHERE key = 'body.plan'",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok();
+            (rows, setting)
+        };
+
+        let (rows, setting) = foods(Some(
+            r#"{"proteinLow":90,"foods":[{"id":"egg","name":"Egg","unit":"1","protein":7},
+                "junk",{"id":"shiro","name":"Shiro","unit":"1 bowl","protein":"x","kcal":310}],
+                "starter":{"egg":2},"swimRefuel":{"shiro":1}}"#,
+        ));
+        assert_eq!(
+            rows,
+            [
+                ("egg".to_string(), 7.0, None, 2, 0),
+                ("shiro".to_string(), 0.0, Some(310.0), 0, 1),
+            ]
+        );
+        assert_eq!(setting.as_deref(), Some(r#"{"proteinLow":90}"#));
+
+        assert_eq!(foods(None).0.len(), 9);
+        for broken in ["not json", "", "null", "[]", r#"{"foods":"x"}"#] {
+            assert_eq!(foods(Some(broken)).0.len(), 9, "{broken}");
+        }
+    }
+
     #[test]
     fn shipped_migration_numbers_are_unique_and_contiguous() {
         let numbers: Vec<i64> = MIGRATIONS

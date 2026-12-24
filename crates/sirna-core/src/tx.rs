@@ -400,6 +400,17 @@ pub const TABLES: &[TableSpec] = &[
         has_user_edited_at: false,
     },
     TableSpec {
+        name: "body_foods",
+        id_column: "id",
+        columns: &[
+            "name", "unit", "protein", "kcal", "carbs", "fat", "fiber", "iron", "calcium", "note",
+            "gold", "ai", "position", "starter", "swim",
+        ],
+        has_created_at: true,
+        soft_delete: true,
+        has_user_edited_at: false,
+    },
+    TableSpec {
         name: "forward_goals",
         id_column: "id",
         columns: &["kind", "unit", "weekly_target"],

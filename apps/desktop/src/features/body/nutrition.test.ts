@@ -32,16 +32,14 @@ describe("nutrients beyond protein (#246)", () => {
     expect([amountText(1850), amountText(12.46), amountText(0)]).toEqual(["1,850", "12.5", "0"]);
   });
 
-  it("keeps targets and food values you saved, and drops bad ones", () => {
+  it("keeps targets you saved, and drops bad ones", () => {
     const saved = {
       ...DEFAULT_PLAN,
       targets: { ...DEFAULT_PLAN.targets, kcal: 3200, iron: -1 },
-      foods: [{ id: "x", name: "X", unit: "1", protein: 2, kcal: 90, fiber: "lots" }],
     };
     const plan = readPlan(JSON.stringify(saved));
     expect(plan.targets.kcal).toBe(3200);
     expect(plan.targets.iron).toBe(DEFAULT_PLAN.targets.iron);
-    expect(plan.foods).toEqual([{ id: "x", name: "X", unit: "1", protein: 2, kcal: 90 }]);
   });
 });
 

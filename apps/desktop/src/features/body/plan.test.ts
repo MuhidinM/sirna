@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { nodeConn } from "../../dev/conn";
 import { applyOps } from "../../dev/tx";
 import { openTestDb } from "../../test/sqlite";
-import { exercisesFor, planFor, proteinStatus, proteinTotal, sessionPhases } from "./body";
+import { exercisesFor, planFor, proteinStatus, sessionPhases } from "./body";
 import { DEFAULT_PLAN, PLAN_SQL, planOp, readPlan, resetPlanOp } from "./plan";
 
 const THU = "2026-12-03";
@@ -37,8 +37,6 @@ describe("the editable Body plan (#244)", () => {
         mistake: "",
       },
     ];
-    edited.foods.push({ id: "shiro", name: "Shiro", unit: "1 bowl", protein: 12 });
-    edited.starter.shiro = 1;
     edited.proteinLow = 110;
     edited.proteinHigh = 130;
     edited.weightGoalG = 70_000;
@@ -50,7 +48,6 @@ describe("the editable Body plan (#244)", () => {
     expect(
       sessionPhases(day, new Set(), new Map(), plan).find((p) => p.key === "main")?.total,
     ).toBe(4);
-    expect(proteinTotal({ shiro: 2 }, plan)).toBe(24);
     expect(proteinStatus(105, plan).text).toBe("5 g to go");
     expect(plan.weightGoalG).toBe(70_000);
   });
@@ -59,14 +56,12 @@ describe("the editable Body plan (#244)", () => {
     const broken = {
       ...copy(DEFAULT_PLAN),
       week: [{ label: "Only one day", type: "gym" }],
-      foods: [{ id: "x", name: "No protein" }],
       proteinLow: 150,
       proteinHigh: 100,
       weightGoalG: 5,
     };
     const plan = readPlan(JSON.stringify(broken));
     expect(plan.week).toEqual(DEFAULT_PLAN.week);
-    expect(plan.foods).toEqual(DEFAULT_PLAN.foods);
     expect([plan.proteinLow, plan.proteinHigh]).toEqual([100, 120]);
     expect(plan.weightGoalG).toBe(DEFAULT_PLAN.weightGoalG);
   });

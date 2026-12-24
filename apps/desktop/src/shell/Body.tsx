@@ -53,7 +53,8 @@ import {
   type NutrientKey,
   type PlanDay,
 } from "../features/body/program";
-import { type BodyPlan, planOp } from "../features/body/plan";
+import { foodListOps } from "../features/body/foods";
+import { type BodyPlan } from "../features/body/plan";
 import { useBodyPlan } from "./useBodyPlan";
 import { BodySettings } from "./BodySettings";
 import { ask } from "../features/ai/ask";
@@ -955,11 +956,13 @@ function FoodLookup({ today, plan, write }: { today: string; plan: BodyPlan; wri
   const add = (eat: boolean) => {
     if (!found) return;
     const next = { ...plan, foods: [...plan.foods, found] };
-    void write([planOp(next), ...(eat ? [foodOp(today, found.id, 1)] : [])]).then(() => {
-      setNote(eat ? `Added ${found.name} and logged 1.` : `Added ${found.name} to your list.`);
-      setFound(null);
-      setText("");
-    });
+    void write([...foodListOps(plan, next), ...(eat ? [foodOp(today, found.id, 1)] : [])]).then(
+      () => {
+        setNote(eat ? `Added ${found.name} and logged 1.` : `Added ${found.name} to your list.`);
+        setFound(null);
+        setText("");
+      },
+    );
   };
   const set = (key: "protein" | NutrientKey, value: string) => {
     const amount = Number(value);
