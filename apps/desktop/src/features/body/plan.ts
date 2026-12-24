@@ -236,7 +236,11 @@ export function planOp(plan: BodyPlan): Op {
   };
 }
 
-/** Back to the V-Taper plan: the setting goes, so the default reads again. Foods stay. */
-export function resetPlanOp(): Op {
-  return { op: "delete", table: "core_settings", id: PLAN_KEY };
+/**
+ * Back to the V-Taper plan: the setting goes, so the default reads again. Foods
+ * stay. `saved` is what PLAN_SQL reads: with no row there is nothing to remove,
+ * and deleting a missing row is an error.
+ */
+export function resetPlanOps(saved: readonly unknown[]): Op[] {
+  return saved.length > 0 ? [{ op: "delete", table: "core_settings", id: PLAN_KEY }] : [];
 }

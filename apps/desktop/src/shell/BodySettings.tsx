@@ -8,11 +8,11 @@
 import { useState } from "react";
 import "../theme/pages/body.css";
 
-import { transact } from "../kernel/db";
+import { type Op, query, transact } from "../kernel/db";
 import { ulid } from "../kernel/ulid";
 import { kgText, parseKg } from "../features/body/body";
 import { foodListOps } from "../features/body/foods";
-import { type BodyPlan, planOp, resetPlanOp } from "../features/body/plan";
+import { type BodyPlan, PLAN_SQL, planOp, resetPlanOps } from "../features/body/plan";
 import {
   type CheckItem,
   type DayType,
@@ -98,8 +98,9 @@ export function BodySettings() {
     });
     setNote("");
   };
-  const write = (op: Parameters<typeof transact>[1], done: string) =>
-    void transact("user", op, "body")
+  const write = (ops: Op[] | Promise<Op[]>, done: string) =>
+    void Promise.resolve(ops)
+      .then((list) => transact("user", list, "body"))
       .then(() => {
         setEditing(null);
         setNote(done);
@@ -348,7 +349,7 @@ export function BodySettings() {
                 "Go back to the V-Taper training plan? Your foods, logged sets and weigh-ins stay.",
               )
             )
-              write([resetPlanOp()], "Back to the V-Taper plan");
+              write(query(PLAN_SQL).then(resetPlanOps), "Back to the V-Taper plan");
           }}
         >
           Back to the V-Taper plan

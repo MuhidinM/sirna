@@ -4,7 +4,7 @@ import { nodeConn } from "../../dev/conn";
 import { applyOps } from "../../dev/tx";
 import { openTestDb } from "../../test/sqlite";
 import { exercisesFor, planFor, proteinStatus, sessionPhases } from "./body";
-import { DEFAULT_PLAN, PLAN_SQL, planOp, readPlan, resetPlanOp } from "./plan";
+import { DEFAULT_PLAN, PLAN_SQL, planOp, readPlan, resetPlanOps } from "./plan";
 
 const THU = "2026-12-03";
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -81,7 +81,15 @@ describe("the editable Body plan (#244)", () => {
     applyOps(conn, "user", "body", [planOp(edited)], 0);
     const row = db.prepare(PLAN_SQL).get() as { value_json: string };
     expect(readPlan(row.value_json).proteinLow).toBe(90);
-    applyOps(conn, "user", "body", [resetPlanOp()], 0);
+    applyOps(conn, "user", "body", resetPlanOps(db.prepare(PLAN_SQL).all()), 0);
+    expect(db.prepare(PLAN_SQL).all()).toEqual([]);
+  });
+
+  it("goes back to the default when the plan was never saved", () => {
+    const db = openTestDb();
+    const conn = nodeConn(db);
+    expect(db.prepare(PLAN_SQL).all()).toEqual([]);
+    applyOps(conn, "user", "body", resetPlanOps(db.prepare(PLAN_SQL).all()), 0);
     expect(db.prepare(PLAN_SQL).all()).toEqual([]);
   });
 });
