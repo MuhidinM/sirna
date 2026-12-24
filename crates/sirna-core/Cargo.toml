@@ -1,0 +1,17 @@
+[package]
+name = "sirna-core"
+version = "0.1.0"
+description = "Sirna's database code, shared by the PC and phone apps"
+authors = ["Muhidin Misbah"]
+edition = "2024"
+rust-version = "1.90"
+# The PC app is the workspace root: the lockfile, profiles and patch live there.
+workspace = "../../apps/desktop/src-tauri"
+
+# Nothing Windows-only and no Tauri here: this also compiles for Android.
+[dependencies]
+log = "0.4.35"
+parking_lot = "0.12.5"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

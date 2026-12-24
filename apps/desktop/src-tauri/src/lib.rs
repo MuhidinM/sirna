@@ -2,14 +2,11 @@
 
 mod ai;
 mod away;
-mod backup;
 mod bills;
 mod calendar;
 mod checkout;
-mod clock;
 mod commands;
 mod daymark;
-mod db;
 mod dnd;
 mod focus;
 mod guard;
@@ -17,7 +14,6 @@ mod hotkey;
 mod kit;
 mod ladder;
 mod ledger;
-mod migrate;
 mod notify;
 mod popup;
 mod prayer;
@@ -30,10 +26,13 @@ mod session;
 mod startup;
 mod tasks;
 mod tray;
-mod tx;
 mod widget;
 mod windows;
 
+// At the crate root, so `crate::tx::…` works in every module as before.
+#[cfg(test)]
+use sirna_core::migrate;
+use sirna_core::{backup, clock, db, tx};
 use tauri::{Listener, Manager, RunEvent};
 
 /// The argument the autostart entry passes, meaning "start in the tray only".

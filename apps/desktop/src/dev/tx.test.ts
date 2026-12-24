@@ -1,4 +1,4 @@
-// The unit tests of src-tauri/src/tx.rs, run against the dev harness port.
+// The unit tests of crates/sirna-core/src/tx.rs, run against the dev harness port.
 import { describe, expect, it } from "vitest";
 
 import { openTestDb } from "../test/sqlite";
