@@ -84,20 +84,32 @@ impl Recorder {
         conn.prepare_cached("INSERT INTO sync_outbox (unit, change) VALUES (?1, ?2)")?
             .execute(rusqlite::params![unit, json])?;
 
-        let mut stamp = conn.prepare_cached(
-            "INSERT INTO sync_stamps (table_name, row_id, column_name, stamp)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (table_name, row_id, column_name) DO UPDATE SET stamp = excluded.stamp",
-        )?;
         if kind == Kind::Fields {
             for column in change.values.keys() {
-                stamp.execute([spec.name, id, column, change.stamp.as_str()])?;
+                save_stamp(conn, spec.name, id, column, &change.stamp)?;
             }
         } else {
-            stamp.execute([spec.name, id, WHOLE_ROW, change.stamp.as_str()])?;
+            save_stamp(conn, spec.name, id, WHOLE_ROW, &change.stamp)?;
         }
         Ok(())
     }
+}
+
+/// Notes when a field, or a whole row, last changed.
+pub(super) fn save_stamp(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    column: &str,
+    stamp: &Stamp,
+) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO sync_stamps (table_name, row_id, column_name, stamp)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (table_name, row_id, column_name) DO UPDATE SET stamp = excluded.stamp",
+    )?
+    .execute([table, id, column, stamp.as_str()])?;
+    Ok(())
 }
 
 /// What to send for a row that went from `before` to `after`, if anything.
