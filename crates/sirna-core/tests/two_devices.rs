@@ -197,7 +197,7 @@ struct Save {
 
 impl Replica {
     /// Notes what a write changed. `claims` is an upsert's say that the row is
-    /// there, which goes with whatever else it changes.
+    /// there, which counts even when nothing else changes.
     fn write(
         &mut self,
         save: &mut Save,
@@ -207,11 +207,10 @@ impl Replica {
         inserted: bool,
     ) {
         let before = self.latest.row(table, id);
-        let changed: Vec<(String, Value)> = if before == after {
-            Vec::new()
-        } else if WHOLE.contains(&table) {
+        let changed: Vec<(String, Value)> = if WHOLE.contains(&table) {
             let row = after.clone().map_or(Value::Null, Value::Object);
-            vec![(ROW.to_string(), row)]
+            let changed = (before != after).then(|| (ROW.to_string(), row));
+            changed.into_iter().collect()
         } else {
             let row = after.clone().expect("soft-deleted rows stay");
             let old = before.as_ref();

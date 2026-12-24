@@ -68,14 +68,17 @@ impl Recorder {
         if !self.on || !super::is_shared(spec.name, id) {
             return Ok(());
         }
-        let Some((kind, mut values)) = difference(spec, before, after) else {
-            return Ok(());
-        };
+        let mut changed = difference(spec, before, after);
         // Not deleted here, but it may be on the other device, by an older delete
-        // this one hasn't seen. Unsaid, that would take the later entry with it.
-        if self.upsert && kind == Kind::Fields {
+        // this one hasn't seen. Unsaid, that would take the later entry with it,
+        // even one that set what the row already held.
+        if self.upsert && spec.soft_delete {
+            let (_, values) = changed.get_or_insert_with(|| (Kind::Fields, Map::new()));
             values.entry("deleted_at").or_insert(Value::Null);
         }
+        let Some((kind, values)) = changed else {
+            return Ok(());
+        };
         let unit = match self.unit {
             Some(unit) => unit,
             None => *self.unit.insert(next_unit(conn)?),
@@ -505,7 +508,7 @@ mod tests {
         assert_eq!(units, [1, 2]);
     }
 
-    /// Only an upsert that changes something, and not the edits after it.
+    /// Even one that changes nothing here, but not the edits after it.
     #[test]
     fn an_upsert_also_says_the_row_is_not_deleted() {
         let conn = on();
@@ -517,7 +520,11 @@ mod tests {
         write(&conn, "a", &[weigh(70000)], 100);
         clear(&conn);
         write(&conn, "b", &[weigh(70000)], 200);
-        assert_eq!(outbox(&conn), []);
+        let changes = outbox(&conn);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].1.kind, Kind::Fields);
+        assert_eq!(changes[0].1.values, map(json!({ "deleted_at": null })));
+        clear(&conn);
         let edit = update("body_weights", "2026-11-12", json!({ "weight_g": 72000 }));
         write(&conn, "c", &[weigh(71000), edit], 300);
         let changes = outbox(&conn);

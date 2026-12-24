@@ -12,7 +12,8 @@
 //! - A new row sends and stamps all its fields, empty ones and the deleted mark
 //!   too. The other device may have made, changed or deleted a row with the same
 //!   id before it, and none of that may win over the later row. An upsert says
-//!   the row is there too, so an older delete doesn't take what it set.
+//!   the row is there too, even when it changes nothing else, so an older delete
+//!   doesn't take what it set.
 //! - A whole row replaces the one here. A column it doesn't have, because the
 //!   sender's table doesn't yet, goes to its default, as it will there.
 //! - Values are stored exactly as sent. Triggers are off, because what one does
@@ -586,6 +587,25 @@ mod tests {
         }
     }
 
+    /// Same time and same count: only the device id tells the stamps apart.
+    /// Without it each would keep its own value for good.
+    #[test]
+    fn a_tie_in_time_goes_the_same_way_on_both() {
+        let (a, b) = pair_with_task();
+        let title = |text: &str| json!([update("task_items", "t1", json!({ "title": text }))]);
+        write(&a, "x", title("from a"), 200);
+        write(&b, "y", title("from b"), 200);
+        let stamp = |conn: &Connection| {
+            let all = stamps(conn).into_iter();
+            all.map(|row| row.3).max().expect("a stamp")
+        };
+        assert_eq!(stamp(&a), "0000000000200-0000-a");
+        assert_eq!(stamp(&b), "0000000000200-0000-b");
+        exchange(&a, &b, 400);
+        assert_eq!(task(&a, &b)["title"], "from b");
+        assert_eq!(stamps(&a), stamps(&b));
+    }
+
     /// Or the two would disagree on which later change is newer.
     #[test]
     fn the_same_value_set_later_still_moves_the_stamp() {
@@ -981,16 +1001,22 @@ mod tests {
     fn what_is_logged_later_is_not_lost_to_an_older_delete() {
         let day = "2026-11-12";
         let weigh = |grams: i64| json!([{ "op": "upsert", "table": "body_weights", "id": day, "values": { "weight_g": grams } }]);
-        for (logged_at, deleted_at) in [(300, Value::Null), (150, json!(200))] {
+        // The same weight again counts too: it is what was done last.
+        for (logged_at, grams, deleted_at) in [
+            (300, 71000, Value::Null),
+            (300, 70000, Value::Null),
+            (150, 71000, json!(200)),
+            (150, 70000, json!(200)),
+        ] {
             let (a, b) = pair();
             write(&a, "x", weigh(70000), 100);
             exchange(&a, &b, 100);
             write(&a, "gone", json!([delete("body_weights", day)]), 200);
-            write(&b, "y", weigh(71000), logged_at);
+            write(&b, "y", weigh(grams), logged_at);
             exchange(&a, &b, 400);
             let left = same(&a, &b, "body_weights", day).expect("row");
-            assert_eq!(left["weight_g"], 71000);
-            assert_eq!(left["deleted_at"], deleted_at, "logged at {logged_at}");
+            assert_eq!(left["weight_g"], grams);
+            assert_eq!(left["deleted_at"], deleted_at, "{grams} at {logged_at}");
             assert_eq!(stamps(&a), stamps(&b));
         }
     }
