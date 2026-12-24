@@ -114,6 +114,8 @@ pub(super) fn save_stamp(
 
 /// What to send for a row that went from `before` to `after`, if anything.
 /// Tables without a `deleted_at` really lose rows, so they travel whole.
+/// A new row also says it is not deleted: the other device may have deleted one
+/// with the same id (a day, a food on a day) before this one was made.
 fn difference(
     spec: &TableSpec,
     before: Option<&Value>,
@@ -130,7 +132,7 @@ fn difference(
             .filter(|(name, _)| *name != spec.id_column && *name != "updated_at")
     };
     let changed: Map<String, Value> = sent()
-        .filter(|(name, value)| old(name) != *value)
+        .filter(|(name, value)| old(name) != *value || (before.is_none() && *name == "deleted_at"))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     if changed.is_empty() {
@@ -335,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn an_insert_records_every_non_null_column() {
+    fn an_insert_records_every_non_null_column_and_that_it_is_not_deleted() {
         let conn = on();
         write(
             &conn,
@@ -355,7 +357,8 @@ mod tests {
             changes[0].1.values,
             map(json!({
                 "name": "Shiro", "unit": "1 bowl", "protein": 12.5, "position": 9,
-                "gold": 0, "ai": 0, "starter": 0, "swim": 0, "created_at": 100
+                "gold": 0, "ai": 0, "starter": 0, "swim": 0, "created_at": 100,
+                "deleted_at": null
             }))
         );
     }

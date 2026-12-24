@@ -10,15 +10,19 @@
 //!   is part of it. A local change is stamped after everything seen here, so it
 //!   always wins where it is made, as it will on the other device.
 //! - A field that is null when its row is made is not sent and has no stamp:
-//!   it is the oldest value there is, on both sides.
+//!   it is the oldest value there is, on both sides. Only the deleted mark is
+//!   sent even so, or an older delete would take the new row with it.
+//! - A whole row replaces the one here. A column it doesn't have, because the
+//!   sender's table doesn't yet, goes to its default, as it will there.
 //! - Values are stored exactly as sent. Triggers are off, because what one does
 //!   depends on the row it finds, and the sender's has already run.
 //! - A unit that can't go in changes nothing but `sync_held`, and going in late
 //!   gives the same result as going in on time, by the first rule.
 //!
 //! So the devices differ only while a unit is held. The one kind of unit that
-//! waiting alone doesn't free is a new row that claims a unique value taken here
-//! (a category name): it stays held, and shown, until the row here is changed.
+//! waiting alone doesn't free is a new row or an edit that claims a unique value
+//! taken here (a category name, or a day block's day, start and title). It stays
+//! held, and shown, with any that build on it, until the row here is changed.
 
 use rusqlite::config::DbConfig;
 use rusqlite::types::Value as SqlValue;
@@ -266,7 +270,8 @@ impl Writer<'_> {
         Ok(stored.is_none_or(|stored| stamp.as_str() > stored.as_str()))
     }
 
-    /// Makes the row, or sets the values that differ in it.
+    /// Makes the row, or sets the values that differ in it. A whole row is
+    /// always made anew, so the database fills in columns it doesn't have.
     fn write(
         &mut self,
         spec: &TableSpec,
@@ -274,23 +279,27 @@ impl Writer<'_> {
         before: Option<&Value>,
         values: &[(&'static str, &Value)],
     ) -> Result<(), Stop> {
+        let old = before.filter(|_| spec.soft_delete);
         let mut names = Vec::new();
         let mut sql_values = Vec::new();
         for (name, value) in values {
-            if before.is_none_or(|row| row[*name] != **value) {
+            if old.is_none_or(|row| row[*name] != **value) {
                 names.push(*name);
                 sql_values.push(tx::to_sql(name, value)?);
             }
         }
-        if before.is_some() && names.is_empty() {
+        if old.is_some() && names.is_empty() {
             return Ok(());
+        }
+        if before.is_some() && old.is_none() {
+            self.delete_row(spec, id)?;
         }
         names.push("updated_at");
         sql_values.push(SqlValue::Integer(self.now_ms));
         names.push(spec.id_column);
         sql_values.push(SqlValue::Text(id.to_string()));
         let marks: Vec<String> = (1..=names.len()).map(|n| format!("?{n}")).collect();
-        let sql = if before.is_none() {
+        let sql = if old.is_none() {
             format!(
                 "INSERT INTO {} ({}) VALUES ({})",
                 spec.name,
@@ -325,9 +334,14 @@ impl Writer<'_> {
         if before.is_none() {
             return Ok(());
         }
+        self.delete_row(spec, id)?;
+        self.log(spec, id, "delete", before)
+    }
+
+    fn delete_row(&self, spec: &TableSpec, id: &str) -> rusqlite::Result<()> {
         let sql = format!("DELETE FROM {} WHERE {} = ?1", spec.name, spec.id_column);
         self.conn.execute(&sql, [id])?;
-        self.log(spec, id, "delete", before)
+        Ok(())
     }
 
     fn log(
@@ -888,6 +902,110 @@ mod tests {
         assert_eq!(mark["reason"], "sick");
         assert_eq!(mark["created_at"], 200);
         assert_eq!(stamps(&a), stamps(&b));
+    }
+
+    /// The other device's older delete was for the row it had, not for this one.
+    #[test]
+    fn a_row_made_later_is_not_deleted_by_an_older_delete() {
+        for (table, id, first, second) in [
+            (
+                "body_food",
+                "2026-11-12:egg",
+                json!({ "logical_date": "2026-11-12", "food_id": "egg", "servings": 1 }),
+                json!({ "logical_date": "2026-11-12", "food_id": "egg", "servings": 2 }),
+            ),
+            (
+                "body_weights",
+                "2026-11-12",
+                json!({ "weight_g": 70000 }),
+                json!({ "weight_g": 71000 }),
+            ),
+        ] {
+            for (made_at, deleted_at) in [(9000, Value::Null), (120, json!(150))] {
+                let (a, b) = pair();
+                write(&a, "x", json!([insert(table, id, first.clone())]), 100);
+                write(&a, "gone", json!([delete(table, id)]), 150);
+                write(&b, "y", json!([insert(table, id, second.clone())]), made_at);
+                exchange(&a, &b, 9100);
+                let left = same(&a, &b, table, id).expect("row");
+                assert_eq!(left["deleted_at"], deleted_at, "{table} made at {made_at}");
+                assert_eq!(stamps(&a), stamps(&b));
+            }
+        }
+    }
+
+    /// As from a device whose table doesn't have the newest columns yet.
+    #[test]
+    fn a_whole_row_without_a_column_sets_it_back_to_its_default() {
+        let (a, b) = pair();
+        let set = |values: Value| json!([insert("day_reviews", "2026-11-12", values)]);
+        write(&a, "x", set(json!({ "mind": "old", "spent_none": 1 })), 100);
+        write(&b, "y", set(json!({ "energy": 2 })), 200);
+        let mut from_b = take(&b);
+        for name in ["mind", "spent_none"] {
+            from_b[0].changes[0].values.remove(name).expect("sent");
+        }
+        deliver(&b, &take(&a), 300);
+        deliver(&a, &from_b, 300);
+        let left = same(&a, &b, "day_reviews", "2026-11-12").expect("row");
+        assert_eq!(left["energy"], 2);
+        assert_eq!(
+            (&left["mind"], &left["spent_none"]),
+            (&Value::Null, &json!(0))
+        );
+    }
+
+    /// An edit can claim a taken value just as a new row can.
+    #[test]
+    fn a_taken_unique_value_is_held_until_the_row_here_changes() {
+        let (a, b) = pair();
+        let category = |name: &str| json!({ "name": name, "kind": "expense" });
+        write(
+            &a,
+            "x",
+            json!([insert("money_categories", "c1", category("One"))]),
+            100,
+        );
+        exchange(&a, &b, 100);
+        write(
+            &a,
+            "y",
+            json!([update("money_categories", "c1", json!({ "name": "Two" }))]),
+            200,
+        );
+        write(
+            &b,
+            "z",
+            json!([insert("money_categories", "c2", category("Two"))]),
+            300,
+        );
+        for (to, unit) in [(&b, take(&a)), (&a, take(&b))] {
+            let outcome = apply(to, &unit[0], 400).expect("apply");
+            assert!(
+                matches!(&outcome, Outcome::Held { reason: HeldReason::Rejected(why) } if why.contains("UNIQUE")),
+                "{outcome:?}"
+            );
+            assert_eq!(retry_held(to, 400), Ok(0));
+        }
+        // Renaming it on B is enough for B. A still has the name in its way.
+        let rename =
+            |id: &str, name: &str| json!([update("money_categories", id, json!({ "name": name }))]);
+        write(&b, "rename", rename("c2", "Three"), 500);
+        assert_eq!(retry_held(&b, 500), Ok(1));
+        assert_eq!(
+            apply(&a, &take(&b)[0], 500),
+            Ok(Outcome::Held {
+                reason: HeldReason::MissingRow
+            })
+        );
+        assert_eq!(retry_held(&a, 500), Ok(0));
+        write(&a, "rename", rename("c1", "Four"), 600);
+        assert_eq!(retry_held(&a, 600), Ok(2));
+        exchange(&a, &b, 700);
+        for (id, name) in [("c1", "Four"), ("c2", "Three")] {
+            let row = same(&a, &b, "money_categories", id).expect("row");
+            assert_eq!(row["name"], name);
+        }
     }
 
     /// The trigger that keeps an evergreen task to do would fire on the device
