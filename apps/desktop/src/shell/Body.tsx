@@ -874,7 +874,7 @@ function Food({ today, write }: { today: string; write: Write }) {
         })}
       </ul>
       <div className="body-row">
-        <Button primary onClick={() => void write(foodDayOps(today, plan.starter, plan))}>
+        <Button primary onClick={() => void write(foodDayOps(today, counts, plan.starter, plan))}>
           Load the starter day
         </Button>
         {swimDay && (
@@ -882,7 +882,7 @@ function Food({ today, write }: { today: string; write: Write }) {
             Add the swim refuel
           </Button>
         )}
-        <Button onClick={() => void write(foodDayOps(today, {}, plan))}>Clear</Button>
+        <Button onClick={() => void write(foodDayOps(today, counts, {}, plan))}>Clear</Button>
         <span className="meta">Starter day is {proteinTotal(plan.starter, plan)} g protein.</span>
       </div>
       <FoodLookup today={today} plan={plan} write={write} />

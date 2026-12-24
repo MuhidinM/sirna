@@ -33,6 +33,7 @@ import {
   weightOp,
   WEIGHTS_SQL,
 } from "./body";
+import type { Op } from "../../kernel/db";
 import { STARTER_DAY, SWIM_REFUEL } from "./program";
 
 function must<T>(value: T | undefined): T {
@@ -175,7 +176,7 @@ describe("the body tables", () => {
       setOp("2026-11-26", "idp", 2, { weight_g: 8000, reps: 11 }),
       setOp(THU, "idp", 1, { done: true }),
       checkOp(THU, "pre:water", true),
-      ...foodDayOps(THU, STARTER_DAY),
+      ...foodDayOps(THU, {}, STARTER_DAY),
       weightOp("2026-11-29", 60_400),
     ]);
     // A second tap on the same set updates it.
@@ -192,6 +193,13 @@ describe("the body tables", () => {
     expect(db.prepare(WEIGHTS_SQL).all()).toEqual([
       { logical_date: "2026-11-29", weight_g: 60_400 },
     ]);
+    // Setting the day writes only what differs from what is shown, so a food
+    // logged on another device, not seen here yet, isn't set back to 0.
+    const servings = (ops: Op[]) =>
+      ops.map((op) => [op.id, op.op !== "delete" && op.values.servings]);
+    expect(foodDayOps(THU, STARTER_DAY, STARTER_DAY)).toEqual([]);
+    expect(servings(foodDayOps(THU, { egg: 1 }, { egg: 3 }))).toEqual([[`${THU}:egg`, 3]]);
+    expect(servings(foodDayOps(THU, { egg: 1 }, {}))).toEqual([[`${THU}:egg`, 0]]);
     // The refuel adds to the day and leaves the foods it doesn't have alone.
     const refuel = refuelOps(THU, STARTER_DAY);
     expect(refuel.map((op) => op.id).sort()).toEqual(
