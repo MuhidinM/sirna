@@ -14,7 +14,7 @@ pub const WHOLE_ROW: &str = "*";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Only the columns that changed; each has its own stamp.
+    /// Only the columns that changed, or all of a new row; each has its own stamp.
     Fields,
     /// The whole row, nulls included, under one stamp.
     Row,
@@ -84,24 +84,38 @@ impl Recorder {
         conn.prepare_cached("INSERT INTO sync_outbox (unit, change) VALUES (?1, ?2)")?
             .execute(rusqlite::params![unit, json])?;
 
-        let mut stamp = conn.prepare_cached(
-            "INSERT INTO sync_stamps (table_name, row_id, column_name, stamp)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (table_name, row_id, column_name) DO UPDATE SET stamp = excluded.stamp",
-        )?;
         if kind == Kind::Fields {
             for column in change.values.keys() {
-                stamp.execute([spec.name, id, column, change.stamp.as_str()])?;
+                save_stamp(conn, spec.name, id, column, &change.stamp)?;
             }
         } else {
-            stamp.execute([spec.name, id, WHOLE_ROW, change.stamp.as_str()])?;
+            save_stamp(conn, spec.name, id, WHOLE_ROW, &change.stamp)?;
         }
         Ok(())
     }
 }
 
+/// Notes when a field, or a whole row, last changed.
+pub(super) fn save_stamp(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+    column: &str,
+    stamp: &Stamp,
+) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO sync_stamps (table_name, row_id, column_name, stamp)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (table_name, row_id, column_name) DO UPDATE SET stamp = excluded.stamp",
+    )?
+    .execute([table, id, column, stamp.as_str()])?;
+    Ok(())
+}
+
 /// What to send for a row that went from `before` to `after`, if anything.
 /// Tables without a `deleted_at` really lose rows, so they travel whole.
+/// A new row sends its empty columns too: the other device may have had one with
+/// the same id (a day, a food on a day) before this one was made.
 fn difference(
     spec: &TableSpec,
     before: Option<&Value>,
@@ -118,7 +132,7 @@ fn difference(
             .filter(|(name, _)| *name != spec.id_column && *name != "updated_at")
     };
     let changed: Map<String, Value> = sent()
-        .filter(|(name, value)| old(name) != *value)
+        .filter(|(name, value)| before.is_none() || old(name) != *value)
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     if changed.is_empty() {
@@ -323,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn an_insert_records_every_non_null_column() {
+    fn an_insert_records_every_column_empty_ones_too() {
         let conn = on();
         write(
             &conn,
@@ -343,7 +357,9 @@ mod tests {
             changes[0].1.values,
             map(json!({
                 "name": "Shiro", "unit": "1 bowl", "protein": 12.5, "position": 9,
-                "gold": 0, "ai": 0, "starter": 0, "swim": 0, "created_at": 100
+                "kcal": null, "carbs": null, "fat": null, "fiber": null, "iron": null,
+                "calcium": null, "note": null, "gold": 0, "ai": 0, "starter": 0,
+                "swim": 0, "created_at": 100, "deleted_at": null
             }))
         );
     }

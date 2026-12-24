@@ -491,7 +491,7 @@ impl From<rusqlite::Error> for TxError {
     }
 }
 
-fn spec(table: &str) -> Result<&'static TableSpec, TxError> {
+pub(crate) fn spec(table: &str) -> Result<&'static TableSpec, TxError> {
     TABLES
         .iter()
         .find(|spec| spec.name == table)
@@ -510,7 +510,7 @@ fn column(spec: &TableSpec, name: &str) -> Result<&'static str, TxError> {
         })
 }
 
-fn to_sql(column: &str, value: &Value) -> Result<SqlValue, TxError> {
+pub(crate) fn to_sql(column: &str, value: &Value) -> Result<SqlValue, TxError> {
     Ok(match value {
         Value::Null => SqlValue::Null,
         Value::Bool(flag) => SqlValue::Integer(i64::from(*flag)),
@@ -541,7 +541,11 @@ pub fn to_json(value: ValueRef<'_>) -> Value {
 }
 
 /// The whole row as a JSON object, or None if it doesn't exist.
-fn row_json(conn: &Connection, spec: &TableSpec, id: &str) -> Result<Option<Value>, TxError> {
+pub(crate) fn row_json(
+    conn: &Connection,
+    spec: &TableSpec,
+    id: &str,
+) -> Result<Option<Value>, TxError> {
     let sql = format!("SELECT * FROM {} WHERE {} = ?1", spec.name, spec.id_column);
     let mut statement = conn.prepare(&sql)?;
     let names: Vec<String> = statement
@@ -564,7 +568,7 @@ fn row_json(conn: &Connection, spec: &TableSpec, id: &str) -> Result<Option<Valu
 /// `after` is the row as read back, once any triggers have run.
 // One argument per core_activity column; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
-fn log_activity(
+pub(crate) fn log_activity(
     conn: &Connection,
     recorder: &mut Recorder,
     at: i64,

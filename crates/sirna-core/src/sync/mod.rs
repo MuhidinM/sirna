@@ -1,10 +1,13 @@
 //! Keeping two devices the same (docs/superpowers/specs/2026-12-16-phone-and-sync-design.md).
 //!
 //! Off until a phone is connected. When on, every shared write also puts its
-//! changed fields in an outbox, stamped, for the other device.
+//! changed fields in an outbox, stamped (`record`). They travel as units, one
+//! per save (`unit`), and the other device merges them in (`apply`).
 
+pub mod apply;
 pub mod clock;
 pub mod record;
+pub mod unit;
 
 use rusqlite::Connection;
 
@@ -12,6 +15,39 @@ use crate::tx::TABLES;
 
 pub use clock::Stamp;
 pub use record::{Change, Kind, WHOLE_ROW};
+
+/// Why sync could not go on. What is wrong with one unit is not an error: the
+/// unit is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncError {
+    Off,
+    Sql(String),
+    Json(String),
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Off => write!(f, "sync is off"),
+            Self::Sql(message) => write!(f, "database error: {message}"),
+            Self::Json(message) => write!(f, "unreadable sync data: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SyncError {}
+
+impl From<rusqlite::Error> for SyncError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sql(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for SyncError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error.to_string())
+    }
+}
 
 /// Calendar events come from the PC's own feed, and kits open Windows programs.
 const LOCAL_TABLES: &[&str] = &["cal_occurrences", "focus_kits"];

@@ -29,6 +29,7 @@
 
 - **Column by column for most tables, whole row for a few.** Tables with a `deleted_at` column merge field by field. Tables where rows are really removed (`core_settings`, `task_daily_top` and `day_reviews`, the shared ones with `soft_delete: false`) are treated as one value per row: the later change, including removal, wins the whole row. Merging fields into a row the other side has removed can't be made to agree.
 - **Duplicate category names are not merged yet.** The phone can't create categories in project 1, so it can't happen. If it ever does, the unit is held and shown, never dropped.
+- **An undo can clear the other device's edit mark.** `user_edited_at` merges like any field, so undoing an edit here after an unseen edit there leaves the row marked untouched, and a replan may replace that day block. Only the PC edits blocks and tasks in project 1; settle it before the phone can.
 - **Going back to the V-Taper plan keeps the food list.** Foods are now their own data.
 
 ## Review Focus
@@ -110,7 +111,7 @@
 - [ ] **Step 1:** Write the failing tests in `record.rs`:
   - `records nothing while sync is off`: an insert and an update leave `sync_outbox` and `sync_stamps` empty.
   - `records only the changed columns`: updating a task's title from "A" to "B" records `Fields` with exactly `title` and `user_edited_at`; `updated_at` is never sent.
-  - `an insert records every non-null column` including `created_at`.
+  - `an insert records every column`, empty ones too, including `created_at` and `deleted_at`, so nothing from an older row with the same id elsewhere, or its delete, beats the new row.
   - `a whole-row table records the row, and its removal`: `core_settings` `money.rates` set, then deleted, gives `Row` then `Removed`.
   - `keeps this device's own things`: writes to `ui.theme`, `cal_occurrences` and `focus_kits` record nothing.
   - `undo is recorded like any change`, and one `apply_ops` call with two ops shares one unit number.
