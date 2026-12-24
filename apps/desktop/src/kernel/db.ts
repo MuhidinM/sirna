@@ -35,6 +35,7 @@ export type WritableTable =
   | "body_checks"
   | "body_food"
   | "body_weights"
+  | "body_foods"
   | "focus_kits"
   | "core_settings";
 

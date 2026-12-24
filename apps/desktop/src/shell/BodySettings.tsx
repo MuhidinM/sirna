@@ -1,16 +1,18 @@
 /**
  * Body, Plan (#244, moved from Settings in #246): edit the Body plan. Changes stay in a draft until
- * Save, which writes the whole plan as one undoable setting. "Back to the
- * V-Taper plan" removes it. Logged sets keep their exercise ids, so renaming
+ * Save, which writes the plan as one undoable setting and the foods that
+ * changed as rows (#256). "Back to the V-Taper plan" removes the setting and
+ * keeps the foods. Logged sets keep their exercise ids, so renaming
  * an exercise keeps its history; a new exercise gets a new id.
  */
 import { useState } from "react";
 import "../theme/pages/body.css";
 
-import { transact } from "../kernel/db";
+import { type Op, query, transact } from "../kernel/db";
 import { ulid } from "../kernel/ulid";
 import { kgText, parseKg } from "../features/body/body";
-import { type BodyPlan, planOp, resetPlanOp } from "../features/body/plan";
+import { foodListOps } from "../features/body/foods";
+import { type BodyPlan, PLAN_SQL, planOp, resetPlanOps } from "../features/body/plan";
 import {
   type CheckItem,
   type DayType,
@@ -81,21 +83,24 @@ function Mover({
 export function BodySettings() {
   const saved = useBodyPlan();
   // Your edits; none means the saved plan shows (and follows an undo).
-  const [editing, setEditing] = useState<BodyPlan | null>(null);
+  // `from` is the plan the edits began with: foods are saved as the difference
+  // from it, so one added elsewhere meanwhile isn't removed.
+  const [editing, setEditing] = useState<{ from: BodyPlan; plan: BodyPlan } | null>(null);
   const [note, setNote] = useState("");
-  const draft = editing ?? saved;
+  const draft = editing?.plan ?? saved;
   const dirty = editing !== null;
 
   const edit = (change: (plan: BodyPlan) => void) => {
     setEditing((now) => {
-      const next = copy(now ?? saved);
+      const next = copy(now?.plan ?? saved);
       change(next);
-      return next;
+      return { from: now?.from ?? saved, plan: next };
     });
     setNote("");
   };
-  const write = (op: Parameters<typeof transact>[1], done: string) =>
-    void transact("user", op, "body")
+  const write = (ops: Op[] | Promise<Op[]>, done: string) =>
+    void Promise.resolve(ops)
+      .then((list) => transact("user", list, "body"))
       .then(() => {
         setEditing(null);
         setNote(done);
@@ -319,7 +324,13 @@ export function BodySettings() {
       </details>
 
       <div className="row">
-        <Button primary disabled={!dirty} onClick={() => write([planOp(draft)], "Saved")}>
+        <Button
+          primary
+          disabled={!dirty}
+          onClick={() =>
+            write([planOp(draft), ...foodListOps(editing?.from ?? saved, draft)], "Saved")
+          }
+        >
           Save the plan
         </Button>
         <Button
@@ -333,8 +344,12 @@ export function BodySettings() {
         </Button>
         <Button
           onClick={() => {
-            if (window.confirm("Go back to the V-Taper plan? Your logged sets and food stay."))
-              write([resetPlanOp()], "Back to the V-Taper plan");
+            if (
+              window.confirm(
+                "Go back to the V-Taper training plan? Your foods, logged sets and weigh-ins stay.",
+              )
+            )
+              write(query(PLAN_SQL).then(resetPlanOps), "Back to the V-Taper plan");
           }}
         >
           Back to the V-Taper plan
