@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -34,6 +34,9 @@ pub struct FirstCopy {
     pub from: String,
     /// The sender's last unit in the copy; 0 when it has made none.
     pub seen_seq: u64,
+    /// The last unit the sender took in from each other device. Its changes
+    /// are in the rows, or in `held`.
+    pub seen: BTreeMap<String, i64>,
     /// Every shared table by name, empty ones too, without `updated_at`.
     pub rows: BTreeMap<String, Vec<Map<String, Value>>>,
     /// Table, row, column and stamp.
@@ -49,14 +52,6 @@ pub fn export(conn: &Connection) -> Result<FirstCopy, SyncError> {
     // The reads in one savepoint all see the same moment.
     savepoint(conn, "sync_export", || {
         let from = state(conn, "device")?.ok_or(SyncError::Off)?;
-        let last_unit: Option<u64> = conn
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'unit'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .map(i64::unsigned_abs);
         let mut rows = BTreeMap::new();
         for spec in shared_tables() {
             let sql = format!("SELECT * FROM {} ORDER BY {}", spec.name, spec.id_column);
@@ -73,6 +68,10 @@ pub fn export(conn: &Connection) -> Result<FirstCopy, SyncError> {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })?
             .collect::<Result<_, _>>()?;
+        let seen = conn
+            .prepare("SELECT device, last_seq FROM sync_seen")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
         let held = conn
             .prepare("SELECT device, seq, unit_json, reason FROM sync_held ORDER BY device, seq")?
             .query_map([], |row| {
@@ -82,7 +81,8 @@ pub fn export(conn: &Connection) -> Result<FirstCopy, SyncError> {
         Ok(FirstCopy {
             schema: unit::schema(conn)?,
             from,
-            seen_seq: last_unit.unwrap_or(0),
+            seen_seq: last_unit(conn)?.unsigned_abs(),
+            seen,
             rows,
             stamps,
             held,
@@ -106,7 +106,7 @@ pub fn load(conn: &Connection, copy: &FirstCopy, now_ms: i64) -> Result<(), Sync
         if copy.schema > unit::schema(conn)? {
             return Err(SyncError::NewerVersion);
         }
-        if has_own_changes(conn)? {
+        if has_own_changes(conn, copy.seen.get(&device).copied().unwrap_or(0))? {
             return Err(SyncError::OwnChanges);
         }
         // Rows go before those that point at them.
@@ -117,6 +117,12 @@ pub fn load(conn: &Connection, copy: &FirstCopy, now_ms: i64) -> Result<(), Sync
                 .find(|spec| spec.name == name.as_str())
                 .ok_or_else(|| bad(format!("not a shared table: {name}")))?;
             tables.push((spec, rows));
+        }
+        // An older Sirna may not have them all.
+        if copy.schema == unit::schema(conn)?
+            && let Some(spec) = shared_tables().find(|spec| !copy.rows.contains_key(spec.name))
+        {
+            return Err(bad(format!("no {}", spec.name)));
         }
         for (spec, _) in &tables {
             clear(conn, spec)?;
@@ -150,36 +156,46 @@ pub fn load(conn: &Connection, copy: &FirstCopy, now_ms: i64) -> Result<(), Sync
     done
 }
 
-/// Whether loading would lose something only this device has: a change still
-/// waiting to be sent, or an entry from before sync was on, which was never
+/// Whether loading would lose something the copy doesn't have: a unit made here
+/// that is still waiting, or that the sender had not taken in (up to `arrived`)
+/// when it made the copy, or an entry from before sync was on, which was never
 /// put in the outbox. Settings from then don't count: they are choices, not
 /// entries, and the copy's replace them.
-fn has_own_changes(conn: &Connection) -> rusqlite::Result<bool> {
+fn has_own_changes(conn: &Connection, arrived: i64) -> rusqlite::Result<bool> {
     let waiting: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM sync_outbox)", [], |row| {
         row.get(0)
     })?;
-    if waiting {
+    if waiting || last_unit(conn)? > arrived {
         return Ok(true);
     }
-    // Once it has synced, everything it had was sent or came from the other.
-    let synced: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM sync_seen)", [], |row| {
-        row.get(0)
-    })?;
-    if synced {
-        return Ok(false);
-    }
+    // A later edit sends only what it changed. Only a row made anew since then
+    // was sent whole, and has one of these stamps.
     let mut statement = conn.prepare(
         "SELECT DISTINCT entity_type, entity_id FROM core_activity
-         WHERE entity_type <> 'core_settings' AND NOT EXISTS (
-           SELECT 1 FROM sync_stamps WHERE table_name = entity_type AND row_id = entity_id)",
+         WHERE id <= (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'before_sync')
+           AND entity_type <> 'core_settings' AND NOT EXISTS (
+             SELECT 1 FROM sync_stamps WHERE table_name = entity_type AND row_id = entity_id
+               AND column_name IN ('created_at', ?1))",
     )?;
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query([WHOLE_ROW])?;
     while let Some(row) = rows.next()? {
         if is_shared(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The number of this device's last unit; 0 when it has made none.
+fn last_unit(conn: &Connection) -> rusqlite::Result<i64> {
+    let last = conn
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'unit'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(last.unwrap_or(0))
 }
 
 /// Removes the table's shared rows, all of them except in the settings.
@@ -222,7 +238,8 @@ fn insert(
         marks.join(", ")
     );
     conn.prepare_cached(&sql)?
-        .execute(params_from_iter(values))?;
+        .execute(params_from_iter(values))
+        .map_err(not_stored)?;
     Ok(())
 }
 
@@ -236,7 +253,9 @@ fn load_stamps(conn: &Connection, copy: &FirstCopy) -> Result<(), SyncError> {
         if !known.is_some_and(|spec| column == WHOLE_ROW || shared_column(spec, column).is_some()) {
             return Err(bad(format!("a stamp on {table}.{column}")));
         }
-        insert.execute([table, id, column, stamp(text)?.as_str()])?;
+        insert
+            .execute([table, id, column, stamp(text)?.as_str()])
+            .map_err(not_stored)?;
     }
     Ok(())
 }
@@ -251,7 +270,9 @@ fn load_held(conn: &Connection, copy: &FirstCopy) -> Result<(), SyncError> {
     for (device, seq, unit, reason) in &copy.held {
         // Retrying reads every held unit, so one unreadable would block them all.
         serde_json::from_str::<unit::Unit>(unit)?;
-        insert.execute(params![device, seq, unit, reason])?;
+        insert
+            .execute(params![device, seq, unit, reason])
+            .map_err(not_stored)?;
     }
     Ok(())
 }
@@ -278,6 +299,15 @@ fn state(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
 
 fn stamp(text: &str) -> Result<Stamp, SyncError> {
     Stamp::try_from(text.to_string()).map_err(bad)
+}
+
+/// A value that breaks a rule of its table is the copy's fault, anything else
+/// the database's.
+fn not_stored(error: rusqlite::Error) -> SyncError {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::ConstraintViolation) => bad(error.to_string()),
+        _ => error.into(),
+    }
 }
 
 fn bad(why: String) -> SyncError {
@@ -581,8 +611,26 @@ mod tests {
         add_task(&a, "t1", 100);
         add_task(&b, "mine", 100);
         refuses(&b, &travel(&a), &SyncError::OwnChanges);
-        take(&b);
-        load(&b, &travel(&a), 300).expect("sent, so no longer only here");
+    }
+
+    /// Sent is not yet arrived: the copy may be from before that, and what it
+    /// lacks would never be sent again.
+    #[test]
+    fn refuses_a_copy_from_before_its_own_changes_arrived() {
+        let (a, b) = (device("a"), device("b"));
+        add_task(&b, "mine", 100);
+        let units = take(&b);
+        let early = travel(&a);
+        refuses(&b, &early, &SyncError::OwnChanges);
+        deliver(&a, &units, 200);
+        refuses(&b, &early, &SyncError::OwnChanges);
+        load(&b, &travel(&a), 300).expect("load");
+        assert_same(&a, &b);
+        assert_eq!(rows(&b, "SELECT id FROM task_items").len(), 1);
+
+        add_task(&b, "next", 400);
+        deliver(&a, &take(&b), 500);
+        assert_same(&a, &b);
     }
 
     /// They were never put in the outbox, so nothing else would tell.
@@ -611,6 +659,57 @@ mod tests {
         enable(&c, "c").expect("enable");
         load(&c, &travel(&a), 300).expect("load");
         assert_same(&a, &c);
+    }
+
+    /// Neither a unit from the other device nor an edit of its own, which
+    /// sends only what it changed, puts the whole entry anywhere else.
+    #[test]
+    fn entries_from_before_sync_was_on_still_count_once_it_has_synced() {
+        let a = device("a");
+        let b = off();
+        add_task(&b, "mine", 100);
+        enable(&b, "b").expect("enable");
+        add_task(&a, "t1", 100);
+        deliver(&b, &take(&a), 200);
+        refuses(&b, &travel(&a), &SyncError::OwnChanges);
+
+        write(
+            &b,
+            json!([update("task_items", "mine", json!({ "title": "B" }))]),
+            300,
+        );
+        assert!(matches!(
+            apply(&a, &take(&b)[0], 400).expect("apply"),
+            Outcome::Held { .. }
+        ));
+        refuses(&b, &travel(&a), &SyncError::OwnChanges);
+    }
+
+    /// Rows both have without a stamp are no entries of its own, whether it
+    /// was made with them or got them in a copy.
+    #[test]
+    fn an_edit_that_arrived_does_not_stand_in_the_way() {
+        let a = off();
+        add_task(&a, "old", 50);
+        enable(&a, "a").expect("enable");
+        let b = device("b");
+        write(
+            &b,
+            json!([update("area_items", "coding", json!({ "name": "Code" }))]),
+            100,
+        );
+        deliver(&a, &take(&b), 200);
+        load(&b, &travel(&a), 300).expect("load");
+        write(
+            &b,
+            json!([update("task_items", "old", json!({ "title": "B" }))]),
+            400,
+        );
+        deliver(&a, &take(&b), 500);
+        // Turning it on again must not make these entries from before.
+        enable(&b, "b").expect("enable again");
+        load(&b, &travel(&a), 600).expect("again");
+        assert_same(&a, &b);
     }
 
     #[test]
@@ -659,6 +758,16 @@ mod tests {
         odd_stamp.stamps[0].3 = "9".into();
         let mut odd_clock = good.clone();
         odd_clock.clock = "9".into();
+        let mut no_tasks = good.clone();
+        no_tasks.rows.remove("task_items");
+        let mut twice = good.clone();
+        let tasks = twice.rows.get_mut("task_items").expect("tasks");
+        tasks.push(tasks[0].clone());
+        let mut odd_value = good.clone();
+        odd_value.rows.get_mut("task_items").expect("tasks")[0]
+            .insert("status".into(), json!("nope"));
+        let mut stamped_twice = good.clone();
+        stamped_twice.stamps.push(good.stamps[0].clone());
         let mut its_own = good.clone();
         its_own.from = "b".into();
         for copy in [
@@ -668,6 +777,10 @@ mod tests {
             odd_column,
             odd_stamp,
             odd_clock,
+            no_tasks,
+            twice,
+            odd_value,
+            stamped_twice,
             its_own,
         ] {
             let before = everything(&b);
@@ -675,6 +788,12 @@ mod tests {
             assert!(matches!(error, SyncError::BadCopy(_)), "{error:?}");
             assert_eq!(everything(&b), before);
         }
+
+        // An older Sirna may not have the table yet.
+        let mut older = good.clone();
+        older.schema -= 1;
+        older.rows.remove("body_foods");
+        load(&b, &older, 300).expect("older");
         load(&b, &good, 300).expect("load");
     }
 
@@ -770,8 +889,8 @@ mod tests {
         let (a, b) = (device("a"), device("b"));
         add_task(&a, "t1", 100);
         load(&b, &travel(&a), 200).expect("first");
-        add_task(&b, "lost", 300);
-        take(&b);
+        add_task(&b, "mine", 300);
+        deliver(&a, &take(&b), 350);
         // Behind what was seen before, as after restoring a backup.
         b.execute("UPDATE sync_seen SET last_seq = 9", [])
             .expect("ahead");

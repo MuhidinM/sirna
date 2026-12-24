@@ -27,7 +27,7 @@ pub enum SyncError {
     Json(String),
     /// A first copy from a newer Sirna: update this device first.
     NewerVersion,
-    /// A first copy would replace changes only this device has.
+    /// A first copy would replace changes of this device that it doesn't have.
     OwnChanges,
     /// A first copy that can't be used, and why.
     BadCopy(String),
@@ -72,10 +72,13 @@ const SHARED_SETTINGS: &[&str] = &[
 ];
 
 /// Turns sync on, with this device's id. A device that already has one keeps
-/// it: its units and stamps are known under that id.
+/// it: its units and stamps are known under that id. `before_sync` is the last
+/// activity from before, which was never put in the outbox.
 pub fn enable(conn: &Connection, device: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO sync_state (key, value) VALUES ('device', ?1) ON CONFLICT (key) DO NOTHING",
+        "INSERT INTO sync_state (key, value) VALUES
+           ('device', ?1), ('before_sync', (SELECT COALESCE(MAX(id), 0) FROM core_activity))
+         ON CONFLICT (key) DO NOTHING",
         [device],
     )?;
     Ok(())
