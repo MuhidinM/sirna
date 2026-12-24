@@ -9,9 +9,9 @@
 //! - No two changes share a stamp: the clock never repeats and the device id
 //!   is part of it. A local change is stamped after everything seen here, so it
 //!   always wins where it is made, as it will on the other device.
-//! - A field that is null when its row is made is not sent and has no stamp:
-//!   it is the oldest value there is, on both sides. Only the deleted mark is
-//!   sent even so, or an older delete would take the new row with it.
+//! - A new row sends and stamps all its fields, empty ones and the deleted mark
+//!   too. The other device may have made, changed or deleted a row with the same
+//!   id before it, and none of that may win over the later row.
 //! - A whole row replaces the one here. A column it doesn't have, because the
 //!   sender's table doesn't yet, goes to its default, as it will there.
 //! - Values are stored exactly as sent. Triggers are off, because what one does
@@ -899,8 +899,49 @@ mod tests {
         exchange(&a, &b, 300);
         let mark = same(&a, &b, "day_marks", "2026-11-12").expect("mark");
         assert_eq!(mark["mode"], "light");
-        assert_eq!(mark["reason"], "sick");
+        // The later one has no reason, which is as much a value as any.
+        assert_eq!(mark["reason"], Value::Null);
         assert_eq!(mark["created_at"], 200);
+        assert_eq!(stamps(&a), stamps(&b));
+    }
+
+    /// A day called off again on B is called off, whatever A did with it before.
+    #[test]
+    fn an_empty_field_of_a_later_row_beats_an_older_value() {
+        let day = "2026-11-12";
+        let (a, b) = pair();
+        let off = |reason: &str, at: i64| {
+            json!([insert(
+                "day_marks",
+                day,
+                json!({ "mode": "off", "reason": reason, "stopped_at": at, "resumed_at": null })
+            )])
+        };
+        write(&a, "off", off("sick", 50), 50);
+        let resume = json!({ "mode": "normal", "resumed_at": 100 });
+        write(&a, "on", json!([update("day_marks", day, resume)]), 100);
+        write(&b, "off", off("user", 200), 200);
+        exchange(&a, &b, 300);
+        let mark = same(&a, &b, "day_marks", day).expect("mark");
+        assert_eq!(mark["mode"], "off");
+        assert_eq!(mark["stopped_at"], 200);
+        assert_eq!(mark["resumed_at"], Value::Null);
+        assert_eq!(stamps(&a), stamps(&b));
+    }
+
+    /// What was deleted there must not show through the row made here.
+    #[test]
+    fn a_later_row_takes_nothing_from_an_older_deleted_one() {
+        let day = "2026-11-12";
+        let (a, b) = pair();
+        let off = json!({ "mode": "off", "reason": "sick", "stopped_at": 100 });
+        write(&a, "x", json!([insert("day_marks", day, off)]), 100);
+        undo_context(&a, "user", "x", 150).expect("undo");
+        let plain = json!({ "mode": "off" });
+        write(&b, "y", json!([insert("day_marks", day, plain)]), 200);
+        let made = row(&b, "day_marks", day);
+        exchange(&a, &b, 300);
+        assert_eq!(same(&a, &b, "day_marks", day), made);
         assert_eq!(stamps(&a), stamps(&b));
     }
 

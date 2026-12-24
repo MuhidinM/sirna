@@ -111,7 +111,7 @@
 - [ ] **Step 1:** Write the failing tests in `record.rs`:
   - `records nothing while sync is off`: an insert and an update leave `sync_outbox` and `sync_stamps` empty.
   - `records only the changed columns`: updating a task's title from "A" to "B" records `Fields` with exactly `title` and `user_edited_at`; `updated_at` is never sent.
-  - `an insert records every non-null column` including `created_at`, and `deleted_at` as null, so an older delete elsewhere can't take a new row with the same id.
+  - `an insert records every column`, empty ones too, including `created_at` and `deleted_at`, so nothing from an older row with the same id elsewhere, or its delete, beats the new row.
   - `a whole-row table records the row, and its removal`: `core_settings` `money.rates` set, then deleted, gives `Row` then `Removed`.
   - `keeps this device's own things`: writes to `ui.theme`, `cal_occurrences` and `focus_kits` record nothing.
   - `undo is recorded like any change`, and one `apply_ops` call with two ops shares one unit number.
