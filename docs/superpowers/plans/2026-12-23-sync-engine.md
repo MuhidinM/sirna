@@ -28,6 +28,7 @@
 ## Decisions made here
 
 - **Column by column for most tables, whole row for a few.** Tables with a `deleted_at` column merge field by field. Tables where rows are really removed (`core_settings`, `task_daily_top` and `day_reviews`, the shared ones with `soft_delete: false`) are treated as one value per row: the later change, including removal, wins the whole row. Merging fields into a row the other side has removed can't be made to agree.
+- **An upsert also says the row is there.** It sends `deleted_at` as empty with whatever it changes, so logging again on a day the other device cleared earlier is not lost. A plain update doesn't: it never brings a deleted row back.
 - **Duplicate category names are not merged yet.** The phone can't create categories in project 1, so it can't happen. If it ever does, the unit is held and shown, never dropped.
 - **An undo can clear the other device's edit mark.** `user_edited_at` merges like any field, so undoing an edit here after an unseen edit there leaves the row marked untouched, and a replan may replace that day block. Only the PC edits blocks and tasks in project 1; settle it before the phone can.
 - **Going back to the V-Taper plan keeps the food list.** Foods are now their own data.

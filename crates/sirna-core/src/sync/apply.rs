@@ -11,7 +11,8 @@
 //!   always wins where it is made, as it will on the other device.
 //! - A new row sends and stamps all its fields, empty ones and the deleted mark
 //!   too. The other device may have made, changed or deleted a row with the same
-//!   id before it, and none of that may win over the later row.
+//!   id before it, and none of that may win over the later row. An upsert says
+//!   the row is there too, so an older delete doesn't take what it set.
 //! - A whole row replaces the one here. A column it doesn't have, because the
 //!   sender's table doesn't yet, goes to its default, as it will there.
 //! - Values are stored exactly as sent. Triggers are off, because what one does
@@ -972,6 +973,25 @@ mod tests {
                 assert_eq!(left["deleted_at"], deleted_at, "{table} made at {made_at}");
                 assert_eq!(stamps(&a), stamps(&b));
             }
+        }
+    }
+
+    /// Logging again on a day the other device has cleared, not knowing that.
+    #[test]
+    fn what_is_logged_later_is_not_lost_to_an_older_delete() {
+        let day = "2026-11-12";
+        let weigh = |grams: i64| json!([{ "op": "upsert", "table": "body_weights", "id": day, "values": { "weight_g": grams } }]);
+        for (logged_at, deleted_at) in [(300, Value::Null), (150, json!(200))] {
+            let (a, b) = pair();
+            write(&a, "x", weigh(70000), 100);
+            exchange(&a, &b, 100);
+            write(&a, "gone", json!([delete("body_weights", day)]), 200);
+            write(&b, "y", weigh(71000), logged_at);
+            exchange(&a, &b, 400);
+            let left = same(&a, &b, "body_weights", day).expect("row");
+            assert_eq!(left["weight_g"], 71000);
+            assert_eq!(left["deleted_at"], deleted_at, "logged at {logged_at}");
+            assert_eq!(stamps(&a), stamps(&b));
         }
     }
 

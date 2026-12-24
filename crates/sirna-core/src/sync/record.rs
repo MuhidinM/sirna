@@ -40,6 +40,8 @@ pub struct Recorder {
     /// Taken at the first change worth sending: a save that only touched this
     /// device's own things must not leave a gap in the numbers.
     unit: Option<i64>,
+    /// The write being recorded is an upsert: it also says the row is there.
+    pub(crate) upsert: bool,
 }
 
 impl Recorder {
@@ -49,6 +51,7 @@ impl Recorder {
         Ok(Self {
             on: !actor.starts_with("sync:") && super::check_on(conn)?,
             unit: None,
+            upsert: false,
         })
     }
 
@@ -65,9 +68,14 @@ impl Recorder {
         if !self.on || !super::is_shared(spec.name, id) {
             return Ok(());
         }
-        let Some((kind, values)) = difference(spec, before, after) else {
+        let Some((kind, mut values)) = difference(spec, before, after) else {
             return Ok(());
         };
+        // Not deleted here, but it may be on the other device, by an older delete
+        // this one hasn't seen. Unsaid, that would take the later entry with it.
+        if self.upsert && kind == Kind::Fields {
+            values.entry("deleted_at").or_insert(Value::Null);
+        }
         let unit = match self.unit {
             Some(unit) => unit,
             None => *self.unit.insert(next_unit(conn)?),
@@ -495,6 +503,29 @@ mod tests {
         );
         let units: Vec<i64> = outbox(&conn).iter().map(|(unit, _)| *unit).collect();
         assert_eq!(units, [1, 2]);
+    }
+
+    /// Only an upsert that changes something, and not the edits after it.
+    #[test]
+    fn an_upsert_also_says_the_row_is_not_deleted() {
+        let conn = on();
+        let weigh = |grams: i64| Op::Upsert {
+            table: "body_weights".into(),
+            id: "2026-11-12".into(),
+            values: map(json!({ "weight_g": grams })),
+        };
+        write(&conn, "a", &[weigh(70000)], 100);
+        clear(&conn);
+        write(&conn, "b", &[weigh(70000)], 200);
+        assert_eq!(outbox(&conn), []);
+        let edit = update("body_weights", "2026-11-12", json!({ "weight_g": 72000 }));
+        write(&conn, "c", &[weigh(71000), edit], 300);
+        let changes = outbox(&conn);
+        assert_eq!(
+            changes[0].1.values,
+            map(json!({ "weight_g": 71000, "deleted_at": null }))
+        );
+        assert_eq!(changes[1].1.values, map(json!({ "weight_g": 72000 })));
     }
 
     #[test]
