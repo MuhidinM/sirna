@@ -11,6 +11,8 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::sync::record::Recorder;
+
 /// How one writable table behaves.
 pub struct TableSpec {
     pub name: &'static str,
@@ -558,14 +560,17 @@ fn row_json(conn: &Connection, spec: &TableSpec, id: &str) -> Result<Option<Valu
     Ok(row)
 }
 
+/// Every write passes through here, so this is also where sync picks them up.
+/// `after` is the row as read back, once any triggers have run.
 // One argument per core_activity column; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn log_activity(
     conn: &Connection,
+    recorder: &mut Recorder,
     at: i64,
     actor: &str,
     context: Option<&str>,
-    table: &str,
+    spec: &TableSpec,
     id: &str,
     action: &str,
     before: Option<&Value>,
@@ -578,19 +583,33 @@ fn log_activity(
             at,
             actor,
             context,
-            table,
+            spec.name,
             id,
             action,
             before.map(Value::to_string),
             after.map(Value::to_string),
         ],
     )?;
+    recorder.record(conn, spec, id, before, after, at)?;
     Ok(())
 }
 
 /// Applies ops inside the caller's transaction. Returns the ids touched.
 pub fn apply_ops(
     conn: &Connection,
+    actor: &str,
+    context: Option<&str>,
+    ops: &[Op],
+    now_ms: i64,
+) -> Result<Vec<String>, TxError> {
+    let mut recorder = Recorder::start(conn, actor)?;
+    apply_ops_in(conn, &mut recorder, actor, context, ops, now_ms)
+}
+
+/// `apply_ops` as one part of a bigger save, which syncs as one unit.
+pub fn apply_ops_in(
+    conn: &Connection,
+    recorder: &mut Recorder,
     actor: &str,
     context: Option<&str>,
     ops: &[Op],
@@ -652,10 +671,11 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
+                    recorder,
                     now_ms,
                     actor,
                     context,
-                    spec.name,
+                    spec,
                     id,
                     "insert",
                     None,
@@ -702,10 +722,11 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
+                    recorder,
                     now_ms,
                     actor,
                     context,
-                    spec.name,
+                    spec,
                     id,
                     "update",
                     Some(&before),
@@ -733,10 +754,11 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
+                    recorder,
                     now_ms,
                     actor,
                     context,
-                    spec.name,
+                    spec,
                     id,
                     "delete",
                     Some(&before),
@@ -832,6 +854,18 @@ pub fn undo_context(
     context: &str,
     now_ms: i64,
 ) -> Result<Undone, TxError> {
+    let mut recorder = Recorder::start(conn, actor)?;
+    undo_context_in(conn, &mut recorder, actor, context, now_ms)
+}
+
+/// `undo_context` as one part of a bigger save, which syncs as one unit.
+pub fn undo_context_in(
+    conn: &Connection,
+    recorder: &mut Recorder,
+    actor: &str,
+    context: &str,
+    now_ms: i64,
+) -> Result<Undone, TxError> {
     type Entry = (String, String, String, Option<String>, Option<String>);
     let entries: Vec<Entry> = {
         let mut statement = conn.prepare(
@@ -877,10 +911,11 @@ pub fn undo_context(
         let restored = row_json(conn, spec, id)?;
         log_activity(
             conn,
+            recorder,
             now_ms,
             actor,
             Some(&undo_context),
-            spec.name,
+            spec,
             id,
             "undo",
             current.as_ref(),
@@ -929,6 +964,13 @@ mod tests {
         // What the PC saw of each day: written by the session thread
         // (session.rs, daymark.rs), never by the webview (T-094).
         "day_log",
+        // The outbox, stamps and held units of sync (sync/): written with
+        // each shared change, never by the webview (#257).
+        "sync_state",
+        "sync_outbox",
+        "sync_stamps",
+        "sync_seen",
+        "sync_held",
     ];
 
     #[test]

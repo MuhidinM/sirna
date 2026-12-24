@@ -5,4 +5,5 @@ pub mod backup;
 pub mod clock;
 pub mod db;
 pub mod migrate;
+pub mod sync;
 pub mod tx;

@@ -1460,7 +1460,13 @@ pub fn add_other_block(
 
 /// Takes back a block "Other…" added when its session did not start.
 pub fn remove_other_block(conn: &Connection, block_id: &str, now: i64) {
-    if let Err(error) = crate::tx::undo_context(conn, "user", &other_context(block_id), now) {
+    let undo = || -> Result<(), crate::tx::TxError> {
+        let txn = conn.unchecked_transaction()?;
+        crate::tx::undo_context(&txn, "user", &other_context(block_id), now)?;
+        txn.commit()?;
+        Ok(())
+    };
+    if let Err(error) = undo() {
         log::warn!("could not take back the focus block: {error}");
     }
 }
