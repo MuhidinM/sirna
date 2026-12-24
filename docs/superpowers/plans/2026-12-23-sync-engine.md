@@ -167,9 +167,10 @@ Rules the tests pin: a field is written only when its stamp is larger than the s
 
 **Interfaces:**
 
-- `struct FirstCopy { schema: u32, from: String, seen_seq: u64, rows: BTreeMap<String, Vec<Map>>, stamps: Vec<(String, String, String, String)>, clock: String }`, serde JSON.
+- `struct FirstCopy { schema: u32, from: String, seen_seq: u64, seen: BTreeMap<String, i64>, rows: BTreeMap<String, Vec<Map>>, stamps: Vec<(String, String, String, String)>, held: Vec<(String, i64, String, String)>, clock: String }`, serde JSON.
 - `copy::export(conn) -> Result<FirstCopy, SyncError>` and `copy::load(conn, &FirstCopy, now_ms) -> Result<(), SyncError>`.
-- After `load`, the device has seen everything up to `seen_seq` from `from`.
+- After `load`, the device has seen everything up to `seen_seq` from `from`. Its own unit numbers go on from `seen` when they were behind, as after restoring a backup.
+- `load` refuses (`OwnChanges`) while the copy lacks something this device made: `seen` says which of its units the sender had taken in. Sent is not enough. Keeping a restored backup needs a way past this, which plan 2 adds with its question.
 
 - [ ] **Step 1:** Write the failing tests:
   - `a new device ends up with the same shared rows`, including soft-deleted ones, and rows its own migrations seeded are replaced, not doubled.

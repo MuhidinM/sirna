@@ -373,7 +373,7 @@ fn known_column(spec: &TableSpec, name: &str) -> Result<&'static str, Stop> {
 }
 
 /// The column as a constant, never the other device's text: it goes in the SQL.
-fn shared_column(spec: &TableSpec, name: &str) -> Option<&'static str> {
+pub(super) fn shared_column(spec: &TableSpec, name: &str) -> Option<&'static str> {
     let stamped = [
         ("created_at", spec.has_created_at),
         ("deleted_at", spec.soft_delete),
@@ -392,13 +392,13 @@ fn shared_column(spec: &TableSpec, name: &str) -> Option<&'static str> {
 }
 
 /// Keeps triggers off while it lives.
-struct TriggersOff<'a> {
+pub(super) struct TriggersOff<'a> {
     conn: &'a Connection,
     before: bool,
 }
 
 impl<'a> TriggersOff<'a> {
-    fn start(conn: &'a Connection) -> rusqlite::Result<Self> {
+    pub(super) fn start(conn: &'a Connection) -> rusqlite::Result<Self> {
         let before = conn.db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
         Ok(Self { conn, before })
@@ -416,7 +416,7 @@ impl Drop for TriggersOff<'_> {
 }
 
 /// Runs `work` whole or not at all, inside a transaction or on its own.
-fn savepoint<T, E: From<rusqlite::Error>>(
+pub(super) fn savepoint<T, E: From<rusqlite::Error>>(
     conn: &Connection,
     name: &str,
     work: impl FnOnce() -> Result<T, E>,

@@ -2,10 +2,12 @@
 //!
 //! Off until a phone is connected. When on, every shared write also puts its
 //! changed fields in an outbox, stamped (`record`). They travel as units, one
-//! per save (`unit`), and the other device merges them in (`apply`).
+//! per save (`unit`), and the other device merges them in (`apply`). A new
+//! device starts from a copy of everything shared (`copy`).
 
 pub mod apply;
 pub mod clock;
+pub mod copy;
 pub mod record;
 pub mod unit;
 
@@ -23,6 +25,12 @@ pub enum SyncError {
     Off,
     Sql(String),
     Json(String),
+    /// A first copy from a newer Sirna: update this device first.
+    NewerVersion,
+    /// A first copy would replace changes of this device that it doesn't have.
+    OwnChanges,
+    /// A first copy that can't be used, and why.
+    BadCopy(String),
 }
 
 impl std::fmt::Display for SyncError {
@@ -31,6 +39,9 @@ impl std::fmt::Display for SyncError {
             Self::Off => write!(f, "sync is off"),
             Self::Sql(message) => write!(f, "database error: {message}"),
             Self::Json(message) => write!(f, "unreadable sync data: {message}"),
+            Self::NewerVersion => write!(f, "the copy is from a newer Sirna"),
+            Self::OwnChanges => write!(f, "this device has changes of its own"),
+            Self::BadCopy(why) => write!(f, "the copy can't be used: {why}"),
         }
     }
 }
@@ -61,10 +72,13 @@ const SHARED_SETTINGS: &[&str] = &[
 ];
 
 /// Turns sync on, with this device's id. A device that already has one keeps
-/// it: its units and stamps are known under that id.
+/// it: its units and stamps are known under that id. `before_sync` is the last
+/// activity from before, which was never put in the outbox.
 pub fn enable(conn: &Connection, device: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO sync_state (key, value) VALUES ('device', ?1) ON CONFLICT (key) DO NOTHING",
+        "INSERT INTO sync_state (key, value) VALUES
+           ('device', ?1), ('before_sync', (SELECT COALESCE(MAX(id), 0) FROM core_activity))
+         ON CONFLICT (key) DO NOTHING",
         [device],
     )?;
     Ok(())
