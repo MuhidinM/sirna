@@ -106,7 +106,8 @@ pub fn load(conn: &Connection, copy: &FirstCopy, now_ms: i64) -> Result<(), Sync
         if copy.schema > unit::schema(conn)? {
             return Err(SyncError::NewerVersion);
         }
-        if has_own_changes(conn, copy.seen.get(&device).copied().unwrap_or(0))? {
+        let arrived = copy.seen.get(&device).copied().unwrap_or(0);
+        if has_own_changes(conn, arrived)? {
             return Err(SyncError::OwnChanges);
         }
         // Rows go before those that point at them.
@@ -142,6 +143,15 @@ pub fn load(conn: &Connection, copy: &FirstCopy, now_ms: i64) -> Result<(), Sync
              ON CONFLICT (device) DO UPDATE SET last_seq = excluded.last_seq",
             params![copy.from, i64::try_from(copy.seen_seq).unwrap_or(i64::MAX)],
         )?;
+        // Back on a backup, this device has forgotten its last units. The sender
+        // would skip a new one with a number it has already seen.
+        if last_unit(conn)? < arrived {
+            conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES ('unit', ?1)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [arrived.to_string()],
+            )?;
+        }
         let broken: Option<(String, String)> = conn
             .prepare("PRAGMA foreign_key_check")?
             .query_row([], |row| Ok((row.get(0)?, row.get(2)?)))
@@ -900,6 +910,31 @@ mod tests {
         add_task(&a, "t2", 600);
         deliver(&b, &take(&a)[1..], 700);
         assert_same(&a, &b);
+    }
+
+    /// A number used twice is skipped by the sender as already seen, and the
+    /// next copy would then take the change away here too.
+    #[test]
+    fn a_device_back_on_a_backup_does_not_use_its_numbers_twice() {
+        for in_backup in [0, 1] {
+            let (a, b, restored) = (device("a"), device("b"), device("b"));
+            for n in 1..=3 {
+                add_task(&b, &format!("t{n}"), n * 100);
+                if n <= in_backup {
+                    add_task(&restored, &format!("t{n}"), n * 100);
+                }
+            }
+            take(&restored);
+            deliver(&a, &take(&b), 400);
+
+            load(&restored, &travel(&a), 500).expect("load");
+            add_task(&restored, "new", 600);
+            deliver(&a, &take(&restored), 700);
+            assert_same(&a, &restored);
+
+            load(&restored, &travel(&a), 800).expect("again");
+            assert_eq!(rows(&restored, "SELECT id FROM task_items").len(), 4);
+        }
     }
 
     #[test]
