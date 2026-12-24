@@ -603,6 +603,18 @@ pub fn apply_ops(
     now_ms: i64,
 ) -> Result<Vec<String>, TxError> {
     let mut recorder = Recorder::start(conn, actor)?;
+    apply_ops_in(conn, &mut recorder, actor, context, ops, now_ms)
+}
+
+/// `apply_ops` as one part of a bigger save, which syncs as one unit.
+pub fn apply_ops_in(
+    conn: &Connection,
+    recorder: &mut Recorder,
+    actor: &str,
+    context: Option<&str>,
+    ops: &[Op],
+    now_ms: i64,
+) -> Result<Vec<String>, TxError> {
     let mut ids = Vec::with_capacity(ops.len());
     for op in ops {
         let resolved;
@@ -659,7 +671,7 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
-                    &mut recorder,
+                    recorder,
                     now_ms,
                     actor,
                     context,
@@ -710,7 +722,7 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
-                    &mut recorder,
+                    recorder,
                     now_ms,
                     actor,
                     context,
@@ -742,7 +754,7 @@ pub fn apply_ops(
                 let after = row_json(conn, spec, id)?;
                 log_activity(
                     conn,
-                    &mut recorder,
+                    recorder,
                     now_ms,
                     actor,
                     context,
@@ -842,6 +854,18 @@ pub fn undo_context(
     context: &str,
     now_ms: i64,
 ) -> Result<Undone, TxError> {
+    let mut recorder = Recorder::start(conn, actor)?;
+    undo_context_in(conn, &mut recorder, actor, context, now_ms)
+}
+
+/// `undo_context` as one part of a bigger save, which syncs as one unit.
+pub fn undo_context_in(
+    conn: &Connection,
+    recorder: &mut Recorder,
+    actor: &str,
+    context: &str,
+    now_ms: i64,
+) -> Result<Undone, TxError> {
     type Entry = (String, String, String, Option<String>, Option<String>);
     let entries: Vec<Entry> = {
         let mut statement = conn.prepare(
@@ -860,7 +884,6 @@ pub fn undo_context(
             })?
             .collect::<Result<_, _>>()?
     };
-    let mut recorder = Recorder::start(conn, actor)?;
     let undo_context = format!("undo:{context}");
     let mut kept = 0;
     for (table, id, action, before, after) in &entries {
@@ -888,7 +911,7 @@ pub fn undo_context(
         let restored = row_json(conn, spec, id)?;
         log_activity(
             conn,
-            &mut recorder,
+            recorder,
             now_ms,
             actor,
             Some(&undo_context),

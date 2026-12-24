@@ -33,8 +33,9 @@ pub struct Change {
     pub values: Map<String, Value>,
 }
 
-/// Records the writes of one save as one unit.
-pub(crate) struct Recorder {
+/// Records the writes of one save as one unit. A save made of several calls
+/// shares one (`tx::apply_ops_in`, `tx::undo_context_in`), within one transaction.
+pub struct Recorder {
     on: bool,
     /// Taken at the first change worth sending: a save that only touched this
     /// device's own things must not leave a gap in the numbers.
@@ -44,7 +45,7 @@ pub(crate) struct Recorder {
 impl Recorder {
     /// The only cost to a save while sync is off is this one look. What the
     /// other device sent (actor `sync:…`) is not recorded, or it would go back.
-    pub(crate) fn start(conn: &Connection, actor: &str) -> rusqlite::Result<Self> {
+    pub fn start(conn: &Connection, actor: &str) -> rusqlite::Result<Self> {
         Ok(Self {
             on: !actor.starts_with("sync:") && super::check_on(conn)?,
             unit: None,
@@ -345,6 +346,25 @@ mod tests {
                 "gold": 0, "ai": 0, "starter": 0, "swim": 0, "created_at": 100
             }))
         );
+    }
+
+    /// serde_json's quick number parser can be off by the last bit, which would
+    /// leave the two devices with different values.
+    #[test]
+    fn a_long_decimal_arrives_exactly() {
+        let conn = on();
+        let protein = 90.42225290942383;
+        write(
+            &conn,
+            "a",
+            &[insert(
+                "body_foods",
+                "shiro",
+                json!({ "name": "Shiro", "unit": "1 bowl", "protein": protein, "position": 9 }),
+            )],
+            100,
+        );
+        assert_eq!(outbox(&conn)[0].1.values["protein"], json!(protein));
     }
 
     #[test]

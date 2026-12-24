@@ -105,7 +105,7 @@
 - `sync::enable(conn, device: &str) -> rusqlite::Result<()>`, `sync::is_on(conn) -> bool`.
 - `sync::is_shared(table: &str, id: &str) -> bool`: every table in `tx::TABLES` except `cal_occurrences` and `focus_kits`; for `core_settings` only the ids `money.rates`, `capture.clock_style`, `ai.strict` and `body.plan`.
 - `struct Change { table, id, stamp, kind: Fields | Row | Removed, values: Map }`. `Fields` carries only changed columns, `Row` a whole row.
-- `record::record(conn, unit: u64, table, id, before, after, now_ms)`, called from `log_activity`. The unit number is taken once per `apply_ops` or `undo_context` call from a counter in `sync_state`, in the same transaction, so a rollback leaves no gap.
+- `record::record(conn, unit: u64, table, id, before, after, now_ms)`, called from `log_activity`. The unit number is taken once per save (one `apply_ops` or `undo_context` call, or several sharing a `Recorder`, as fixing a capture does) from a counter in `sync_state`, in the same transaction, so a rollback leaves no gap.
 
 - [ ] **Step 1:** Write the failing tests in `record.rs`:
   - `records nothing while sync is off`: an insert and an update leave `sync_outbox` and `sync_stamps` empty.

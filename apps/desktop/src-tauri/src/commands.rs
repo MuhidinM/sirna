@@ -9,6 +9,7 @@ use crate::db::{self, Db};
 use crate::hotkey::CapturePressedAt;
 use crate::secrets;
 use crate::tx::{self, Op};
+use sirna_core::sync::record::Recorder;
 
 /// Tells open windows (and later the tray) which tables changed.
 fn emit_changed(app: &AppHandle, tables: Vec<String>) {
@@ -149,10 +150,24 @@ fn store_capture(
     parser: Option<&str>,
     now: i64,
 ) -> Result<i64, String> {
+    let mut recorder = Recorder::start(txn, "user").map_err(|error| error.to_string())?;
+    store_capture_in(txn, &mut recorder, raw_text, ops, parser, now)
+}
+
+/// `store_capture` as one part of a bigger save.
+fn store_capture_in(
+    txn: &rusqlite::Transaction<'_>,
+    recorder: &mut Recorder,
+    raw_text: &str,
+    ops: &[Op],
+    parser: Option<&str>,
+    now: i64,
+) -> Result<i64, String> {
     let raw_id = db::insert_capture(txn, raw_text, now).map_err(|error| error.to_string())?;
     if !ops.is_empty() {
         let context = format!("capture:{raw_id}");
-        tx::apply_ops(txn, "user", Some(&context), ops, now).map_err(|error| error.to_string())?;
+        tx::apply_ops_in(txn, recorder, "user", Some(&context), ops, now)
+            .map_err(|error| error.to_string())?;
         db::mark_parsed(txn, raw_id, parser, now).map_err(|error| error.to_string())?;
     }
     Ok(raw_id)
@@ -232,6 +247,7 @@ pub fn capture_replace(
 /// takes back the links it carried. They are logged under the new capture
 /// with only the carried columns as "before", so undoing it puts back the
 /// links and not `user_edited_at`; undo already skips columns edited since.
+/// One recorder throughout, so the other device gets the whole fix or none of it.
 fn replace_in(
     txn: &rusqlite::Transaction<'_>,
     raw_id: i64,
@@ -248,9 +264,11 @@ fn replace_in(
         Some(old) => Some(task_links(txn, &old)?),
         None => None,
     };
-    tx::undo_context(txn, "user", &old_context, now).map_err(|error| error.to_string())?;
+    let mut recorder = Recorder::start(txn, "user").map_err(|error| error.to_string())?;
+    tx::undo_context_in(txn, &mut recorder, "user", &old_context, now)
+        .map_err(|error| error.to_string())?;
     db::mark_ignored(txn, raw_id).map_err(|error| error.to_string())?;
-    let new_id = store_capture(txn, raw_text, ops, parser, now)?;
+    let new_id = store_capture_in(txn, &mut recorder, raw_text, ops, parser, now)?;
     let carried = links.map_or_else(Vec::new, |links| carry_task_links(&links, ops));
     if !carried.is_empty() {
         let context = format!("capture:{new_id}");
@@ -261,7 +279,7 @@ fn replace_in(
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
-        tx::apply_ops(txn, "user", Some(&context), &carried, now)
+        tx::apply_ops_in(txn, &mut recorder, "user", Some(&context), &carried, now)
             .map_err(|error| error.to_string())?;
         keep_only_carried_columns(txn, &context, logged_before, &carried)?;
     }
@@ -1109,6 +1127,37 @@ mod tests {
             )
             .unwrap();
         assert_eq!(step_parent, "t7");
+    }
+
+    /// Split up, the other device could take the old entry away and never get
+    /// the new one.
+    #[test]
+    fn a_fix_reaches_the_other_device_as_one_unit() {
+        let mut conn = capture_db();
+        sirna_core::sync::enable(&conn, "pc").unwrap();
+        let txn = conn.transaction().unwrap();
+        let raw =
+            super::store_capture(&txn, "read ch 5", &task_op("t5", "read ch 5"), None, 1).unwrap();
+        // A project, so the fix also carries a link over.
+        let mut link = Map::new();
+        link.insert("project_id".into(), "p1".into());
+        let link = Op::Update {
+            table: "task_items".into(),
+            id: "t5".into(),
+            values: link,
+        };
+        tx::apply_ops(&txn, "user", None, &[link], 2).unwrap();
+        super::replace_in(&txn, raw, "read ch 6", &task_op("t6", "read ch 6"), None, 3).unwrap();
+        let units: Vec<(i64, String)> = txn
+            .prepare("SELECT unit, json_extract(change, '$.id') FROM sync_outbox ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // Saved, linked, then the fix: old one out, new one in, link carried.
+        let expected = [(1, "t5"), (2, "t5"), (3, "t5"), (3, "t6"), (3, "t6")];
+        assert_eq!(units, expected.map(|(unit, id)| (unit, id.to_string())));
     }
 
     #[test]
