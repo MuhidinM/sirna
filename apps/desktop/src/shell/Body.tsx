@@ -12,7 +12,6 @@ import { logicalDate } from "../kernel/dates";
 import { type Op, query, transact } from "../kernel/db";
 import { shiftDate } from "../features/plan/carry";
 import {
-  addCounts,
   amountText,
   bodySummary,
   nutrientTotals,
@@ -33,6 +32,7 @@ import {
   proteinStatus,
   proteinTotal,
   readyToMoveUp,
+  refuelOps,
   ROUTINE_BLOCK_SQL,
   sessionDone,
   sessionPhases,
@@ -874,17 +874,15 @@ function Food({ today, write }: { today: string; write: Write }) {
         })}
       </ul>
       <div className="body-row">
-        <Button primary onClick={() => void write(foodDayOps(today, plan.starter, plan))}>
+        <Button primary onClick={() => void write(foodDayOps(today, counts, plan.starter, plan))}>
           Load the starter day
         </Button>
         {swimDay && (
-          <Button
-            onClick={() => void write(foodDayOps(today, addCounts(counts, plan.swimRefuel), plan))}
-          >
+          <Button onClick={() => void write(refuelOps(today, counts, plan))}>
             Add the swim refuel
           </Button>
         )}
-        <Button onClick={() => void write(foodDayOps(today, {}, plan))}>Clear</Button>
+        <Button onClick={() => void write(foodDayOps(today, counts, {}, plan))}>Clear</Button>
         <span className="meta">Starter day is {proteinTotal(plan.starter, plan)} g protein.</span>
       </div>
       <FoodLookup today={today} plan={plan} write={write} />

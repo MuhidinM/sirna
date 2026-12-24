@@ -40,6 +40,9 @@ pub struct Recorder {
     /// Taken at the first change worth sending: a save that only touched this
     /// device's own things must not leave a gap in the numbers.
     unit: Option<i64>,
+    /// The columns set by the upsert being recorded, if it is one. It means
+    /// "this row, with these values", so it sends them even when they were so.
+    pub(crate) upsert: Option<Vec<String>>,
 }
 
 impl Recorder {
@@ -49,6 +52,7 @@ impl Recorder {
         Ok(Self {
             on: !actor.starts_with("sync:") && super::check_on(conn)?,
             unit: None,
+            upsert: None,
         })
     }
 
@@ -65,7 +69,21 @@ impl Recorder {
         if !self.on || !super::is_shared(spec.name, id) {
             return Ok(());
         }
-        let Some((kind, values)) = difference(spec, before, after) else {
+        let mut changed = difference(spec, before, after);
+        // The other device may have changed or deleted the row before this, unseen
+        // here. Unsaid, that would win over the later entry, even one that set
+        // what the row already held.
+        if let Some(names) = self.upsert.as_ref().filter(|_| spec.soft_delete) {
+            let (_, values) = changed.get_or_insert_with(|| (Kind::Fields, Map::new()));
+            values.entry("deleted_at").or_insert(Value::Null);
+            for name in names {
+                // As the row holds it: a trigger may have had its say.
+                if let Some(value) = after.and_then(|row| row.get(name)) {
+                    values.insert(name.clone(), value.clone());
+                }
+            }
+        }
+        let Some((kind, values)) = changed else {
             return Ok(());
         };
         let unit = match self.unit {
@@ -495,6 +513,36 @@ mod tests {
         );
         let units: Vec<i64> = outbox(&conn).iter().map(|(unit, _)| *unit).collect();
         assert_eq!(units, [1, 2]);
+    }
+
+    /// Even one that changes nothing here, but not the edits after it.
+    #[test]
+    fn an_upsert_sends_all_it_sets_and_that_the_row_is_not_deleted() {
+        let conn = on();
+        let weigh = |grams: i64| Op::Upsert {
+            table: "body_weights".into(),
+            id: "2026-11-12".into(),
+            values: map(json!({ "weight_g": grams })),
+        };
+        write(&conn, "a", &[weigh(70000)], 100);
+        clear(&conn);
+        write(&conn, "b", &[weigh(70000)], 200);
+        let changes = outbox(&conn);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].1.kind, Kind::Fields);
+        assert_eq!(
+            changes[0].1.values,
+            map(json!({ "weight_g": 70000, "deleted_at": null }))
+        );
+        clear(&conn);
+        let edit = update("body_weights", "2026-11-12", json!({ "weight_g": 72000 }));
+        write(&conn, "c", &[weigh(71000), edit], 300);
+        let changes = outbox(&conn);
+        assert_eq!(
+            changes[0].1.values,
+            map(json!({ "weight_g": 71000, "deleted_at": null }))
+        );
+        assert_eq!(changes[1].1.values, map(json!({ "weight_g": 72000 })));
     }
 
     #[test]

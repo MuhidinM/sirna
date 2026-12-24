@@ -724,6 +724,7 @@ pub fn apply_ops_in(
                 );
                 conn.execute(&sql, params_from_iter(sql_values))?;
                 let after = row_json(conn, spec, id)?;
+                recorder.upsert = upsert.then(|| values.keys().cloned().collect());
                 log_activity(
                     conn,
                     recorder,
@@ -736,6 +737,7 @@ pub fn apply_ops_in(
                     Some(&before),
                     after.as_ref(),
                 )?;
+                recorder.upsert = None;
                 ids.push(id.clone());
             }
             Op::Upsert { .. } => unreachable!("upserts are resolved above"),

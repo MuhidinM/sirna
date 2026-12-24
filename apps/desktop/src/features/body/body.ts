@@ -224,13 +224,35 @@ export function foodOp(date: string, foodId: string, servings: number): Op {
   };
 }
 
-/** The whole day's food set to `counts` (the starter day, the refuel, Clear). */
+/**
+ * The day's food taken from the `shown` counts to `counts` (the starter day,
+ * Clear). Only the foods that differ: one written here wins over what another
+ * device logged earlier, not seen here yet (sync).
+ */
 export function foodDayOps(
+  date: string,
+  shown: Readonly<Record<string, number>>,
+  counts: Readonly<Record<string, number>>,
+  plan: BodyPlan = DEFAULT_PLAN,
+): Op[] {
+  return plan.foods
+    .filter((food) => (shown[food.id] ?? 0) !== (counts[food.id] ?? 0))
+    .map((food) => foodOp(date, food.id, counts[food.id] ?? 0));
+}
+
+/**
+ * The swim refuel on top of the day's `counts`. Only the foods it adds, as in
+ * `foodDayOps`.
+ */
+export function refuelOps(
   date: string,
   counts: Readonly<Record<string, number>>,
   plan: BodyPlan = DEFAULT_PLAN,
 ): Op[] {
-  return plan.foods.map((food) => foodOp(date, food.id, counts[food.id] ?? 0));
+  const total = addCounts(counts, plan.swimRefuel);
+  return plan.foods
+    .filter((food) => (plan.swimRefuel[food.id] ?? 0) > 0)
+    .map((food) => foodOp(date, food.id, total[food.id] ?? 0));
 }
 
 export function weightOp(date: string, grams: number): Op {
