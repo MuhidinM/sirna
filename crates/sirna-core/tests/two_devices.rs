@@ -196,14 +196,14 @@ struct Save {
 }
 
 impl Replica {
-    /// Notes what a write changed. `claims` is an upsert's say that the row is
-    /// there, which counts even when nothing else changes.
+    /// Notes what a write changed. `claims` is what an upsert set: that counts,
+    /// and so does its say that the row is there, even when nothing changes.
     fn write(
         &mut self,
         save: &mut Save,
         (table, id): (&'static str, &str),
         after: Option<Row>,
-        claims: bool,
+        claims: Option<&Row>,
         inserted: bool,
     ) {
         let before = self.latest.row(table, id);
@@ -216,7 +216,8 @@ impl Replica {
             let old = before.as_ref();
             row.into_iter()
                 .filter(|(name, value)| {
-                    old.is_none_or(|old| old[name] != *value) || (claims && name == "deleted_at")
+                    old.is_none_or(|old| old[name] != *value)
+                        || claims.is_some_and(|set| name == "deleted_at" || set.contains_key(name))
                 })
                 .collect()
         };
@@ -267,7 +268,7 @@ impl Replica {
                 row.insert("deleted_at".into(), json!(save.now));
                 Some(row)
             };
-            return self.write(save, (table, id), after, false, false);
+            return self.write(save, (table, id), after, None, false);
         };
         let made = before.is_none();
         let upsert = matches!(op, Op::Upsert { .. });
@@ -290,7 +291,8 @@ impl Replica {
                 keep_evergreen(table, &mut row);
             }
         }
-        self.write(save, (table, id), Some(row), upsert && !made, made);
+        let claims = (upsert && !made).then_some(values);
+        self.write(save, (table, id), Some(row), claims, made);
     }
 
     /// Takes back one save: a new row is deleted, and a changed field goes back
@@ -312,7 +314,7 @@ impl Replica {
                     row.insert("deleted_at".into(), json!(save.now));
                     row
                 });
-                self.write(save, (table, id), left, false, false);
+                self.write(save, (table, id), left, None, false);
                 continue;
             }
             let Some(before) = before else { continue };
@@ -329,7 +331,7 @@ impl Replica {
             if status {
                 keep_evergreen(table, &mut row);
             }
-            self.write(save, (table, id), Some(row), false, false);
+            self.write(save, (table, id), Some(row), None, false);
         }
     }
 

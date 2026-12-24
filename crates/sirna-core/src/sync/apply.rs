@@ -11,9 +11,9 @@
 //!   always wins where it is made, as it will on the other device.
 //! - A new row sends and stamps all its fields, empty ones and the deleted mark
 //!   too. The other device may have made, changed or deleted a row with the same
-//!   id before it, and none of that may win over the later row. An upsert says
-//!   the row is there too, even when it changes nothing else, so an older delete
-//!   doesn't take what it set.
+//!   id before it, and none of that may win over the later row. An upsert
+//!   sends all it sets and that the row is there, even what was so already, so
+//!   no older edit or delete takes what it set.
 //! - A whole row replaces the one here. A column it doesn't have, because the
 //!   sender's table doesn't yet, goes to its default, as it will there.
 //! - Values are stored exactly as sent. Triggers are off, because what one does
@@ -1019,6 +1019,66 @@ mod tests {
             assert_eq!(left["deleted_at"], deleted_at, "{grams} at {logged_at}");
             assert_eq!(stamps(&a), stamps(&b));
         }
+    }
+
+    /// Setting what the row already holds is still the latest word on it, so an
+    /// older edit made elsewhere, unseen here, must not replace it.
+    #[test]
+    fn the_same_value_logged_later_beats_an_older_edit() {
+        let day = "2026-11-12";
+        let eggs = format!("{day}:egg");
+        let weigh = |grams: i64| json!({ "op": "upsert", "table": "body_weights", "id": day, "values": { "weight_g": grams } });
+        let eat = |servings: i64| {
+            json!({ "op": "upsert", "table": "body_food", "id": eggs, "values": {
+                "logical_date": day, "food_id": "egg", "servings": servings
+            } })
+        };
+        for (gone, logged_at, grams, servings) in [
+            (false, 300, 70000, 3),
+            (true, 300, 70000, 3),
+            (false, 150, 71000, 1),
+        ] {
+            let (a, b) = pair();
+            write(&a, "x", json!([weigh(70000), eat(3)]), 100);
+            exchange(&a, &b, 100);
+            write(&a, "edit", json!([weigh(71000), eat(1)]), 200);
+            if gone {
+                let ops = json!([delete("body_weights", day), delete("body_food", &eggs)]);
+                write(&a, "gone", ops, 210);
+            }
+            write(&b, "again", json!([weigh(70000), eat(3)]), logged_at);
+            exchange(&a, &b, 400);
+            let weight = same(&a, &b, "body_weights", day).expect("row");
+            assert_eq!(weight["weight_g"], grams, "logged at {logged_at}");
+            assert_eq!(weight["deleted_at"], Value::Null);
+            let food = same(&a, &b, "body_food", &eggs).expect("row");
+            assert_eq!(food["servings"], servings, "logged at {logged_at}");
+            assert_eq!(food["deleted_at"], Value::Null);
+            assert_eq!(stamps(&a), stamps(&b));
+        }
+    }
+
+    /// An upsert speaks only for the columns it names.
+    #[test]
+    fn an_upsert_leaves_the_other_columns_to_older_edits() {
+        let (a, b) = pair();
+        let id = "2026-11-12:squat:1";
+        let set = |field: &str, value: i64| {
+            let mut values =
+                json!({ "logical_date": "2026-11-12", "exercise_id": "squat", "set_no": 1 });
+            values[field] = json!(value);
+            json!([{ "op": "upsert", "table": "body_sets", "id": id, "values": values }])
+        };
+        write(&a, "x", set("reps", 5), 100);
+        exchange(&a, &b, 100);
+        write(&a, "y", set("weight_g", 60000), 200);
+        write(&b, "z", set("reps", 5), 300);
+        exchange(&a, &b, 400);
+        let left = same(&a, &b, "body_sets", id).expect("row");
+        assert_eq!(
+            (&left["reps"], &left["weight_g"]),
+            (&json!(5), &json!(60000))
+        );
     }
 
     /// As from a device whose table doesn't have the newest columns yet.

@@ -22,6 +22,7 @@ import {
   proteinStatus,
   proteinTotal,
   readyToMoveUp,
+  refuelOps,
   ROUTINE_BLOCK_SQL,
   sessionDone,
   sessionPhases,
@@ -191,6 +192,18 @@ describe("the body tables", () => {
     expect(db.prepare(WEIGHTS_SQL).all()).toEqual([
       { logical_date: "2026-11-29", weight_g: 60_400 },
     ]);
+    // The refuel adds to the day and leaves the foods it doesn't have alone.
+    const refuel = refuelOps(THU, STARTER_DAY);
+    expect(refuel.map((op) => op.id).sort()).toEqual(
+      Object.keys(SWIM_REFUEL)
+        .map((id) => `${THU}:${id}`)
+        .sort(),
+    );
+    write(refuel);
+    const eaten = db.prepare(FOOD_SQL).all(THU) as { food_id: string; servings: number }[];
+    expect(
+      Object.fromEntries(eaten.filter((r) => r.servings > 0).map((r) => [r.food_id, r.servings])),
+    ).toEqual(addCounts(STARTER_DAY, SWIM_REFUEL));
     write(clearDayOps(THU, ["pre:water"], [{ exercise_id: "idp", set_no: 1 }]));
     expect(db.prepare(CHECKS_SQL).all(THU)).toEqual([]);
     expect(db.prepare(SETS_SQL).all(THU)).toEqual([
